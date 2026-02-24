@@ -3080,7 +3080,7 @@ func (dn *Daemon) queueRevertKernelSwap() error {
 }
 
 // updateLayeredOS updates the system OS to the one specified in newConfig
-func (dn *Daemon) updateLayeredOS(config *mcfgv1.MachineConfig) error {
+func (dn *Daemon) updateLayeredOS(config *mcfgv1.MachineConfig, isRevertingFromOCL bool) error {
 	newURL := config.Spec.OSImageURL
 	klog.Infof("Updating OS to layered image %q", newURL)
 
@@ -3110,9 +3110,15 @@ func (dn *Daemon) updateLayeredOS(config *mcfgv1.MachineConfig) error {
 	// Check to see if the new container image is already present.
 	// This could happen if PIS is configured or if the bootloader
 	// update happened (which pulls the container down).
-	podmanImageInfo, err := dn.podmanInterface.GetPodmanImageInfoByReference(newURL)
-	if err != nil {
-		return err
+	// IMPORTANT: Skip local storage rebase when reverting from OCL to avoid using stale
+	// IRI certificates in the locally stored image. See OCPBUGS-62479.
+	var podmanImageInfo *PodmanImageInfo
+	if !isRevertingFromOCL {
+		if podmanImageInfo, err = dn.podmanInterface.GetPodmanImageInfoByReference(newURL); err != nil {
+			return err
+		}
+	} else {
+		klog.Info("Skipping local storage rebase during OCL revert to avoid certificate issues")
 	}
 
 	// For image mode status reporting we need the node's MCP association to populate its MCN
@@ -3585,7 +3591,7 @@ func (dn *CoreOSDaemon) applyLayeredOSChanges(mcDiff machineConfigDiff, oldConfi
 
 	// Update OS
 	if mcDiff.osUpdate {
-		if err := dn.updateLayeredOS(newConfig); err != nil {
+		if err := dn.updateLayeredOS(newConfig, mcDiff.revertFromOCL); err != nil {
 			mcdPivotErr.Inc()
 			return err
 		}
