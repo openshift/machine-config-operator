@@ -1,6 +1,7 @@
 package bootimage
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -180,7 +181,7 @@ func TestMachineSetSyncDownloadsOVAWithCurrentTrustBundle(t *testing.T) {
 		require.NoError(t, err)
 		configMap := &corev1.ConfigMap{Data: map[string]string{StreamConfigMapKey: string(data)}}
 
-		_, _, err = ctrl.syncMAPIMachineSet(machineSet, configMap)
+		_, _, err = ctrl.syncMAPIMachineSet(t.Context(), machineSet, configMap)
 		return err
 	}
 	requireUnknownAuthority := func(err error) {
@@ -316,9 +317,11 @@ func TestWithAdditionalTrustBundleForwardsArguments(t *testing.T) {
 	kubeClient := fake.NewClientset()
 	newProviderSpec := &machinev1beta1.VSphereMachineProviderSpec{Template: "new-template"}
 
+	ctx := t.Context()
 	called := false
-	reconcile := withAdditionalTrustBundle(bundle, func(gotStream *stream.Stream, gotArch string, gotInfra *osconfigv1.Infrastructure, gotProviderSpec *machinev1beta1.VSphereMachineProviderSpec, gotName string, gotClient clientset.Interface, gotBundle []byte) (bool, bool, *machinev1beta1.VSphereMachineProviderSpec, string, error) {
+	reconcile := withAdditionalTrustBundle(bundle, func(gotCtx context.Context, gotStream *stream.Stream, gotArch string, gotInfra *osconfigv1.Infrastructure, gotProviderSpec *machinev1beta1.VSphereMachineProviderSpec, gotName string, gotClient clientset.Interface, gotBundle []byte) (bool, bool, *machinev1beta1.VSphereMachineProviderSpec, string, error) {
 		called = true
+		assert.Same(t, ctx, gotCtx)
 		assert.Same(t, streamData, gotStream)
 		assert.Equal(t, "x86_64", gotArch)
 		assert.Same(t, infra, gotInfra)
@@ -329,7 +332,7 @@ func TestWithAdditionalTrustBundleForwardsArguments(t *testing.T) {
 		return true, false, newProviderSpec, "", nil
 	})
 
-	patchRequired, reconcileSkipped, gotProviderSpec, rhcosVersion, err := reconcile(streamData, "x86_64", infra, providerSpec, "test-machineset", kubeClient)
+	patchRequired, reconcileSkipped, gotProviderSpec, rhcosVersion, err := reconcile(ctx, streamData, "x86_64", infra, providerSpec, "test-machineset", kubeClient)
 	require.NoError(t, err)
 	require.True(t, called)
 	assert.True(t, patchRequired)
