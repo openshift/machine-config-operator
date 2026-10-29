@@ -6,3 +6,12 @@ contents: |
   Requires=basic.target network-online.target
   Wants=NetworkManager-wait-online.service crio-wipe.service
   Wants=rpc-statd.service chrony-wait.service
+  {{if eq .NetworkType "OVNKubernetes" -}}
+  Requires=nmstate-configuration.service
+  # Bound re-entrant consumer retries if an OVS prerequisite keeps failing.
+  StartLimitIntervalSec=20min
+  StartLimitBurst=3
+  # Requeue consumers after a dependency transaction fails. Their Requires=
+  # dependencies make systemd retry the complete ordered startup chain.
+  OnFailure=crio.service kubelet.service
+  {{end -}}

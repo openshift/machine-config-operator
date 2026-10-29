@@ -1,2 +1,9 @@
 name: "openvswitch.service"
 enabled: {{if eq .NetworkType "OVNKubernetes"}}true{{else}}false{{end}}
+{{if eq .NetworkType "OVNKubernetes" -}}
+dropins:
+  - name: 10-mco-wants-ovs-configuration.conf
+    contents: |
+      [Unit]
+      Wants=ovs-configuration.service
+{{end -}}

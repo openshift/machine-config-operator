@@ -1,5 +1,12 @@
 name: ovs-vswitchd.service
 dropins:
+{{if eq .NetworkType "OVNKubernetes"}}
+  - name: 05-mco-upholds-openvswitch.conf
+    contents: |
+      [Unit]
+      # Upholds needs systemd v249; service restart policies and target OnFailure provide older-version recovery.
+      Upholds=openvswitch.service
+{{end}}
   - name: 10-ovs-vswitchd-restart.conf
     contents: |
       [Service]

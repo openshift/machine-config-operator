@@ -904,11 +904,19 @@ func AssertNodeNotBootedIntoImage(t *testing.T, cs *framework.ClientSet, node co
 // any errors are returned to the caller for inspection. This allows one to
 // execute a command that is expected to fail; e.g., stat /nonexistant/file.
 func ExecCmdOnNodeWithError(cs *framework.ClientSet, node corev1.Node, subArgs ...string) (string, error) {
-	cmd, err := execCmdOnNode(cs, node, subArgs...)
+	return ExecCmdOnNodeWithContext(context.Background(), cs, node, subArgs...)
+}
+
+// ExecCmdOnNodeWithContext runs a node command and stops the local oc process
+// when ctx is cancelled. Use it for polling paths that must honor a deadline.
+func ExecCmdOnNodeWithContext(ctx context.Context, cs *framework.ClientSet, node corev1.Node, subArgs ...string) (string, error) {
+	baseCmd, err := execCmdOnNodeWithContext(ctx, cs, node, subArgs...)
 	if err != nil {
 		return "", err
 	}
 
+	cmd := exec.CommandContext(ctx, baseCmd.Path, baseCmd.Args[1:]...)
+	cmd.Env = baseCmd.Env
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
@@ -916,7 +924,11 @@ func ExecCmdOnNodeWithError(cs *framework.ClientSet, node corev1.Node, subArgs .
 // ExecCmdOnNode finds a node's mcd, and oc rsh's into it to execute a command on the node
 // all commands should use /rootfs as root
 func execCmdOnNode(cs *framework.ClientSet, node corev1.Node, subArgs ...string) (*exec.Cmd, error) {
-	mcd, err := mcdForNode(cs, &node)
+	return execCmdOnNodeWithContext(context.Background(), cs, node, subArgs...)
+}
+
+func execCmdOnNodeWithContext(ctx context.Context, cs *framework.ClientSet, node corev1.Node, subArgs ...string) (*exec.Cmd, error) {
+	mcd, err := mcdForNodeWithContext(ctx, cs, &node)
 	if err != nil {
 		return nil, fmt.Errorf("could not get MCD for node %s: %w", node.Name, err)
 	}
@@ -1161,13 +1173,17 @@ func GetOSReleaseForNode(t *testing.T, cs *framework.ClientSet, node corev1.Node
 }
 
 func mcdForNode(cs *framework.ClientSet, node *corev1.Node) (*corev1.Pod, error) {
+	return mcdForNodeWithContext(context.Background(), cs, node)
+}
+
+func mcdForNodeWithContext(ctx context.Context, cs *framework.ClientSet, node *corev1.Node) (*corev1.Pod, error) {
 	// find the MCD pod that has spec.nodeNAME = node.Name and get its name:
 	listOptions := metav1.ListOptions{
 		FieldSelector: fields.SelectorFromSet(fields.Set{"spec.nodeName": node.Name}).String(),
 	}
 	listOptions.LabelSelector = labels.SelectorFromSet(labels.Set{"k8s-app": "machine-config-daemon"}).String()
 
-	mcdList, err := cs.Pods("openshift-machine-config-operator").List(context.TODO(), listOptions)
+	mcdList, err := cs.Pods("openshift-machine-config-operator").List(ctx, listOptions)
 	if err != nil {
 		return nil, err
 	}
