@@ -1854,9 +1854,17 @@ func (optr *Operator) reconcileGlobalPullSecretCopy(layeredMCPs []*mcfgv1.Machin
 	}
 
 	// Atleast one pool is opted-in, let's create or update the copy if needed. First, grab the global pull secret.
-	globalPullSecret, err := optr.ocSecretLister.Secrets(ctrlcommon.OpenshiftConfigNamespace).Get("pull-secret")
+	globalPullSecret, err := optr.ocSecretLister.Secrets(ctrlcommon.OpenshiftConfigNamespace).Get(ctrlcommon.GlobalPullSecretName)
 	if err != nil {
 		return fmt.Errorf("fetching cluster pull secret: %w", err)
+	}
+	if optr.fgHandler != nil && optr.fgHandler.Enabled(features.FeatureGateMultiSecretGlobalPullConfig) {
+		mergedPullSecret, err := optr.ocSecretLister.Secrets(ctrlcommon.OpenshiftConfigNamespace).Get(ctrlcommon.GlobalPullSecretMergedName)
+		if err == nil {
+			globalPullSecret = mergedPullSecret
+		} else if !apierrors.IsNotFound(err) {
+			return fmt.Errorf("fetching merged pull secret: %w", err)
+		}
 	}
 
 	// Create a clone of clusterPullSecret, and modify it to be in the MCO namespace.
@@ -2770,29 +2778,29 @@ func (optr *Operator) syncManagedBootImagesStatus(mcop *opv1.MachineConfiguratio
 	// Populate/Reflect opinion for CAPI MachineSets and MachineDeployments, if the AWS CAPI feature gate is enabled
 	if optr.fgHandler.Enabled(features.FeatureGateManagedBootImagesAWSCAPI) {
 		// CAPI MachineSets — mirrors MAPI MachineSet opt-in logic
-		capiMachineSetManager := opv1.MachineManager{Resource: opv1.MachineSets, APIGroup: opv1.ClusterAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.None}}
-		if mcop.Spec.ManagedBootImages.MachineManagers != nil && apihelpers.HasMachineManager(mcop.Spec.ManagedBootImages.MachineManagers, opv1.MachineSets, opv1.ClusterAPI) {
+		capiMachineSetManager := opv1.MachineManager{Resource: opv1.MachineSets, APIGroup: opv1.ClusterAPIGroup, Selection: opv1.MachineManagerSelector{Mode: opv1.None}}
+		if mcop.Spec.ManagedBootImages.MachineManagers != nil && apihelpers.HasMachineManager(mcop.Spec.ManagedBootImages.MachineManagers, opv1.MachineSets, opv1.ClusterAPIGroup) {
 			// An admin-defined opinion for CAPI MachineSets exists, so reflect that to the status
-			capiMachineSetManager = apihelpers.GetMachineManager(mcop.Spec.ManagedBootImages.MachineManagers, opv1.MachineSets, opv1.ClusterAPI)
+			capiMachineSetManager = apihelpers.GetMachineManager(mcop.Spec.ManagedBootImages.MachineManagers, opv1.MachineSets, opv1.ClusterAPIGroup)
 		} else if isDefaultOnPlatform {
 			// No admin opinion: auto opt-in on supported platforms (install or upgrade from None)
 			defaultOptInEvent = defaultOptInEvent ||
 				(mcop.Status.ManagedBootImagesStatus.MachineManagers == nil) ||
-				apihelpers.HasMachineManagerWithMode(mcop.Status.ManagedBootImagesStatus.MachineManagers, opv1.MachineSets, opv1.ClusterAPI, opv1.None)
+				apihelpers.HasMachineManagerWithMode(mcop.Status.ManagedBootImagesStatus.MachineManagers, opv1.MachineSets, opv1.ClusterAPIGroup, opv1.None)
 			capiMachineSetManager.Selection.Mode = opv1.All
 		}
 		apihelpers.MergeMachineManager(status, capiMachineSetManager)
 
 		// CAPI MachineDeployments — mirrors MAPI MachineSet opt-in logic
-		capiMachineDeploymentManager := opv1.MachineManager{Resource: opv1.MachineDeployments, APIGroup: opv1.ClusterAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.None}}
-		if mcop.Spec.ManagedBootImages.MachineManagers != nil && apihelpers.HasMachineManager(mcop.Spec.ManagedBootImages.MachineManagers, opv1.MachineDeployments, opv1.ClusterAPI) {
+		capiMachineDeploymentManager := opv1.MachineManager{Resource: opv1.MachineDeployments, APIGroup: opv1.ClusterAPIGroup, Selection: opv1.MachineManagerSelector{Mode: opv1.None}}
+		if mcop.Spec.ManagedBootImages.MachineManagers != nil && apihelpers.HasMachineManager(mcop.Spec.ManagedBootImages.MachineManagers, opv1.MachineDeployments, opv1.ClusterAPIGroup) {
 			// An admin-defined opinion for CAPI MachineDeployments exists, so reflect that to the status
-			capiMachineDeploymentManager = apihelpers.GetMachineManager(mcop.Spec.ManagedBootImages.MachineManagers, opv1.MachineDeployments, opv1.ClusterAPI)
+			capiMachineDeploymentManager = apihelpers.GetMachineManager(mcop.Spec.ManagedBootImages.MachineManagers, opv1.MachineDeployments, opv1.ClusterAPIGroup)
 		} else if isDefaultOnPlatform {
 			// No admin opinion: auto opt-in on supported platforms (install or upgrade from None)
 			defaultOptInEvent = defaultOptInEvent ||
 				(mcop.Status.ManagedBootImagesStatus.MachineManagers == nil) ||
-				apihelpers.HasMachineManagerWithMode(mcop.Status.ManagedBootImagesStatus.MachineManagers, opv1.MachineDeployments, opv1.ClusterAPI, opv1.None)
+				apihelpers.HasMachineManagerWithMode(mcop.Status.ManagedBootImagesStatus.MachineManagers, opv1.MachineDeployments, opv1.ClusterAPIGroup, opv1.None)
 			capiMachineDeploymentManager.Selection.Mode = opv1.All
 		}
 		apihelpers.MergeMachineManager(status, capiMachineDeploymentManager)
@@ -2915,8 +2923,8 @@ func (optr *Operator) syncBootImageSkewEnforcementStatus(mcop *opv1.MachineConfi
 	allManagersAutomatic := supportsBootImageUpdates &&
 		apihelpers.HasMAPIMachineSetManagerWithMode(newMachineConfigurationStatus.ManagedBootImagesStatus.MachineManagers, opv1.MachineSets, opv1.All)
 	if allManagersAutomatic && optr.fgHandler.Enabled(features.FeatureGateManagedBootImagesAWSCAPI) {
-		allManagersAutomatic = apihelpers.HasMachineManagerWithMode(newMachineConfigurationStatus.ManagedBootImagesStatus.MachineManagers, opv1.MachineSets, opv1.ClusterAPI, opv1.All) &&
-			apihelpers.HasMachineManagerWithMode(newMachineConfigurationStatus.ManagedBootImagesStatus.MachineManagers, opv1.MachineDeployments, opv1.ClusterAPI, opv1.All)
+		allManagersAutomatic = apihelpers.HasMachineManagerWithMode(newMachineConfigurationStatus.ManagedBootImagesStatus.MachineManagers, opv1.MachineSets, opv1.ClusterAPIGroup, opv1.All) &&
+			apihelpers.HasMachineManagerWithMode(newMachineConfigurationStatus.ManagedBootImagesStatus.MachineManagers, opv1.MachineDeployments, opv1.ClusterAPIGroup, opv1.All)
 	}
 	if allManagersAutomatic {
 		if (newMachineConfigurationStatus.BootImageSkewEnforcementStatus.Mode != opv1.BootImageSkewEnforcementModeStatusAutomatic ||

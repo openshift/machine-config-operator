@@ -17,6 +17,11 @@ const (
 	// GlobalPullSecretName is the name of the global pull secret
 	GlobalPullSecretName = "pull-secret"
 
+	// GlobalPullSecretMergedName is the name of the Secret that holds pull-secret
+	// merged with any GlobalPullCredential instances. It is owned by the
+	// global-pull-credential controller and never modified directly.
+	GlobalPullSecretMergedName = "pull-secret-merged"
+
 	// OpenshiftConfigNamespace is the namespace that has the global pull secret
 	OpenshiftConfigNamespace = "openshift-config"
 

@@ -547,14 +547,14 @@ func TestReconcileAzureProviderSpec(t *testing.T) {
 	fakeClient := fake.NewClientset(testSecret)
 
 	tests := []struct {
-		name            string
-		arch            string
-		currentImage    machinev1beta1.Image
-		expectedImage   machinev1beta1.Image
-		expectPatch     bool
-		expectReconcileSkipped      bool
-		streamData      *stream.Stream                  // Custom stream data for specific tests
-		securityProfile *machinev1beta1.SecurityProfile // Custom security profile for specific tests
+		name                   string
+		arch                   string
+		currentImage           machinev1beta1.Image
+		expectedImage          machinev1beta1.Image
+		expectPatch            bool
+		expectReconcileSkipped bool
+		streamData             *stream.Stream                  // Custom stream data for specific tests
+		securityProfile        *machinev1beta1.SecurityProfile // Custom security profile for specific tests
 	}{
 		{
 			name: "Legacy Gen1 upload image transitions to marketplace Gen1",
@@ -1088,13 +1088,13 @@ func TestReconcileGCPProviderSpec(t *testing.T) {
 	fakeClient := fake.NewClientset(testSecret)
 
 	tests := []struct {
-		name                  string
-		arch                  string
-		disks                 []*machinev1beta1.GCPDisk
-		expectPatch           bool
+		name                   string
+		arch                   string
+		disks                  []*machinev1beta1.GCPDisk
+		expectPatch            bool
 		expectReconcileSkipped bool
-		expectedImage         string
-		streamData            *stream.Stream
+		expectedImage          string
+		streamData             *stream.Stream
 	}{
 		{
 			name: "boot disk image updated to stream target",

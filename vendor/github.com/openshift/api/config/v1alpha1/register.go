@@ -34,12 +34,12 @@ func addKnownTypes(scheme *runtime.Scheme) error {
 		&ClusterMonitoringList{},
 		&InsightsDataGather{},
 		&InsightsDataGatherList{},
-		&Backup{},
-		&BackupList{},
 		&PKI{},
 		&PKIList{},
 		&ControllerManager{},
 		&ControllerManagerList{},
+		&GlobalPullCredential{},
+		&GlobalPullCredentialList{},
 	)
 	metav1.AddToGroupVersion(scheme, GroupVersion)
 	return nil

@@ -45,6 +45,10 @@ github.com/BurntSushi/toml v0.3.1/go.mod h1:xHWCNGjB5oqiDr8zfno3MHue2Ht5sIBksp03
 github.com/BurntSushi/toml v1.6.0 h1:dRaEfpa2VI55EwlIW72hMRHdWouJeRF7TPYhI+AUQjk=
 github.com/BurntSushi/toml v1.6.0/go.mod h1:ukJfTF/6rtPPRCnwkur4qwRxa8vTRFBF0uk2lLoLwho=
 github.com/BurntSushi/xgb v0.0.0-20160522181843-27f122750802/go.mod h1:IVnqGOEym/WlBOVXweHU+Q+/VP0lqqI8lqeDx9IjBqo=
+github.com/Chandan9112/api v0.0.0-20261210090238-3c525b7b622b h1:XxAR223H+0xROn1xVj+NHPZVgpRGPiPKVwHt34g5Z90=
+github.com/Chandan9112/api v0.0.0-20261210090238-3c525b7b622b/go.mod h1:2oI3aXQFDjjl7l4xA9ZPSkB+l+lyfWLg7P2sWg9yEvM=
+github.com/Chandan9112/client-go v0.0.0-20261210101257-839b96b11243 h1:n5S2Ed9aZka6mHIELFHuWux7eGPRBBoiZDpmGyxgNfQ=
+github.com/Chandan9112/client-go v0.0.0-20261210101257-839b96b11243/go.mod h1:A+TRP+lN0Me/sDE+f+fqE9zc9JIqPJxxW9Tp9I9WSdo=
 github.com/Crocmagnon/fatcontext v0.5.3 h1:zCh/wjc9oyeF+Gmp+V60wetm8ph2tlsxocgg/J0hOps=
 github.com/Crocmagnon/fatcontext v0.5.3/go.mod h1:XoCQYY1J+XTfyv74qLXvNw4xFunr3L1wkopIIKG7wGM=
 github.com/Djarvur/go-err113 v0.0.0-20210108212216-aea10b59be24 h1:sHglBQTwgx+rWPdisA5ynNEsoARbiCBOyGcJM4/OzsM=
@@ -666,12 +670,8 @@ github.com/opencontainers/selinux v1.15.1 h1:ERxeh5caJvCzNAKdI8WQbJmB1LDTn4BuaAg
 github.com/opencontainers/selinux v1.15.1/go.mod h1:LenyElirjUHszfxrjuFqC85HIeXZKumHcKMQtnaDlQQ=
 github.com/openshift-eng/openshift-tests-extension v0.0.0-20260812190735-a8b44e9f9fed h1:EYvTzjeF3kGW0YS67V/dUHs3H8B/yJZ8Rdx6ftHr890=
 github.com/openshift-eng/openshift-tests-extension v0.0.0-20260812190735-a8b44e9f9fed/go.mod h1:pHOS9c6BjZv91OkkHyIHAOWnYhxwcxWQkyYGEvPyUCE=
-github.com/openshift/api v0.0.0-20261023091600-9809689a2448 h1:64xCpFZPrl1tQ5M2jd9lO+8xpdstlZdXGgiHk/zp++I=
-github.com/openshift/api v0.0.0-20261023091600-9809689a2448/go.mod h1:2oI3aXQFDjjl7l4xA9ZPSkB+l+lyfWLg7P2sWg9yEvM=
 github.com/openshift/apiserver-library-go v0.0.0-20261001145254-218f2c488d90 h1:8fVYvLUYoZCvPAdQJ03ZggQFyDu1cvfjbpJgAAr9LXY=
 github.com/openshift/apiserver-library-go v0.0.0-20261001145254-218f2c488d90/go.mod h1:yTOZ7WWI3p2F3QIy6ZbCckONGF1KiEWRSkyGI6L9U74=
-github.com/openshift/client-go v0.0.0-20261026144452-41e357d76bc8 h1:KUkcyYLx4I3xN7psi2QYT/E1APt6l8+I+UTrTQywZqI=
-github.com/openshift/client-go v0.0.0-20261026144452-41e357d76bc8/go.mod h1:RV0r6eBQ57WE9EyuY9rMmAYm0YtohgZNDb2fJ0TPyaU=
 github.com/openshift/imagebuilder v1.2.22 h1:8x/nwCnA09Zkfp2UjhhySUTRe4EL4RACIEuT+6ik0/Y=
 github.com/openshift/imagebuilder v1.2.22/go.mod h1:5LX/Z+OhWMDsmhwVeu9rRxkzCAsbMITsxRY9jsxedFQ=
 github.com/openshift/kubernetes v1.37.0-alpha.3.0.20261001225056-adecb44d9f88 h1:6OKIiiY3G7SxKk7x7qYqAJKYSPGm+05dOww5BiMUlJ8=

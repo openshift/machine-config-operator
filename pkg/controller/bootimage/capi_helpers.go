@@ -55,7 +55,7 @@ func (ctrl *Controller) syncCAPIMachineSets(reason string) string {
 		return ""
 	}
 
-	machineManagerFound, machineResourceSelector, err := getMachineResourceSelectorFromMachineManagers(mcop.Status.ManagedBootImagesStatus.MachineManagers, opv1.ClusterAPI, opv1.MachineSets)
+	machineManagerFound, machineResourceSelector, err := getMachineResourceSelectorFromMachineManagers(mcop.Status.ManagedBootImagesStatus.MachineManagers, opv1.ClusterAPIGroup, opv1.MachineSets)
 	if err != nil {
 		klog.Errorf("failed to create a machineset selector while enqueueing CAPI MachineSets: %v", err)
 		ctrl.capiMachineSetStats.erroredCount++
@@ -143,7 +143,7 @@ func (ctrl *Controller) syncCAPIMachineDeployments(reason string) string {
 		return ""
 	}
 
-	machineManagerFound, machineResourceSelector, err := getMachineResourceSelectorFromMachineManagers(mcop.Status.ManagedBootImagesStatus.MachineManagers, opv1.ClusterAPI, opv1.MachineDeployments)
+	machineManagerFound, machineResourceSelector, err := getMachineResourceSelectorFromMachineManagers(mcop.Status.ManagedBootImagesStatus.MachineManagers, opv1.ClusterAPIGroup, opv1.MachineDeployments)
 	if err != nil {
 		klog.Errorf("failed to create a selector while enqueueing CAPI MachineDeployments: %v", err)
 		ctrl.capiMachineDeploymentStats.erroredCount++

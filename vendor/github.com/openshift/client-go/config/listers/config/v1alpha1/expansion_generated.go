@@ -2,10 +2,6 @@
 
 package v1alpha1
 
-// BackupListerExpansion allows custom methods to be added to
-// BackupLister.
-type BackupListerExpansion interface{}
-
 // ClusterMonitoringListerExpansion allows custom methods to be added to
 // ClusterMonitoringLister.
 type ClusterMonitoringListerExpansion interface{}
@@ -13,6 +9,10 @@ type ClusterMonitoringListerExpansion interface{}
 // ControllerManagerListerExpansion allows custom methods to be added to
 // ControllerManagerLister.
 type ControllerManagerListerExpansion interface{}
+
+// GlobalPullCredentialListerExpansion allows custom methods to be added to
+// GlobalPullCredentialLister.
+type GlobalPullCredentialListerExpansion interface{}
 
 // InsightsDataGatherListerExpansion allows custom methods to be added to
 // InsightsDataGatherLister.
