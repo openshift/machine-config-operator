@@ -7,6 +7,7 @@ import (
 	g "github.com/onsi/ginkgo/v2"
 	o "github.com/onsi/gomega"
 	exutil "github.com/openshift/machine-config-operator/test/extended-priv/util"
+	"github.com/openshift/machine-config-operator/test/extended-priv/util/architecture"
 	logger "github.com/openshift/machine-config-operator/test/extended-priv/util/logext"
 )
 
@@ -39,7 +40,6 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/upgrade][S
 		}
 	})
 
-	// port=yes - 98.4% pass rate (305 runs last 60 days)
 	g.It("[PolarionID:55748][OTP][Feature:ClusterUpgrade][Late][MCOUpgrade:Post] Upgrade failed with Transaction in progress", func() {
 
 		exutil.By("check machine config daemon log to verify no error `Transaction in progress` found")
@@ -65,7 +65,6 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/upgrade][S
 		}
 	})
 
-	// port=maybe - 90.2% pass rate (305 runs last 60 days)
 	g.It("[PolarionID:59427][OTP][Feature:ClusterUpgrade][Late][MCOUpgrade:Post] ssh keys can be migrated to new dir when node is upgraded from RHCOS8 to RHCOS9", func() {
 
 		var (
@@ -103,7 +102,6 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/upgrade][S
 
 	})
 
-	// port=maybe-slow - 98.4% pass rate (305 runs last 60 days) avg 7.9m
 	g.It("[PolarionID:62154][OTP][Feature:ClusterUpgrade][Early][MCOUpgrade:Pre] Don't render new MC until base MCs update", func() {
 		var (
 			kcName     = "mco-tc-62154-kubeletconfig"
@@ -137,7 +135,6 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/upgrade][S
 
 	})
 
-	// port=maybe-slow - 98.4% pass rate (305 runs last 60 days) avg 7.9m
 	g.It("[PolarionID:62154][OTP][Feature:ClusterUpgrade][Late][MCOUpgrade:Post] Don't render new MC until base MCs update", func() {
 
 		var (
@@ -207,7 +204,6 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/upgrade][S
 
 	})
 
-	// port=yes - 98.4% pass rate (305 runs last 60 days)
 	g.It("[PolarionID:64781][OTP][Feature:ClusterUpgrade][Late][MCOUpgrade:Post] MAchine-Config-Operator should be compliant with CIS benchmark rule", func() {
 		exutil.By("Verify that machine-config-opeartor pod is not using the default SA")
 
@@ -222,13 +218,14 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/upgrade][S
 
 		exutil.By("Verify that there is no clusterrolebinding for the default ServiceAccount")
 
-		defaultSAClusterRoleBinding := NewResource(oc.AsAdmin(), "clusterrolebinding", "default-account-openshift-machine-config-operator")
-		o.Expect(defaultSAClusterRoleBinding).NotTo(Exist(),
-			"The old clusterrolebinding for the 'default' service account exists and it should not exist")
+		clusterRoleBindingName, err := NewResource(oc.AsAdmin(), "clusterrolebinding", "default-account-openshift-machine-config-operator").Get(
+			"{.metadata.name}", "--ignore-not-found")
+		o.Expect(err).NotTo(o.HaveOccurred(), "Error checking the legacy ClusterRoleBinding")
+		o.Expect(clusterRoleBindingName).To(o.BeEmpty(),
+			"The old clusterrolebinding for the 'default' service account should not exist")
 		logger.Infof("OK!\n")
 	})
 
-	// port=yes - 96.4% pass rate (305 runs last 60 days)
 	g.It("[PolarionID:70577][OTP][Feature:ClusterUpgrade][Late][MCOUpgrade:Post] Run ovs-configuration.service before dnsmasq.service on Azure", g.Label("Platform:azure"), func() {
 		skipTestIfSupportedPlatformNotMatched(oc.AsAdmin(), "azure")
 
@@ -257,10 +254,10 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/upgrade][S
 
 	})
 
-	// port=yes - 98.4% pass rate (305 runs last 60 days)
 	g.It("[PolarionID:70813][OTP][Feature:ClusterUpgrade][Early][MCOUpgrade:Pre] ManagedBootImages update boot image of machineset", g.Label("Platform:gce", "Platform:aws"), func() {
 		// Bootimages Update functionality is only available in GCP(GA) and AWS(GA)
-		skipTestIfWorkersCannotBeScaled(oc.AsAdmin())
+		skipTestIfSupportedPlatformNotMatched(oc, GCPPlatform, AWSPlatform)
+		SkipTestIfWorkersCannotBeScaled(oc.AsAdmin())
 		SkipIfNoFeatureGate(oc.AsAdmin(), "ManagedBootImages")
 		SkipIfNoFeatureGate(oc.AsAdmin(), "ManagedBootImagesAWS")
 
@@ -270,10 +267,13 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/upgrade][S
 			clonedMSName         = "cloned-tc-70813-label"
 			labelName            = "mcotest"
 			labelValue           = "update"
-			machineSet           = NewMachineSetList(oc.AsAdmin(), MachineAPINamespace).GetAllOrFail()[0]
+			machineSet           = OrFail[ManagedMachineResource](GetValidManagedMachineResource(oc.AsAdmin()))
 			machineConfiguration = GetMachineConfiguration(oc.AsAdmin())
-			allMachineSets       = NewMachineSetList(oc.AsAdmin(), MachineAPINamespace).GetAllOrFail()
+			allMachineSets       = OrFail[[]ManagedMachineResource](GetAllManagedMachineResources(oc.AsAdmin()))
 		)
+		machineSetAPIGroup := machineSet.GetAPIGroup()
+		machineSetArchitecture, err := machineSet.GetArchitecture()
+		o.Expect(err).NotTo(o.HaveOccurred(), "Error getting the source MachineSet architecture")
 
 		exutil.By("Persist information in a configmap in a tmp namespace")
 		if !tmpNamespace.Exists() {
@@ -287,17 +287,24 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/upgrade][S
 		}
 
 		for _, ms := range allMachineSets {
+			if ms.GetAPIGroup() != machineSetAPIGroup {
+				continue
+			}
 			logger.Infof("Store bootimage of machineset %s in tmp configmap", ms.GetName())
 			o.Expect(
 				tmpConfigMap.SetData(ms.GetName()+"="+ms.GetCoreOsBootImageOrFail()),
 			).To(o.Succeed(), "Error storing %s data in temporary configmap", ms.GetName())
 		}
+		o.Expect(tmpConfigMap.SetData("managed-machine-api-group="+machineSetAPIGroup)).To(o.Succeed(),
+			"Error storing the source machine API group")
+		o.Expect(tmpConfigMap.SetData("source-machine-set-architecture="+machineSetArchitecture.String())).To(o.Succeed(),
+			"Error storing the source MachineSet architecture")
 
 		logger.Infof("OK!\n")
 
 		exutil.By("Opt-in boot images update")
 		o.Expect(
-			machineConfiguration.SetPartialManagedBootImagesConfig(MachineSetResource, labelName, labelValue),
+			machineConfiguration.SetPartialManagedBootImagesConfig(MachineSetResource, machineSetAPIGroup, labelName, labelValue),
 		).To(o.Succeed(), "Error configuring Partial managedBootImages in the 'cluster' MachineConfiguration resource")
 		logger.Infof("OK!\n")
 
@@ -313,10 +320,10 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/upgrade][S
 		logger.Infof("OK!\n")
 	})
 
-	// port=yes - 98.4% pass rate (305 runs last 60 days)
 	g.It("[PolarionID:70813][OTP][Feature:ClusterUpgrade][Late][MCOUpgrade:Post] ManagedBootImages update boot image of machineset", g.Label("Platform:gce", "Platform:aws"), func() {
-		skipTestIfWorkersCannotBeScaled(oc.AsAdmin())
+		SkipTestIfWorkersCannotBeScaled(oc.AsAdmin())
 		// Bootimages Update functionality is only available in GCP(GA) and AWS(GA)
+		skipTestIfSupportedPlatformNotMatched(oc, GCPPlatform, AWSPlatform)
 
 		SkipIfNoFeatureGate(oc.AsAdmin(), "ManagedBootImages")
 		SkipIfNoFeatureGate(oc.AsAdmin(), "ManagedBootImagesAWS")
@@ -325,8 +332,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/upgrade][S
 			tmpNamespace       = NewResource(oc.AsAdmin(), "ns", "tc-70813-tmp-namespace")
 			tmpConfigMap       = NewConfigMap(oc.AsAdmin(), tmpNamespace.GetName(), "tc-70813-tmp-configmap")
 			clonedMSLabelName  = "cloned-tc-70813-label"
-			clonedMS           = NewMachineSet(oc.AsAdmin(), MachineAPINamespace, clonedMSLabelName)
-			allMachineSets     = NewMachineSetList(oc.AsAdmin(), MachineAPINamespace).GetAllOrFail()
+			allMachineSets     = OrFail[[]ManagedMachineResource](GetAllManagedMachineResources(oc.AsAdmin()))
 			coreosBootimagesCM = NewConfigMap(oc.AsAdmin(), MachineConfigNamespace, "coreos-bootimages")
 			currentVersion     = NewResource(oc.AsAdmin(), "ClusterVersion", "version").GetOrFail(`{.status.desired.version}`)
 		)
@@ -335,8 +341,17 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/upgrade][S
 		// upgrade and runs this MCOUpgrade:Post test only after ClusterVersion reports
 		// completion. Its valid skip conditions (platform, feature gates, worker scaling)
 		// are mirrored above, so a missing MachineSet is a failure, not a skip.
-		o.Expect(clonedMS).To(Exist(),
-			"the MCOUpgrade:Pre phase should have created the MachineSet %q before the upgrade and it should have survived it", clonedMSLabelName)
+		machineManagerAPIGroup := tmpConfigMap.GetDataValueOrFail("managed-machine-api-group")
+		sourceMachineSetArchitecture := architecture.FromString(tmpConfigMap.GetDataValueOrFail("source-machine-set-architecture"))
+		var clonedMS ManagedMachineResource
+		for _, ms := range allMachineSets {
+			if ms.GetName() == clonedMSLabelName && ms.GetAPIGroup() == machineManagerAPIGroup {
+				clonedMS = ms
+				break
+			}
+		}
+		o.Expect(clonedMS).NotTo(o.BeNil(),
+			"the MCOUpgrade:Pre phase should have created the %s MachineSet %q before the upgrade and it should have survived it", machineManagerAPIGroup, clonedMSLabelName)
 		defer clonedMS.Delete()
 
 		o.Expect(tmpConfigMap).To(Exist(), "The configmap with the pre-upgrade information was not found")
@@ -349,16 +364,19 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/upgrade][S
 		exutil.By("Check that the right machinesets were updated with the right bootimage and user-data secret")
 
 		for _, ms := range allMachineSets {
+			if ms.GetAPIGroup() != machineManagerAPIGroup {
+				continue
+			}
 			logger.Infof("Checking machineset %s", ms.GetName())
 			if ms.GetName() == clonedMS.GetName() {
-				currentCoreOsBootImage := getCoreOsBootImageFromConfigMapOrFail(exutil.CheckPlatform(oc), getCurrentRegionOrFail(oc), ms.GetArchitectureOrFail(), coreosBootimagesCM)
+				currentCoreOsBootImage := getCoreOsBootImageFromConfigMapOrFail(exutil.CheckPlatform(oc), getCurrentRegionOrFail(oc), sourceMachineSetArchitecture, coreosBootimagesCM)
 				logger.Infof("Current coreOsBootImage: %s", currentCoreOsBootImage)
 				logger.Infof("Machineset %s should be updated", ms.GetName())
 
 				o.Eventually(ms.GetCoreOsBootImage, "5m", "20s").Should(o.ContainSubstring(currentCoreOsBootImage),
-					"%s was NOT updated to use the right boot image", ms)
+					"%s was NOT updated to use the right boot image", ms.GetName())
 				o.Eventually(ms.GetUserDataSecret, "1m", "20s").ShouldNot(o.Equal("worker-user-data-managed"),
-					"%s should NOT be using the worker-user-data-managed secret after updating the image", ms)
+					"%s should NOT be using the worker-user-data-managed secret after updating the image", ms.GetName())
 			} else {
 				// We check that the machineset has the same boot image that we stored before the upgrade started
 				logger.Infof("Machineset %s should NOT be updated", ms.GetName())
@@ -370,18 +388,25 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/upgrade][S
 				logger.Infof("Old coreOsBootImage: %s", oldCoreOsBootImaget)
 
 				o.Expect(ms.GetCoreOsBootImage()).To(o.Equal(oldCoreOsBootImaget),
-					"%s was updated, but it should not be updated", ms)
+					"%s was updated, but it should not be updated", ms.GetName())
 			}
 			logger.Infof("OK!\n")
 		}
 
 		exutil.By("Check that the updated machineset can be scaled without problems")
-		defer wMcp.waitForComplete()
-		defer clonedMS.ScaleTo(0)
+		initialNodeCount := len(wMcp.GetNodesOrFail())
+		defer SafeCleanup(func() {
+			o.Expect(clonedMS.ScaleTo(0)).To(o.Succeed(),
+				"Error scaling down MachineSet %s", clonedMS.GetName())
+			o.Expect(wMcp.WaitForPoolToBeSettled(initialNodeCount)).To(o.Succeed(),
+				"MCP counts did not settle after scale-down.\n%s", wMcp.PrettyString())
+		})
 		o.Expect(clonedMS.ScaleTo(1)).To(o.Succeed(),
 			"Error scaling up MachineSet %s", clonedMS.GetName())
 		logger.Infof("Waiting %s machineset for being ready", clonedMS)
 		o.Eventually(clonedMS.GetIsReady, "20m", "2m").Should(o.BeTrue(), "MachineSet %s is not ready", clonedMS.GetName())
+		o.Expect(wMcp.WaitForPoolToBeSettled(initialNodeCount+1)).To(o.Succeed(),
+			"MCP counts did not settle after scale-up.\n%s", wMcp.PrettyString())
 		// When the node is created it is still executing rpm-ostree commands before joining
 		// If we delete the node (scale to 0) before MCO has fully finished its job, it can degrade the MCP
 		// Hence, we wait for ndoes to be updated before reverting to the initial state
@@ -389,12 +414,12 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/upgrade][S
 		logger.Infof("OK!\n")
 	})
 
-	// port=maybe - 89.8% pass rate (305 runs last 60 days)
 	g.It("[PolarionID:76216][OTP][Feature:ClusterUpgrade][Late][MCOUpgrade:Post] Scale up nodes after upgrade", func() {
-		skipTestIfWorkersCannotBeScaled(oc.AsAdmin())
+		SkipTestIfWorkersCannotBeScaled(oc.AsAdmin())
 		var (
-			machineSet   = NewMachineSetList(oc.AsAdmin(), MachineAPINamespace).GetAllOrFail()[0]
-			clonedMSName = "cloned-tc-76216-scaleup"
+			machineSet       = OrFail[ManagedMachineResource](GetValidManagedMachineResource(oc.AsAdmin()))
+			clonedMSName     = "cloned-tc-76216-scaleup"
+			initialNodeCount = len(wMcp.GetNodesOrFail())
 		)
 
 		exutil.By("Clone the first machineset")
@@ -405,12 +430,18 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/upgrade][S
 		logger.Infof("OK!\n")
 
 		exutil.By("Check that the updated machineset can be scaled without problems")
-		defer wMcp.waitForComplete()
-		defer clonedMS.ScaleTo(0)
+		defer SafeCleanup(func() {
+			o.Expect(clonedMS.ScaleTo(0)).To(o.Succeed(),
+				"Error scaling down MachineSet %s", clonedMS.GetName())
+			o.Expect(wMcp.WaitForPoolToBeSettled(initialNodeCount)).To(o.Succeed(),
+				"MCP counts did not settle after scale-down.\n%s", wMcp.PrettyString())
+		})
 		o.Expect(clonedMS.ScaleTo(1)).To(o.Succeed(),
 			"Error scaling up MachineSet %s", clonedMS.GetName())
 		logger.Infof("Waiting %s machineset for being ready", clonedMS)
 		o.Eventually(clonedMS.GetIsReady, "20m", "2m").Should(o.BeTrue(), "MachineSet %s is not ready", clonedMS.GetName())
+		o.Expect(wMcp.WaitForPoolToBeSettled(initialNodeCount+1)).To(o.Succeed(),
+			"MCP counts did not settle after scale-up.\n%s", wMcp.PrettyString())
 		// When the node is created it is still executing rpm-ostree commands before joining
 		// If we delete the node (scale to 0) before MCO has fully finished its job, it can degrade the MCP
 		// Hence, we wait for ndoes to be updated before reverting to the initial state
