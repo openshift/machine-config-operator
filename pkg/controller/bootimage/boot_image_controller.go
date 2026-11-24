@@ -221,6 +221,7 @@ func New(
 	})
 
 	ccInformer.Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
+		AddFunc:    ctrl.addControllerConfig,
 		UpdateFunc: ctrl.updateControllerConfig,
 	})
 
@@ -302,6 +303,21 @@ func (ctrl *Controller) handleErr(err error, event string) {
 	klog.V(2).Infof("Dropping event %q out of the queue: %v", event, err)
 	ctrl.queue.Forget(event)
 	ctrl.queue.AddAfter(event, 1*time.Minute)
+}
+
+// addControllerConfig triggers reconciliation when the cluster's ControllerConfig is
+// created. A sync that ran before it existed downloaded boot images without its
+// additional trust bundle, and download failures are not retried on their own, so
+// they must be retried once the bundle is available. Other ControllerConfigs are
+// ignored.
+func (ctrl *Controller) addControllerConfig(obj interface{}) {
+	cc, ok := obj.(*mcfgv1.ControllerConfig)
+	if !ok || cc.Name != ctrlcommon.ControllerConfigName {
+		return
+	}
+
+	klog.Infof("ControllerConfig %s added, reconciling enrolled machine resources", cc.Name)
+	ctrl.enqueueEvent("ControllerConfigAdded")
 }
 
 // updateControllerConfig triggers reconciliation when the additional trust bundle in
