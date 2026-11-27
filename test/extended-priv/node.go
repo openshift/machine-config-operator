@@ -1184,26 +1184,44 @@ func (n *Node) ExecIP6Tables(rules []string) error {
 	return n.execIPTables(true, rules)
 }
 
-// FlushNftablesMCSBlockingRules saves and then flushes the mcs-blocking chain in the inet ovn-kubernetes nftables table.
+// mcsBlockingNFTTables lists the nftables tables that may hold the mcs-blocking chain, in
+// lookup order. CORENET-7495 (openshift/ovn-kubernetes#3429) moved the MCS-blocking rules
+// from the shared "ovn-kubernetes" table to a dedicated "openshift-ovn-kubernetes" table
+// and deletes the legacy chains from the shared one, so try the new location first and
+// fall back to the old one for older payloads.
+var mcsBlockingNFTTables = []string{"openshift-ovn-kubernetes", "ovn-kubernetes"}
+
+// FlushNftablesMCSBlockingRules saves and then flushes the mcs-blocking chain in whichever
+// of the mcsBlockingNFTTables tables currently holds it.
 // Returns the original rules so they can be restored later with RestoreNftablesMCSBlockingRules.
 func (n *Node) FlushNftablesMCSBlockingRules() (string, error) {
-	savedRules, stderr, err := n.DebugNodeWithChrootStd("nft", "list", "chain", "inet", "ovn-kubernetes", "mcs-blocking")
-	if err != nil {
-		logger.Warnf("nft mcs-blocking chain not found (nftables may not be in use). Stderr: %s", stderr)
-		return "", nil
+	for _, table := range mcsBlockingNFTTables {
+		savedRules, _, err := n.DebugNodeWithChrootStd("nft", "list", "chain", "inet", table, "mcs-blocking")
+		if err != nil {
+			continue
+		}
+
+		logger.Infof("%s. Flushing nftables mcs-blocking chain in table inet %s", n.GetName(), table)
+		output, flushErr := n.DebugNodeWithChroot("nft", "flush", "chain", "inet", table, "mcs-blocking")
+		if flushErr != nil {
+			logger.Errorf("Output: %s", output)
+			return savedRules, flushErr
+		}
+
+		return savedRules, nil
 	}
 
-	logger.Infof("%s. Flushing nftables mcs-blocking chain", n.GetName())
-	output, flushErr := n.DebugNodeWithChroot("nft", "flush", "chain", "inet", "ovn-kubernetes", "mcs-blocking")
-	if flushErr != nil {
-		logger.Errorf("Output: %s", output)
-		return savedRules, flushErr
-	}
-
-	return savedRules, nil
+	// Fail loudly instead of silently returning nil: a missing chain means the MCS port
+	// stays blocked and every caller fails later with an opaque curl error.
+	tables, stderr, _ := n.DebugNodeWithChrootStd("nft", "list", "tables")
+	return "", fmt.Errorf(
+		"no mcs-blocking chain found in any known nftables table (%v) on node %s; nft tables: %q; stderr: %q",
+		mcsBlockingNFTTables, n.GetName(), tables, stderr)
 }
 
 // RestoreNftablesMCSBlockingRules restores the mcs-blocking chain rules that were saved by FlushNftablesMCSBlockingRules.
+// The saved dump from `nft list chain` embeds its own table, so the rules are restored into
+// whichever table they were flushed from.
 // Using echo piped to `nft -f -` is the simplest approach. If we find problems with echo (e.g. special characters
 // in the rules), we can use the RemoteFile.Create approach to write the rules to a file on the node and then
 // run `nft -f <file>` instead.

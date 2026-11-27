@@ -507,7 +507,9 @@ func (mcp *MachineConfigPool) GetMCSIgnitionConfig(secure bool, ignitionVersion 
 		return "", err
 	}
 
-	cmd := []string{"curl", "-s"}
+	// Use -sS so that, when the request fails, curl's error message ends up in stderr
+	// (returned together with the error by the caller) instead of being swallowed.
+	cmd := []string{"curl", "-sS"}
 	if secure {
 		cmd = append(cmd, "-k")
 	}
