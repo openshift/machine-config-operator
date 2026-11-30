@@ -16,8 +16,20 @@ import (
 	osconfigv1 "github.com/openshift/api/config/v1"
 	machinev1beta1 "github.com/openshift/api/machine/v1beta1"
 
-	"github.com/openshift/machine-config-operator/pkg/controller/bootimage/marketplace"
+	ctrlcommon "github.com/openshift/machine-config-operator/pkg/controller/common"
 )
+
+func getVSphereCredentialsSecret(ctx context.Context, kubeClient clientset.Interface) (*corev1.Secret, error) {
+	secret, err := kubeClient.CoreV1().Secrets(ctrlcommon.MCONamespace).Get(ctx, ctrlcommon.VSphereCredentialsSecretName, metav1.GetOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("failed to fetch secret %s/%s: %w", ctrlcommon.MCONamespace, ctrlcommon.VSphereCredentialsSecretName, err)
+	}
+	return secret, nil
+}
+
+func getVSphereCredentialsForServer(secret *corev1.Secret, server string) (string, string) {
+	return string(secret.Data[server+".username"]), string(secret.Data[server+".password"])
+}
 
 // AzureVariant represents the different Azure marketplace image variants
 type AzureVariant string
@@ -49,7 +61,9 @@ type publisherOffer struct {
 // reconcileSkipped=true means the boot image could not be updated automatically (e.g.
 // custom or unknown image) and requires manual intervention; the condition is surfaced
 // via skew enforcement rather than returned as an error.
-func checkMachineSet(infra *osconfigv1.Infrastructure, machineSet *machinev1beta1.MachineSet, configMap *corev1.ConfigMap, arch string, secretClient clientset.Interface) (bool, bool, *machinev1beta1.MachineSet, string, error) {
+// additionalTrustBundle holds extra PEM CA certificates to trust when downloading boot
+// image artifacts; it is only used on platforms that download them (vSphere).
+func checkMachineSet(infra *osconfigv1.Infrastructure, machineSet *machinev1beta1.MachineSet, configMap *corev1.ConfigMap, arch string, secretClient clientset.Interface, additionalTrustBundle []byte) (bool, bool, *machinev1beta1.MachineSet, string, error) {
 	switch infra.Status.PlatformStatus.Type {
 	case osconfigv1.AWSPlatformType:
 		return reconcilePlatform(machineSet, infra, configMap, arch, secretClient, reconcileAWSProviderSpec)
@@ -58,10 +72,22 @@ func checkMachineSet(infra *osconfigv1.Infrastructure, machineSet *machinev1beta
 	case osconfigv1.GCPPlatformType:
 		return reconcilePlatform(machineSet, infra, configMap, arch, secretClient, reconcileGCPProviderSpec)
 	case osconfigv1.VSpherePlatformType:
-		return reconcilePlatform(machineSet, infra, configMap, arch, secretClient, reconcileVSphereProviderSpec)
+		return reconcilePlatform(machineSet, infra, configMap, arch, secretClient, withAdditionalTrustBundle(additionalTrustBundle, reconcileVSphereProviderSpec))
 	default:
 		klog.Infof("Skipping machineset %s, unsupported platform %s", machineSet.Name, infra.Status.PlatformStatus.Type)
 		return false, false, nil, "", nil
+	}
+}
+
+// withAdditionalTrustBundle adapts a vSphere provider spec reconcile function that downloads boot images to the
+// signature expected by reconcilePlatform, binding the CA certificates that the download must trust in addition
+// to the system roots.
+func withAdditionalTrustBundle(
+	additionalTrustBundle []byte,
+	reconcile func(*stream.Stream, string, *osconfigv1.Infrastructure, *machinev1beta1.VSphereMachineProviderSpec, string, clientset.Interface, []byte) (bool, bool, *machinev1beta1.VSphereMachineProviderSpec, string, error),
+) func(*stream.Stream, string, *osconfigv1.Infrastructure, *machinev1beta1.VSphereMachineProviderSpec, string, clientset.Interface) (bool, bool, *machinev1beta1.VSphereMachineProviderSpec, string, error) {
+	return func(streamData *stream.Stream, arch string, infra *osconfigv1.Infrastructure, providerSpec *machinev1beta1.VSphereMachineProviderSpec, machineSetName string, kubeClient clientset.Interface) (bool, bool, *machinev1beta1.VSphereMachineProviderSpec, string, error) {
+		return reconcile(streamData, arch, infra, providerSpec, machineSetName, kubeClient, additionalTrustBundle)
 	}
 }
 
@@ -109,14 +135,24 @@ func reconcilePlatform[T any](
 	return patchRequired, false, newMachineSet, rhcosVersion, nil
 }
 
-// reconcileGCPProviderSpec reconciles the GCP provider spec by updating boot images
-// Returns whether a patch is required, the updated provider spec, and any error
+// reconcileGCPProviderSpec reconciles the GCP provider spec by updating boot images.
+// Returns:
+//   - patchRequired: true when the MachineSet's providerSpec.Disks[].Image must be updated
+//   - reconcileSkipped: true when the current image is custom/unrecognised or no GCP image is available for the requested architecture; see reconcilePlatform
+//   - newProviderSpec: updated copy of providerSpec; nil when patchRequired=false
+//   - rhcosVersion: always empty for GCP (no marketplace path)
+//   - err: non-nil for stream or ignition errors that should degrade the CO
 func reconcileGCPProviderSpec(streamData *stream.Stream, arch string, _ *osconfigv1.Infrastructure, providerSpec *machinev1beta1.GCPMachineProviderSpec, machineSetName string, secretClient clientset.Interface) (bool, bool, *machinev1beta1.GCPMachineProviderSpec, string, error) {
+	streamArch, ok := streamData.Architectures[arch]
+	if !ok || streamArch.Images.Gcp == nil {
+		klog.Infof("no GCP boot image available for architecture %s, skipping update of MachineSet %s", arch, machineSetName)
+		return false, true, nil, "", nil
+	}
 
 	// Construct the new target bootimage from the configmap
 	// This formatting is based on how the installer constructs
 	// the boot image during cluster bootstrap
-	newBootImage := fmt.Sprintf("projects/%s/global/images/%s", streamData.Architectures[arch].Images.Gcp.Project, streamData.Architectures[arch].Images.Gcp.Name)
+	newBootImage := fmt.Sprintf("projects/%s/global/images/%s", streamArch.Images.Gcp.Project, streamArch.Images.Gcp.Name)
 
 	// Grab what the current bootimage is, compare to the newBootImage
 	// There is typically only one element in this Disk array, assume multiple to be safe
@@ -153,7 +189,12 @@ func reconcileGCPProviderSpec(streamData *stream.Stream, arch string, _ *osconfi
 }
 
 // reconcileAWSProviderSpec reconciles the AWS provider spec by updating AMIs.
-// Returns whether a patch is required, the updated provider spec, and any error.
+// Returns:
+//   - patchRequired: true when the MachineSet's AMI.ID must be updated
+//   - reconcileSkipped: true when the current AMI is unrecognised or the region image is unavailable; see reconcilePlatform
+//   - newProviderSpec: updated copy of providerSpec; nil when patchRequired=false
+//   - rhcosVersion: populated for marketplace/ROSA AMI paths; empty for standard AMIs
+//   - err: non-nil for AWS API or ignition errors that should degrade the CO
 func reconcileAWSProviderSpec(streamData *stream.Stream, arch string, _ *osconfigv1.Infrastructure, providerSpec *machinev1beta1.AWSMachineProviderConfig, machineSetName string, secretClient clientset.Interface) (bool, bool, *machinev1beta1.AWSMachineProviderConfig, string, error) {
 	ctx := context.TODO()
 	region := providerSpec.Placement.Region
@@ -172,46 +213,11 @@ func reconcileAWSProviderSpec(streamData *stream.Stream, arch string, _ *osconfi
 		return false, false, nil, "", err
 	}
 
-	currentImage, err := describeAMI(ctx, ec2Client, currentAMI)
+	newAMI, rhcosVersion, reconcileSkipped, err := resolveAWSTargetAMI(ctx, ec2Client, streamData, arch, region, currentAMI, machineSetName)
 	if err != nil {
 		return false, false, nil, "", err
 	}
-
-	kind, productID := detectAMIKind(currentImage)
-
-	var newAMI, rhcosVersion string
-	switch kind {
-	case amiKindStandard:
-		klog.Infof("MachineSet %s: detected standard RHCOS AMI %s", machineSetName, currentAMI)
-		awsRegionImage, err := streamData.GetAwsRegionImage(arch, region)
-		if err != nil {
-			klog.Infof("failed to get AMI for region %s: %v, skipping update of MachineSet %s", region, err, machineSetName)
-			return false, true, nil, "", nil
-		}
-		newAMI = awsRegionImage.Image
-
-	case amiKindMarketplace:
-		klog.Infof("MachineSet %s: detected marketplace AMI %s (%s)", machineSetName, currentAMI, marketplace.ProductName(productID))
-		newAMI, rhcosVersion, err = resolveMarketplaceAMI(ctx, ec2Client, streamData, arch, productID, machineSetName)
-		if err != nil {
-			return false, false, nil, "", err
-		}
-		if newAMI == "" {
-			return false, true, nil, "", nil
-		}
-
-	case amiKindROSA:
-		klog.Infof("MachineSet %s: detected ROSA marketplace AMI %s (%s)", machineSetName, currentAMI, marketplace.ProductName(productID))
-		newAMI, rhcosVersion, err = resolveMarketplaceAMI(ctx, ec2Client, streamData, arch, productID, machineSetName)
-		if err != nil {
-			return false, false, nil, "", err
-		}
-		if newAMI == "" {
-			return false, true, nil, "", nil
-		}
-
-	default:
-		klog.Infof("MachineSet %s: AMI %s has unrecognised owner, skipping boot image update", machineSetName, currentAMI)
+	if reconcileSkipped {
 		return false, true, nil, "", nil
 	}
 
@@ -235,7 +241,20 @@ func reconcileAWSProviderSpec(streamData *stream.Stream, arch string, _ *osconfi
 	return true, false, newProviderSpec, rhcosVersion, nil
 }
 
-func reconcileVSphereProviderSpec(streamData *stream.Stream, arch string, infra *osconfigv1.Infrastructure, providerSpec *machinev1beta1.VSphereMachineProviderSpec, _ string, kubeClient clientset.Interface) (bool, bool, *machinev1beta1.VSphereMachineProviderSpec, string, error) {
+// createVSphereVMTemplate finds or creates the RHCOS template VM, downloading the OVA when needed. It is a variable
+// only so that tests can stand in for the steps that need a live vCenter.
+var createVSphereVMTemplate = createNewVMTemplate
+
+// reconcileVSphereProviderSpec reconciles the vSphere provider spec by finding or creating the RHCOS template VM.
+// When the RHCOS OVA must be downloaded, the download trusts the system roots plus any CA certificates in
+// additionalTrustBundle.
+// Returns:
+//   - patchRequired: true when the MachineSet's providerSpec.Template must be updated to the resolved template name
+//   - reconcileSkipped: true when the workspace does not match any failure domain and cannot be managed automatically; see reconcilePlatform
+//   - newProviderSpec: updated copy of providerSpec; nil when patchRequired=false or reconcileSkipped=true
+//   - rhcosVersion: always empty for vSphere (template version is managed via VM properties, not surfaced here)
+//   - err: non-nil for vSphere API, credential, or ignition errors that should degrade the CO
+func reconcileVSphereProviderSpec(streamData *stream.Stream, arch string, infra *osconfigv1.Infrastructure, providerSpec *machinev1beta1.VSphereMachineProviderSpec, _ string, kubeClient clientset.Interface, additionalTrustBundle []byte) (bool, bool, *machinev1beta1.VSphereMachineProviderSpec, string, error) {
 
 	if infra.Spec.PlatformSpec.VSphere == nil {
 		klog.Warningf("Reconcile skipped: VSphere field is nil in PlatformSpec %v", infra.Spec.PlatformSpec)
@@ -254,15 +273,17 @@ func reconcileVSphereProviderSpec(streamData *stream.Stream, arch string, infra 
 
 	newProviderSpec := providerSpec.DeepCopy()
 
-	// Fetch the creds configmap
-	credsSc, err := kubeClient.CoreV1().Secrets("kube-system").Get(context.TODO(), "vsphere-creds", metav1.GetOptions{})
+	credsSc, err := getVSphereCredentialsSecret(context.TODO(), kubeClient)
 	if err != nil {
-		return false, false, nil, "", fmt.Errorf("failed to fetch vsphere-creds Secret during machineset sync: %w", err)
+		return false, false, nil, "", fmt.Errorf("failed to fetch vSphere credentials during machineset sync: %w", err)
 	}
 
-	newBootImg, patchRequired, err := createNewVMTemplate(streamData, providerSpec, infra, credsSc, kubeClient, arch, artifacts.Release)
+	newBootImg, patchRequired, reconcileSkipped, err := createVSphereVMTemplate(streamData, providerSpec, infra, credsSc, kubeClient, arch, artifacts.Release, additionalTrustBundle)
 	if err != nil {
 		return false, false, nil, "", err
+	}
+	if reconcileSkipped {
+		return false, true, nil, "", nil
 	}
 
 	// If patch is required, marshal the new providerspec into the machineset
@@ -278,7 +299,12 @@ func reconcileVSphereProviderSpec(streamData *stream.Stream, arch string, infra 
 }
 
 // reconcileAzureProviderSpec reconciles the Azure provider spec by updating boot images.
-// Returns whether a patch is required, the updated provider spec, and any error.
+// Returns:
+//   - patchRequired: true when the MachineSet's Image must be updated to the target marketplace image
+//   - reconcileSkipped: true when the image type or architecture is unsupported (e.g. ppc64le, SecurityType set, Gen1 unavailable); see reconcilePlatform
+//   - newProviderSpec: updated copy of providerSpec; nil when patchRequired=false or reconcileSkipped=true
+//   - rhcosVersion: always empty for Azure (version is encoded in the marketplace image SKU/version, not returned separately)
+//   - err: non-nil for stream, variant-detection, or ignition errors that should degrade the CO
 func reconcileAzureProviderSpec(streamData *stream.Stream, arch string, _ *osconfigv1.Infrastructure, providerSpec *machinev1beta1.AzureMachineProviderSpec, machineSetName string, secretClient clientset.Interface) (bool, bool, *machinev1beta1.AzureMachineProviderSpec, string, error) {
 
 	if arch == "ppc64le" || arch == "s390x" {
@@ -288,7 +314,7 @@ func reconcileAzureProviderSpec(streamData *stream.Stream, arch string, _ *oscon
 
 	if providerSpec.SecurityProfile != nil && providerSpec.SecurityProfile.Settings.SecurityType != "" {
 		klog.Infof("Skipping update for %s, machinesets/controlplanemachinesets with a SecurityType defined(%s in this case) is not currently supported for Azure", machineSetName, providerSpec.SecurityProfile.Settings.SecurityType)
-		return false, false, nil, "", nil
+		return false, true, nil, "", nil
 	}
 
 	currentImage := providerSpec.Image
@@ -328,7 +354,8 @@ func reconcileAzureProviderSpec(streamData *stream.Stream, arch string, _ *oscon
 	// Uploaded images(legacy) have a "gen2" in the resourceID field to indicate hyperGenV2
 	//
 	// Unpaid marketplace images:
-	// - have a "v2" in the SKU field to indicate hyperGenV2
+	// - have a "v2" in the SKU field to indicate hyperGenV2 (e.g. "aro_422-v2")
+	// - have a "gen2" in the SKU field to indicate hyperGenV2 (5.0+, e.g. "aro_5-0_x86_gen2")
 	// - aarch64 machinesets can only use hyperGenV2 images
 	//
 	// Paid marketplace images(MCO-1790):
@@ -339,15 +366,19 @@ func reconcileAzureProviderSpec(streamData *stream.Stream, arch string, _ *oscon
 	case usesLegacyImageUpload:
 		usesHyperVGen2 = strings.Contains(currentImage.ResourceID, "gen2")
 	case providerSpec.Image.Type == machinev1beta1.AzureImageTypeMarketplaceNoPlan:
-		usesHyperVGen2 = strings.Contains(currentImage.SKU, "v2") || arch == "aarch64"
+		usesHyperVGen2 = strings.Contains(currentImage.SKU, "v2") || strings.Contains(currentImage.SKU, "gen2") || arch == "aarch64"
 	default:
 		usesHyperVGen2 = !strings.Contains(currentImage.SKU, "gen1")
 	}
 
 	// Determine target image from RHCOS stream
-	targetImage, err := getTargetImageFromStream(streamArch, azureVariant, usesHyperVGen2, arch)
+	targetImage, reconcileSkipped, err := getTargetImageFromStream(streamArch, azureVariant, usesHyperVGen2, arch)
 	if err != nil {
 		return false, false, nil, "", err
+	}
+	if reconcileSkipped {
+		klog.Infof("Skipping machineset %s, no Gen1 Azure marketplace image available for architecture %s", machineSetName, arch)
+		return false, true, nil, "", nil
 	}
 
 	// If the current image matches, nothing to do here
@@ -417,8 +448,11 @@ func determineAzureVariant(usesLegacyImageUpload bool, currentImage machinev1bet
 	return "", fmt.Errorf("could not determine azure marketplace variant, cannot update boot images")
 }
 
-// getTargetImageFromStream determines the correct Azure marketplace image based on architecture and variant
-func getTargetImageFromStream(streamArch *stream.Arch, variant AzureVariant, usesHyperVGen2 bool, arch string) (machinev1beta1.Image, error) {
+// getTargetImageFromStream determines the correct Azure marketplace image based on architecture and variant.
+// Returns reconcileSkipped=true (with no error) when a Gen1 image is requested but the stream no longer
+// publishes one, e.g. once Gen1 Azure images are removed upstream (see CORS-4441): the boot image update is
+// skipped for this MachineSet rather than treated as an error, so skew enforcement can flag it as out of date.
+func getTargetImageFromStream(streamArch *stream.Arch, variant AzureVariant, usesHyperVGen2 bool, arch string) (machinev1beta1.Image, bool, error) {
 	marketplace := streamArch.RHELCoreOSExtensions.Marketplace.Azure
 
 	var imageSet *rhcos.AzureMarketplaceImages
@@ -440,11 +474,11 @@ func getTargetImageFromStream(streamArch *stream.Arch, variant AzureVariant, use
 	case AzureVariantOKEEMEA:
 		imageSet = marketplace.OKEEMEA
 	default:
-		return machinev1beta1.Image{}, fmt.Errorf("unsupported Azure variant")
+		return machinev1beta1.Image{}, false, fmt.Errorf("unsupported Azure variant")
 	}
 
 	if imageSet == nil {
-		return machinev1beta1.Image{}, fmt.Errorf("no Azure marketplace images available for variant %s", variant)
+		return machinev1beta1.Image{}, false, fmt.Errorf("no Azure marketplace images available for variant %s", variant)
 	}
 
 	var streamImage *rhcos.AzureMarketplaceImage
@@ -452,12 +486,12 @@ func getTargetImageFromStream(streamArch *stream.Arch, variant AzureVariant, use
 	// arm64 only uses hyperGenV2
 	if usesHyperVGen2 {
 		if imageSet.Gen2 == nil {
-			return machinev1beta1.Image{}, fmt.Errorf("no Gen2 Azure marketplace image available for architecture %s", arch)
+			return machinev1beta1.Image{}, false, fmt.Errorf("no Gen2 Azure marketplace image available for architecture %s", arch)
 		}
 		streamImage = imageSet.Gen2
 	} else {
 		if imageSet.Gen1 == nil {
-			return machinev1beta1.Image{}, fmt.Errorf("no Gen1 Azure marketplace image available for architecture %s", arch)
+			return machinev1beta1.Image{}, true, nil
 		}
 		streamImage = imageSet.Gen1
 	}
@@ -466,5 +500,5 @@ func getTargetImageFromStream(streamArch *stream.Arch, variant AzureVariant, use
 	// Convert stream image to Azure machine image
 	targetImage := getAzureImageFromStreamImage(*streamImage, isPaidImage)
 
-	return targetImage, nil
+	return targetImage, false, nil
 }

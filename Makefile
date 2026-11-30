@@ -1,3 +1,5 @@
+RUNTIME ?= podman
+
 E2E_ROOT_DIR = ./test
 E2E_SUITES = $(notdir $(wildcard $(E2E_ROOT_DIR)/e2e*))
 
@@ -57,6 +59,20 @@ _verify-e2e-%:
 image:
 	hack/build-image
 
+# Build the markdownlint container image.
+image-markdownlint:
+	$(RUNTIME) build -f ./hack/markdown/Dockerfile --tag mco-markdownlint:latest ./hack/markdown
+
+# Run the markdown linter in a container.
+lint-md: image-markdownlint
+	$(RUNTIME) run \
+		--rm=true \
+		$$(if command -v podman >/dev/null 2>&1 && [ "$(RUNTIME)" = "podman" ]; then echo "--userns=keep-id"; fi) \
+		--user $$(id -u):$$(id -g) \
+		--env LINT_TARGET=$${WHAT:-} \
+		-v $$(pwd):/workdir:Z \
+		mco-markdownlint:latest
+
 # Run tests
 test: test-unit test-e2e
 
@@ -80,9 +96,6 @@ go-deps:
 	go mod tidy
 	go mod vendor
 	go mod verify
-	# make scripts executable
-	chmod +x ./vendor/k8s.io/code-generator/generate-groups.sh
-	chmod +x ./vendor/k8s.io/code-generator/generate-internal-groups.sh
 
 # ENVTEST_K8S_VERSION refers to the version of kubebuilder assets to be downloaded by envtest binary.
 ENVTEST_K8S_VERSION = 1.32.1

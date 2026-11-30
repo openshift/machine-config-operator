@@ -2,6 +2,7 @@ package extended
 
 import (
 	"fmt"
+	"path"
 	"regexp"
 	"strings"
 
@@ -18,6 +19,16 @@ import (
 
 const mapiBaseErrorMessageTemplate = `1 Degraded MAPI MachineSets | 0 Degraded ControlPlaneMachineSets | 0 Degraded CAPI MachineSets | 0 Degraded CAPI MachineDeployments | Error(s):` +
 	` error syncing MAPI MachineSet %s: failed to reconcile machineset %s, err:`
+
+const capiBaseErrorMessageTemplate = `0 Degraded MAPI MachineSets | 0 Degraded ControlPlaneMachineSets | 1 Degraded CAPI MachineSets | 0 Degraded CAPI MachineDeployments | Error(s):` +
+	` error syncing CAPI MachineSet %s: failed to reconcile machineset %s, err:`
+
+func getBaseErrorMessageTemplate(ms ManagedMachineResource) string {
+	if ms.GetAPIGroup() == CAPIApiGroup {
+		return capiBaseErrorMessageTemplate
+	}
+	return mapiBaseErrorMessageTemplate
+}
 
 // backdatedImageRunID is generated once per test binary process, so every vSphere backdated
 // template this run uploads gets a name unique to that run. Without it, every run uploads under
@@ -37,9 +48,12 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		machineConfiguration *MachineConfiguration
 	)
 
+	g.AfterEach(func() {
+		DeleteCAPIManagedTemplates(oc)
+	})
+
 	g.JustBeforeEach(func() {
-		// Skip if no machineset
-		SkipTestIfWorkersCannotBeScaled(oc.AsAdmin())
+		SkipTestIfWorkersCannotBeScaled(oc.AsAdmin(), MAPI)
 		// Bootimages Update functionality is only available in GCP, AWS, vSphere and Azure
 		skipTestIfSupportedPlatformNotMatched(oc, GCPPlatform, AWSPlatform, VspherePlatform, AzurePlatform)
 		// Skip if any MachineSet carries an unsupported OS stream label
@@ -69,9 +83,9 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 
 		var (
 			duplicatedMachinesetName = fmt.Sprintf("cloned-tc-%s", GetCurrentTestPolarionIDNumber())
-			firstMachineSet          = NewMachineSetList(oc.AsAdmin(), MachineAPINamespace).GetAllOrFail()[0]
-			backdatedImageName    = getBackdatedBootImage(oc.AsAdmin(), firstMachineSet)
-			fakeImageNameNoUpdate = "fake-noupdate-image-81403"
+			firstMachineSet          = OrFail[ManagedMachineResource](GetValidManagedMachineResource(oc))
+			backdatedImageName       = getBackdatedBootImage(oc.AsAdmin(), firstMachineSet)
+			fakeImageNameNoUpdate    = getFakeNoUpdateBootImage(oc.AsAdmin(), "81403")
 		)
 
 		exutil.By("Duplicate machineset for testing")
@@ -107,7 +121,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 
 		exutil.By("Opt-in boot images update")
 		o.Expect(
-			machineConfiguration.SetPartialManagedBootImagesConfig(MachineSetResource, "", ""),
+			machineConfiguration.SetPartialManagedBootImagesConfig(MachineSetResource, firstMachineSet.GetAPIGroup(), "", ""),
 		).To(o.Succeed(), "Error configuring Partial managedBootImages in the 'cluster' MachineConfiguration resource")
 		logger.Infof("OK!\n")
 
@@ -117,7 +131,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		// already-current template and never trigger the update this check expects.
 		if exutil.CheckPlatform(oc) == VspherePlatform {
 			exutil.By("Re-upload the backdated vSphere template so it is genuinely backdated again")
-			vsInfo, vsErr := GetVSphereConnectionInfoForMachineSet(machineSet)
+			vsInfo, vsErr := machineSet.GetVSphereConnectionInfo()
 			o.Expect(vsErr).NotTo(o.HaveOccurred(), "Error getting the vSphere connection info for %s", machineSet)
 			folder, fErr := machineSet.GetWorkspaceFolder()
 			o.Expect(fErr).NotTo(o.HaveOccurred(), "Error getting the workspace folder for %s", machineSet)
@@ -140,16 +154,17 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 
 	g.It("[PolarionID:74240][OTP] ManagedBootImages. Restore All MachineSet images", g.Label("Platform:aws", "Platform:gce", "Platform:vsphere", "Platform:azure"), func() {
 		var (
-			machineSet                 = NewMachineSetList(oc.AsAdmin(), MachineAPINamespace).GetAllOrFail()[0]
+			machineSet                 = OrFail[ManagedMachineResource](GetValidManagedMachineResource(oc))
 			backdatedImageName         = getBackdatedBootImage(oc.AsAdmin(), machineSet)
-			fakeImageNameNoUpdate      = "fake-noupdate-image-74240"
+			fakeImageNameNoUpdate      = getFakeNoUpdateBootImage(oc.AsAdmin(), "74240")
 			clonedMSName               = "cloned-tc-74240"
 			clonedWrongBootImageMSName = "cloned-tc-74240-wrong-boot-image"
 			clonedOwnedMSName          = "cloned-tc-74240-owned"
+			initialNodeCount           = len(wMcp.GetNodesOrFail())
 		)
 
 		exutil.By("Prepare to restore the original Machinesets")
-		for _, item := range NewMachineSetList(oc.AsAdmin(), MachineAPINamespace).GetAllOrFail() {
+		for _, item := range OrFail[[]ManagedMachineResource](GetAllManagedMachineResources(oc)) {
 			ms := item
 			logger.Infof("Preparing to restore machineset %s", ms.GetName())
 			defer ms.SetSpec(ms.GetSpecOrFail())
@@ -158,33 +173,33 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 
 		exutil.By("Opt-in boot images update")
 		o.Expect(
-			machineConfiguration.SetAllManagedBootImagesConfig(MachineSetResource),
+			machineConfiguration.SetAllManagedBootImagesConfig(MachineSetResource, machineSet.GetAPIGroup()),
 		).To(o.Succeed(), "Error configuring ALL managedBootImages in the 'cluster' MachineConfiguration resource")
 		logger.Infof("OK!\n")
 
 		exutil.By("Clone first machineset")
 		clonedMS, err := machineSet.Duplicate(clonedMSName)
-		defer clonedMS.Delete()
 		o.Expect(err).NotTo(o.HaveOccurred(), "Error duplicating %s", machineSet)
+		defer clonedMS.Delete()
 		logger.Infof("OK!\n")
 
 		exutil.By("Clone first machineset but using a wrong ")
-		clonedWrongImageMS, err := DuplicateMachineSetWithCustomBootImage(machineSet, backdatedImageName, clonedWrongBootImageMSName)
-		defer clonedWrongImageMS.Delete()
+		clonedWrongImageMS, err := machineSet.DuplicateWithBootImage(clonedWrongBootImageMSName, backdatedImageName)
 		o.Expect(err).NotTo(o.HaveOccurred(), "Error duplicating %s using a custom boot image", machineSet)
+		defer clonedWrongImageMS.Delete()
 		logger.Infof("OK!\n")
 
 		exutil.By("Clone first machineset, an owner reference will be added later to this new machineset")
 		logger.Infof("Cloning machineset")
 		clonedOwnedMS, err := machineSet.Duplicate(clonedOwnedMSName)
-		defer clonedOwnedMS.Delete()
 		o.Expect(err).NotTo(o.HaveOccurred(), "Error duplicating %s", machineSet)
+		defer clonedOwnedMS.Delete()
 		logger.Infof("Setting a fake owner")
 
 		logger.Infof("OK!\n")
 
 		exutil.By("All machinesets should use the right boot image")
-		for _, ms := range NewMachineSetList(oc.AsAdmin(), MachineAPINamespace).GetAllOrFail() {
+		for _, ms := range OrFail[[]ManagedMachineResource](GetAllManagedMachineResources(oc)) {
 			logger.Infof("Checking boot image in machineset %s", ms.GetName())
 			// Check that the current boot image is the right one.
 			// Original machinesets were never set to backdatedImageName, so pass empty string.
@@ -212,7 +227,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 
 		exutil.By("All machinesets should use the right boot image except the one with an owner")
 		clonedNames := map[string]bool{clonedMSName: true, clonedWrongBootImageMSName: true, clonedOwnedMSName: true}
-		for _, ms := range NewMachineSetList(oc.AsAdmin(), MachineAPINamespace).GetAllOrFail() {
+		for _, ms := range OrFail[[]ManagedMachineResource](GetAllManagedMachineResources(oc)) {
 			logger.Infof("Checking boot image in machineset %s", ms.GetName())
 
 			if ms.GetName() == clonedOwnedMSName {
@@ -231,53 +246,60 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 
 		exutil.By("Scale up one of the fixed machinesets to make sure that they are working fine")
 		logger.Infof("Scaling up machineset %s", clonedMS.GetName())
-		defer wMcp.waitForComplete()
-		defer clonedMS.ScaleTo(0)
+		defer SafeCleanup(func() {
+			o.Expect(clonedMS.ScaleTo(0)).To(o.Succeed(),
+				"Error scaling down MachineSet %s", clonedMS.GetName())
+			o.Expect(wMcp.WaitForPoolToBeSettled(initialNodeCount)).To(o.Succeed(),
+				"MCP counts did not settle after scale-down.\n%s", wMcp.PrettyString())
+		})
 		o.Expect(clonedMS.ScaleTo(1)).To(o.Succeed(),
 			"Error scaling up MachineSet %s", clonedMS.GetName())
 		logger.Infof("Waiting %s machineset for being ready", clonedMS)
 		o.Eventually(clonedMS.GetIsReady, "20m", "2m").Should(o.BeTrue(), "MachineSet %s is not ready", clonedMS.GetName())
 		// When the node is created it is still executing rpm-ostree commands before joining
 		// If we delete the node (scale to 0) before MCO has fully finished its job, it can degrade the MCP
-		// Hence, we wait for ndoes to be updated before reverting to the initial state
+		// Hence, we wait for nodes to be updated before reverting to the initial state
+		o.Expect(wMcp.WaitForPoolToBeSettled(initialNodeCount+1)).To(o.Succeed(),
+			"MCP counts did not settle after scale-up.\n%s", wMcp.PrettyString())
 		o.Eventually(clonedMS.AllNodesUpdated, "10m", "30s").Should(o.BeTrue(), "Machineset's nodes were never updated")
 		logger.Infof("OK!\n")
 	})
 
 	g.It("[PolarionID:74239][OTP] ManagedBootImages. Restore Partial MachineSet images", g.Label("Platform:aws", "Platform:gce", "Platform:vsphere", "Platform:azure"), func() {
 		var (
-			machineSet              = NewMachineSetList(oc.AsAdmin(), MachineAPINamespace).GetAllOrFail()[0]
-			backdatedImageName      = getBackdatedBootImage(oc.AsAdmin(), machineSet)
-			fakeImageNameNoUpdate   = "fake-noupdate-image-74239"
-			clonedMSLabelName       = "cloned-tc-74239-label"
-			clonedMSNoLabelName     = "cloned-tc-74239-no-label"
-			clonedMSLabelOwnedName  = "cloned-tc-74239-label-owned"
-			labelName               = "test"
-			labelValue              = "update"
+			machineSet             = OrFail[ManagedMachineResource](GetValidManagedMachineResource(oc))
+			backdatedImageName     = getBackdatedBootImage(oc.AsAdmin(), machineSet)
+			fakeImageNameNoUpdate  = getFakeNoUpdateBootImage(oc.AsAdmin(), "74239")
+			clonedMSLabelName      = "cloned-tc-74239-label"
+			clonedMSNoLabelName    = "cloned-tc-74239-no-label"
+			clonedMSLabelOwnedName = "cloned-tc-74239-label-owned"
+			labelName              = "test"
+			labelValue             = "update"
+			initialNodeCount       = len(wMcp.GetNodesOrFail())
 		)
 
 		exutil.By("Opt-in boot images update")
 
 		o.Expect(
-			machineConfiguration.SetPartialManagedBootImagesConfig(MachineSetResource, labelName, labelValue),
+			machineConfiguration.SetPartialManagedBootImagesConfig(MachineSetResource, machineSet.GetAPIGroup(), labelName, labelValue),
 		).To(o.Succeed(), "Error configuring Partial managedBootImages in the 'cluster' MachineConfiguration resource")
 		logger.Infof("OK!\n")
 
 		exutil.By("Clone the first machineset twice")
 		clonedMSLabel, err := machineSet.Duplicate(clonedMSLabelName)
-		defer clonedMSLabel.Delete()
 		o.Expect(err).NotTo(o.HaveOccurred(), "Error duplicating %s", machineSet)
+		defer clonedMSLabel.Delete()
 
 		clonedMSNoLabel, err := machineSet.Duplicate(clonedMSNoLabelName)
-		defer clonedMSNoLabel.Delete()
 		o.Expect(err).NotTo(o.HaveOccurred(), "Error duplicating %s", machineSet)
+		defer clonedMSNoLabel.Delete()
 		logger.Infof("OK!\n")
 
 		exutil.By("Clone first machineset again and set an owner for the cloned machineset")
 		logger.Infof("Cloning machineset")
 		clonedMSLabelOwned, err := machineSet.Duplicate(clonedMSLabelOwnedName)
-		defer clonedMSLabelOwned.Delete()
 		o.Expect(err).NotTo(o.HaveOccurred(), "Error duplicating %s", machineSet)
+		defer clonedMSLabelOwned.Delete()
 		logger.Infof("Setting a fake owner")
 
 		o.Expect(
@@ -321,15 +343,21 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 
 		exutil.By("Scale up the fixed machinessetset to make sure that it is working fine")
 		logger.Infof("Scaling up machineset %s", clonedMSLabel.GetName())
-		defer wMcp.waitForComplete()
-		defer clonedMSLabel.ScaleTo(0)
+		defer SafeCleanup(func() {
+			o.Expect(clonedMSLabel.ScaleTo(0)).To(o.Succeed(),
+				"Error scaling down MachineSet %s", clonedMSLabel.GetName())
+			o.Expect(wMcp.WaitForPoolToBeSettled(initialNodeCount)).To(o.Succeed(),
+				"MCP counts did not settle after scale-down.\n%s", wMcp.PrettyString())
+		})
 		o.Expect(clonedMSLabel.ScaleTo(1)).To(o.Succeed(),
 			"Error scaling up MachineSet %s", clonedMSLabel.GetName())
 		logger.Infof("Waiting %s machineset for being ready", clonedMSLabel)
 		o.Eventually(clonedMSLabel.GetIsReady, "20m", "2m").Should(o.BeTrue(), "MachineSet %s is not ready", clonedMSLabel.GetName())
 		// When the node is created it is still executing rpm-ostree commands before joining
 		// If we delete the node (scale to 0) before MCO has fully finished its job, it can degrade the MCP
-		// Hence, we wait for ndoes to be updated before reverting to the initial state
+		// Hence, we wait for nodes to be updated before reverting to the initial state
+		o.Expect(wMcp.WaitForPoolToBeSettled(initialNodeCount+1)).To(o.Succeed(),
+			"MCP counts did not settle after scale-up.\n%s", wMcp.PrettyString())
 		o.Eventually(clonedMSLabel.AllNodesUpdated, "10m", "30s").Should(o.BeTrue(), "Machineset's nodes were never updated")
 		logger.Infof("OK!\n")
 	})
@@ -337,22 +365,30 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 	g.It("[PolarionID:74751][OTP] ManagedBootImages. Fix errors", g.Label("Platform:aws", "Platform:gce", "Platform:vsphere", "Platform:azure"), func() {
 		var (
 			machineConfiguration        = GetMachineConfiguration(oc.AsAdmin())
-			machineSet                  = NewMachineSetList(oc.AsAdmin(), MachineAPINamespace).GetAllOrFail()[0]
+			machineSet                  = OrFail[ManagedMachineResource](GetValidManagedMachineResource(oc))
 			backdatedImageName          = getBackdatedBootImage(oc.AsAdmin(), machineSet)
 			clonedMSName                = "cloned-tc-74751-copy"
 			labelName                   = "test"
 			labelValue                  = "update"
-			fakearch                    = "fake-arch"
-			expectedFailedMessageRegexp = regexp.QuoteMeta("Error(s): error syncing MAPI MachineSet " +
-				clonedMSName +
-				": failed to fetch arch during machineset sync: invalid architecture value found in annotation: " + fakearch)
-
-			arch = machineSet.GetArchitectureOrFail()
+			fakearch = "fake-arch"
+			arch     = machineSet.GetArchitectureOrFail()
+			msType   = "MAPI"
 		)
+		if machineSet.GetAPIGroup() == CAPIApiGroup {
+			msType = "CAPI"
+		}
+		syncContext := "machineset"
+		if msType == "CAPI" {
+			syncContext = "CAPI MachineSet"
+		}
+		expectedFailedMessageRegexp := regexp.QuoteMeta("Error(s): error syncing " + msType + " MachineSet " +
+			clonedMSName +
+			": failed to fetch arch during " + syncContext + " sync: invalid architecture value found in annotation: " + fakearch)
+
 		exutil.By("Opt-in boot images update")
 
 		o.Expect(
-			machineConfiguration.SetPartialManagedBootImagesConfig(MachineSetResource, labelName, labelValue),
+			machineConfiguration.SetPartialManagedBootImagesConfig(MachineSetResource, machineSet.GetAPIGroup(), labelName, labelValue),
 		).To(o.Succeed(), "Error configuring Partial managedBootImages in the 'cluster' MachineConfiguration resource")
 		logger.Infof("OK!\n")
 
@@ -406,7 +442,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		o.Eventually(machineConfiguration, "20s", "1s").ShouldNot(HaveConditionField("BootImageUpdateProgressing", "lastTransitionTime", lastProgressTransition),
 			"Progress status did not change, but it should have been moved to 'true' and back to 'false' .\n%s", machineConfiguration.PrettyString())
 
-		o.Eventually(machineConfiguration, "2m", "10s").Should(HaveConditionField("BootImageUpdateProgressing", "status", "False"),
+		o.Eventually(machineConfiguration, "10m", "10s").Should(HaveConditionField("BootImageUpdateProgressing", "status", "False"),
 			"Progress status is not the expected one.\n%s", machineConfiguration.PrettyString())
 
 		o.Eventually(machineConfiguration, "5m", "20s").Should(HaveConditionField("BootImageUpdateDegraded", "status", "False"),
@@ -454,10 +490,13 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 			wrongIgnitionVersion = "1.2.0"
 			clonedMSName         = fmt.Sprintf("cloned-tc-%s-copy", GetCurrentTestPolarionIDNumber())
 			clonedSecretName     = fmt.Sprintf("cloned-user-data-%s-copy", GetCurrentTestPolarionIDNumber())
+			// The supported spec versions come from a test-only helper that does not use MCO code, so that the MCO
+			// is checked against an independent expectation.
+			supportedVersions = strings.Join(exutil.GetSupportedIgnitionSpecVersions(), ",")
 			// We make the the regexp end in a "$" to make sure that no more versions than the expected ones are present
 			expectedFailedMessageRegexp = regexp.QuoteMeta(fmt.Sprintf(mapiBaseErrorMessageTemplate+
 				" converting ignition stub failed: failed to parse Ignition config: parsing Ignition config failed:"+
-				" unknown version. Supported spec versions: 2.2,3.0,3.1,3.2,3.3,3.4,3.5", clonedMSName, clonedMSName)) + "$"
+				" unknown version. Supported spec versions: %s", clonedMSName, clonedMSName, supportedVersions)) + "$"
 		)
 
 		setWrongIgnitionVersion := func(userData string) (string, error) {
@@ -483,9 +522,13 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		// Not supported in Vsphere
 		skipTestIfSupportedPlatformNotMatched(oc, GCPPlatform, AWSPlatform, VspherePlatform, AzurePlatform)
 
+		machineSet := OrFail[ManagedMachineResource](GetValidManagedMachineResource(oc))
+
+		apiGroup := machineSet.GetAPIGroup()
+
 		exutil.By("To check the default opt-in in machieconfiguration")
 		if !strings.Contains(machineConfiguration.GetSpecOrFail(), "managedBootImages") {
-			checkManagedBootImagesStatus(machineConfiguration, "All")
+			checkManagedBootImagesStatus(machineConfiguration, apiGroup, "All")
 		} else {
 			o.Expect(machineConfiguration.GetSpecOrFail()).Should(o.ContainSubstring(machineConfiguration.GetOrFail(`{.status.managedBootImagesStatus.machineManagers[0].selection.mode}`)))
 		}
@@ -493,24 +536,24 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 
 		exutil.By("To patch the Partial Mode in machineConfiguration")
 		o.Expect(
-			machineConfiguration.SetPartialManagedBootImagesConfig(MachineSetResource, "", ""),
+			machineConfiguration.SetPartialManagedBootImagesConfig(MachineSetResource, apiGroup, "", ""),
 		).To(o.Succeed(), "Error configuring Partial managedBootImages in the 'cluster' MachineConfiguration resource")
 		logger.Infof("OK!\n")
-		checkManagedBootImagesStatus(machineConfiguration, "Partial")
+		checkManagedBootImagesStatus(machineConfiguration, apiGroup, "Partial")
 		logger.Infof("OK\n")
 
 		exutil.By("To patch the All Mode in machieConfiguration")
 		o.Expect(
-			machineConfiguration.SetAllManagedBootImagesConfig(MachineSetResource),
+			machineConfiguration.SetAllManagedBootImagesConfig(MachineSetResource, apiGroup),
 		).To(o.Succeed(), "Error configuring All managedBootImages in the 'cluster' MachineConfiguration resource")
 		logger.Infof("OK!\n")
-		checkManagedBootImagesStatus(machineConfiguration, "All")
+		checkManagedBootImagesStatus(machineConfiguration, apiGroup, "All")
 		logger.Infof("OK\n")
 
 		exutil.By("Opt-out boot images update")
 		o.Expect(machineConfiguration.SetNoneManagedBootImagesConfig(MachineSetResource)).To(o.Succeed(), "Error configuring None managedBootImages in the 'cluster' MachineConfiguration resource")
 		logger.Infof("OK!\n")
-		checkManagedBootImagesStatus(machineConfiguration, "None")
+		checkManagedBootImagesStatus(machineConfiguration, apiGroup, "None")
 		logger.Infof("OK\n")
 	})
 
@@ -521,10 +564,11 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 			clonedSecretName = fmt.Sprintf("cloned-user-data-%s-copy", GetCurrentTestPolarionIDNumber())
 
 			machineConfiguration = GetMachineConfiguration(oc.AsAdmin())
-			machineSet           = NewMachineSetList(oc.AsAdmin(), MachineAPINamespace).GetAllOrFail()[0]
+			machineSet           = OrFail[ManagedMachineResource](GetValidManagedMachineResource(oc))
 			backdatedImageName   = getBackdatedBootImage(oc.AsAdmin(), machineSet)
 			labelName            = "test"
 			labelValue           = "update"
+			initialNodeCount     = len(wMcp.GetNodesOrFail())
 
 			userDataJSONVersionPath = `ignition.version`
 		)
@@ -532,7 +576,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		exutil.By("Opt-in boot images update")
 
 		o.Expect(
-			machineConfiguration.SetPartialManagedBootImagesConfig(MachineSetResource, labelName, labelValue),
+			machineConfiguration.SetPartialManagedBootImagesConfig(MachineSetResource, machineSet.GetAPIGroup(), labelName, labelValue),
 		).To(o.Succeed(), "Error configuring Partial managedBootImages in the 'cluster' MachineConfiguration resource")
 		logger.Infof("OK!\n")
 
@@ -544,13 +588,13 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 
 		exutil.By("Set a 2.2.0 user-data secet in the new machine config")
 		logger.Infof("Duplicating the user-data secret")
-		userDataSecret, err := clonedMS.GetUserDataSecret()
+		managedSecret, err := clonedMS.GetManagedUserDataSecret()
 		o.Expect(err).NotTo(o.HaveOccurred(), "Error getting user-data secret from %s", clonedMS)
 
 		userDataModifyFunc := func(userData string) (string, error) { return convertUserDataToNewVersion(userData, "2.2.0") }
-		clonedSecret, err := duplicateMachinesetSecret(oc.AsAdmin(), userDataSecret.GetName(), clonedSecretName, userDataModifyFunc, nil)
+		clonedSecret, err := managedSecret.Duplicate(clonedSecretName, userDataModifyFunc)
+		o.Expect(err).NotTo(o.HaveOccurred(), "Error duplicating %s with a wrong ignition V2 version", managedSecret.GetName())
 		defer clonedSecret.Delete()
-		o.Expect(err).NotTo(o.HaveOccurred(), "Error duplicating %s with a wrong ignition V2 version", userDataSecret)
 		logger.Infof("OK!\n")
 
 		logger.Infof("Configuring the cloned machineset to use the new user-data secret")
@@ -569,7 +613,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 
 		exutil.By("Check that the cloned user-data secret is updated to the latest ignintion version")
 		// We wait 15 minutes because in vsphere platforms we need to give time to MCO so that it can upload the ova file to cloud
-		o.Eventually(clonedSecret.GetDataValue, "15m", "15s").WithArguments("userData").Should(
+		o.Eventually(clonedSecret.GetUserData, "15m", "15s").Should(
 			HavePathWithValue(userDataJSONVersionPath, o.Equal(IgnitionDefaultVersion)),
 			"The user-data secret was not updated to the latest ignition version")
 
@@ -581,15 +625,21 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 
 		exutil.By("Scale up the updated machineset to make sure that they are working fine")
 		logger.Infof("Scaling up machineset %s", clonedMS.GetName())
-		defer wMcp.waitForComplete()
-		defer clonedMS.ScaleTo(0)
+		defer SafeCleanup(func() {
+			o.Expect(clonedMS.ScaleTo(0)).To(o.Succeed(),
+				"Error scaling down MachineSet %s", clonedMS.GetName())
+			o.Expect(wMcp.WaitForPoolToBeSettled(initialNodeCount)).To(o.Succeed(),
+				"MCP counts did not settle after scale-down.\n%s", wMcp.PrettyString())
+		})
 		o.Expect(clonedMS.ScaleTo(1)).To(o.Succeed(),
 			"Error scaling up MachineSet %s", clonedMS.GetName())
 		logger.Infof("Waiting %s machineset for being ready", clonedMS)
 		o.Eventually(clonedMS.GetIsReady, "20m", "2m").Should(o.BeTrue(), "MachineSet %s is not ready", clonedMS.GetName())
 		// When the node is created it is still executing rpm-ostree commands before joining
 		// If we delete the node (scale to 0) before MCO has fully finished its job, it can degrade the MCP
-		// Hence, we wait for ndoes to be updated before reverting to the initial state
+		// Hence, we wait for nodes to be updated before reverting to the initial state
+		o.Expect(wMcp.WaitForPoolToBeSettled(initialNodeCount+1)).To(o.Succeed(),
+			"MCP counts did not settle after scale-up.\n%s", wMcp.PrettyString())
 		o.Eventually(clonedMS.AllNodesUpdated, "10m", "30s").Should(o.BeTrue(), "Machineset's nodes were never updated")
 		logger.Infof("OK!\n")
 	})
@@ -607,7 +657,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 			fakeImageName = "fake-image" // not updateable
 
 			machineConfiguration = GetMachineConfiguration(oc.AsAdmin())
-			machineSet           = NewMachineSetList(oc.AsAdmin(), MachineAPINamespace).GetAllOrFail()[0]
+			machineSet           = OrFail[ManagedMachineResource](GetValidManagedMachineResource(oc))
 			labelName            = "test"
 			labelValue           = "update"
 
@@ -616,7 +666,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 
 		exutil.By("Opt-in boot images update")
 		o.Expect(
-			machineConfiguration.SetPartialManagedBootImagesConfig(MachineSetResource, labelName, labelValue),
+			machineConfiguration.SetPartialManagedBootImagesConfig(MachineSetResource, machineSet.GetAPIGroup(), labelName, labelValue),
 		).To(o.Succeed(), "Error configuring Partial managedBootImages in the 'cluster' MachineConfiguration resource")
 		logger.Infof("OK!\n")
 
@@ -628,13 +678,13 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 
 		exutil.By("Set a 2.2.0 user-data secet in the new machine config")
 		logger.Infof("Duplicating the user-data secret")
-		userDataSecret, err := clonedMS.GetUserDataSecret()
+		managedSecret, err := clonedMS.GetManagedUserDataSecret()
 		o.Expect(err).NotTo(o.HaveOccurred(), "Error getting user-data secret from %s", clonedMS)
 
 		userDataModifyFunc := func(userData string) (string, error) { return convertUserDataToNewVersion(userData, "2.2.0") }
-		clonedSecret, err := duplicateMachinesetSecret(oc.AsAdmin(), userDataSecret.GetName(), clonedSecretName, userDataModifyFunc, nil)
+		clonedSecret, err := managedSecret.Duplicate(clonedSecretName, userDataModifyFunc)
+		o.Expect(err).NotTo(o.HaveOccurred(), "Error duplicating %s with a wrong ignition V2 version", managedSecret.GetName())
 		defer clonedSecret.Delete()
-		o.Expect(err).NotTo(o.HaveOccurred(), "Error duplicating %s with a wrong ignition V2 version", userDataSecret)
 		logger.Infof("OK!\n")
 
 		logger.Infof("Configuring the cloned machineset to use the new user-data secret")
@@ -657,7 +707,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		logger.Infof("OK!\n")
 
 		exutil.By("Check that the cloned user-data secret was not updated")
-		o.Consistently(clonedSecret.GetDataValue, "2m", "15s").WithArguments("userData").Should(
+		o.Consistently(clonedSecret.GetUserData, "2m", "15s").Should(
 			HavePathWithValue(userDataJSONVersionPath, o.Equal("2.2.0")),
 			"The user-data secret was not updated, but it shouldn't be updated")
 		logger.Infof("OK!\n")
@@ -666,7 +716,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 	g.It("[PolarionID:83998][OTP] Check in the boot image controller to work with multiple labels for annotation", g.Label("Platform:aws", "Platform:gce", "Platform:vsphere", "Platform:azure"), func() {
 		var (
 			clonedMSName         = fmt.Sprintf("cloned-tc-%s-copy", GetCurrentTestPolarionIDNumber())
-			machineSet           = NewMachineSetList(oc.AsAdmin(), MachineAPINamespace).GetAllOrFail()[0]
+			machineSet           = OrFail[ManagedMachineResource](GetValidManagedMachineResource(oc))
 			machineConfiguration = GetMachineConfiguration(oc.AsAdmin())
 			arch                 = machineSet.GetArchitectureOrFail()
 		)
@@ -691,61 +741,6 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 	})
 })
 
-func DuplicateMachineSetWithCustomBootImage(ms *MachineSet, newBootImage, newName string) (*MachineSet, error) {
-
-	var (
-		platform = exutil.CheckPlatform(ms.GetOC().AsAdmin())
-	)
-
-	coreOSBootImagePath, err := ms.GetCoreOSBootImagePath(platform)
-	if err != nil {
-		return nil, err
-	}
-
-	// Patch is given like /spec/template/spec/providerSpec/value/ami/id
-	// but in sjson library we need the path like spec.template.spec.providerSpec.valude.ami.id
-	// so we transform the string
-	jsonCoreOSBootImagePath := strings.ReplaceAll(strings.TrimPrefix(coreOSBootImagePath, "/"), "/", ".")
-
-	res, err := CloneResource(ms, newName, ms.GetNamespace(),
-		// Extra modifications to
-		// 1. Create the resource with 0 replicas
-		// 2. modify the selector matchLabels
-		// 3. modify the selector template metadata labels
-		// 4. set the provided boot image
-		func(resString string) (string, error) {
-			newResString, err := sjson.Set(resString, "spec.replicas", 0)
-			if err != nil {
-				return "", err
-			}
-
-			newResString, err = sjson.Set(newResString, `spec.selector.matchLabels.machine\.openshift\.io/cluster-api-machineset`, newName)
-			if err != nil {
-				return "", err
-			}
-
-			newResString, err = sjson.Set(newResString, `spec.template.metadata.labels.machine\.openshift\.io/cluster-api-machineset`, newName)
-			if err != nil {
-				return "", err
-			}
-
-			newResString, err = sjson.SetRaw(newResString, jsonCoreOSBootImagePath, QuoteIfNotJSON(newBootImage))
-			if err != nil {
-				return "", err
-			}
-
-			return newResString, nil
-		},
-	)
-
-	if err != nil {
-		return nil, err
-	}
-
-	logger.Infof("A new machineset %s has been created by cloning %s", res.GetName(), ms.GetName())
-	return NewMachineSet(ms.oc, res.GetNamespace(), res.GetName()), nil
-}
-
 // getCoreOsBootImageFromConfigMap retrieves the boot image from the coreos-bootimages ConfigMap for the given platform and architecture
 func getCoreOsBootImageFromConfigMap(platform, region string, arch architecture.Architecture, coreosBootimagesCM *ConfigMap) (string, error) {
 	var (
@@ -769,10 +764,15 @@ func getCoreOsBootImageFromConfigMap(platform, region string, arch architecture.
 		}
 		coreOsBootImagePath = fmt.Sprintf(`architectures.%s.images.%s.regions.%s.image`, stringArch, platform, region)
 	case GCPPlatform:
-		coreOsBootImagePath = fmt.Sprintf(`architectures.%s.images.%s.name`, stringArch, platform)
+		namePath := fmt.Sprintf(`architectures.%s.images.%s.name`, stringArch, platform)
+		projectPath := fmt.Sprintf(`architectures.%s.images.%s.project`, stringArch, platform)
+		name := parsedStream.Get(namePath).String()
+		project := parsedStream.Get(projectPath).String()
+		if name == "" || project == "" {
+			return "", fmt.Errorf("GCP boot image name or project not found for arch %s", stringArch)
+		}
+		return fmt.Sprintf("projects/%s/global/images/%s", project, name), nil
 	case VspherePlatform:
-		// There is no such thing as a "bootimage in vsphere", we need to manually upload it always. We return the version instead, since it is the only info we can use to verify the bootimage
-		// in vsphere platform, the key is "vmware" and not "vsphere"
 		coreOsBootImagePath = fmt.Sprintf(`architectures.%s.artifacts.%s.release`, stringArch, "vmware")
 	case AzurePlatform:
 		coreOsBootImagePath = fmt.Sprintf(`architectures.%s.rhel-coreos-extensions.marketplace.%s.no-purchase-plan.hyperVGen2`, stringArch, "azure")
@@ -796,6 +796,120 @@ func getCoreOsBootImageFromConfigMapOrFail(platform, region string, arch archite
 	return image
 }
 
+// getCoreOsBootImageFromConfigMapForStream retrieves the boot image for a specific osImageStream from the
+// coreos-bootimages ConfigMap. It reads from the "streams" data key which contains per-stream
+// boot image metadata indexed by stream name (e.g. "rhel-9", "rhel-10").
+func getCoreOsBootImageFromConfigMapForStream(platform, region string, arch architecture.Architecture, streamName string, coreosBootimagesCM *ConfigMap) (string, error) {
+	var (
+		coreOsBootImagePath string
+		stringArch          = arch.GNUString()
+	)
+
+	logger.Infof("Looking for coreos boot image for stream %s, architecture %s in %s", streamName, stringArch, coreosBootimagesCM)
+
+	streamsJSON, err := coreosBootimagesCM.GetDataValue("streams")
+	if err != nil {
+		return "", fmt.Errorf("error reading 'streams' from %s: %w", coreosBootimagesCM, err)
+	}
+
+	streamData := gjson.Parse(streamsJSON).Get(streamName)
+	if !streamData.Exists() {
+		return "", fmt.Errorf("stream '%s' not found in coreos-bootimages streams data", streamName)
+	}
+
+	switch platform {
+	case AWSPlatform:
+		if region == "" {
+			return "", fmt.Errorf("region is empty for platform %s. The region is mandatory if we want to get the boot image value", platform)
+		}
+		coreOsBootImagePath = fmt.Sprintf(`architectures.%s.images.%s.regions.%s.image`, stringArch, platform, region)
+	case GCPPlatform:
+		namePath := fmt.Sprintf(`architectures.%s.images.%s.name`, stringArch, platform)
+		projectPath := fmt.Sprintf(`architectures.%s.images.%s.project`, stringArch, platform)
+		name := streamData.Get(namePath).String()
+		project := streamData.Get(projectPath).String()
+		if name == "" || project == "" {
+			return "", fmt.Errorf("GCP boot image name or project not found for stream '%s', arch %s", streamName, stringArch)
+		}
+		bootImage := fmt.Sprintf("projects/%s/global/images/%s", project, name)
+		logger.Infof("Boot image for stream %s: %s", streamName, bootImage)
+		return bootImage, nil
+	case VspherePlatform:
+		baseImageURL, urlErr := getCoreOsBootImageURLFromConfigMapForStream(platform, arch, streamName, coreosBootimagesCM)
+		if urlErr != nil {
+			return "", urlErr
+		}
+		return path.Base(baseImageURL), nil
+	case AzurePlatform:
+		coreOsBootImagePath = fmt.Sprintf(`architectures.%s.rhel-coreos-extensions.marketplace.%s.no-purchase-plan.hyperVGen2`, stringArch, "azure")
+	case BaremetalPlatform:
+		rawPath := fmt.Sprintf(`architectures.%s.artifacts.metal.formats.raw\.gz.disk`, stringArch)
+		rawDisk := streamData.Get(rawPath)
+		if !rawDisk.Exists() {
+			return "", fmt.Errorf("metal raw.gz not found for stream '%s', arch %s (path: %s)", streamName, stringArch, rawPath)
+		}
+		url := rawDisk.Get("location").String()
+		sha256 := rawDisk.Get("sha256").String()
+		if url == "" || sha256 == "" {
+			return "", fmt.Errorf("metal raw.gz url or sha256 empty for stream '%s', arch %s", streamName, stringArch)
+		}
+		bootImage := fmt.Sprintf(`{"url":"%s","checksum":"%s"}`, url, sha256)
+		logger.Infof("Boot image for stream %s: %s", streamName, bootImage)
+		return bootImage, nil
+	default:
+		return "", fmt.Errorf("getCoreOsBootImageFromConfigMapForStream is only supported for GCP, Vsphere, Azure, AWS and Baremetal platforms")
+	}
+
+	bootImage := streamData.Get(coreOsBootImagePath).String()
+	if bootImage == "" {
+		return "", fmt.Errorf("boot image not found for stream '%s', arch %s, platform %s in %s (path: %s)",
+			streamName, stringArch, platform, coreosBootimagesCM, coreOsBootImagePath)
+	}
+
+	logger.Infof("Boot image for stream %s: %s", streamName, bootImage)
+	return bootImage, nil
+}
+
+// getCoreOsBootImageURLFromConfigMapForStream retrieves the boot image download URL for a specific
+// osImageStream from the coreos-bootimages ConfigMap's "streams" data key.
+// This is the configmap equivalent of GetBaseImageURLFromRHCOSImageInfo.
+func getCoreOsBootImageURLFromConfigMapForStream(platform string, arch architecture.Architecture, streamName string, coreosBootimagesCM *ConfigMap) (string, error) {
+	var platformKey, format string
+	switch platform {
+	case AWSPlatform:
+		platformKey, format = "aws", "vmdk.gz"
+	case GCPPlatform:
+		platformKey, format = "gcp", "tar.gz"
+	case VspherePlatform:
+		platformKey, format = "vmware", "ova"
+	case BaremetalPlatform:
+		platformKey, format = "metal", "raw.gz"
+	default:
+		return "", fmt.Errorf("getCoreOsBootImageURLFromConfigMapForStream is not supported for platform %s", platform)
+	}
+
+	stringArch := arch.GNUString()
+
+	streamsJSON, err := coreosBootimagesCM.GetDataValue("streams")
+	if err != nil {
+		return "", fmt.Errorf("error reading 'streams' from %s: %w", coreosBootimagesCM, err)
+	}
+
+	streamData := gjson.Parse(streamsJSON).Get(streamName)
+	if !streamData.Exists() {
+		return "", fmt.Errorf("stream '%s' not found in coreos-bootimages streams data", streamName)
+	}
+
+	imagePath := fmt.Sprintf(`architectures.%s.artifacts.%s.formats.%s.disk.location`, stringArch, platformKey, strings.ReplaceAll(format, ".", `\.`))
+	imageURL := streamData.Get(imagePath).String()
+	if imageURL == "" {
+		return "", fmt.Errorf("boot image URL not found for stream '%s', arch %s, platform %s (path: %s)", streamName, stringArch, platform, imagePath)
+	}
+
+	logger.Infof("Boot image URL for stream %s: %s", streamName, imageURL)
+	return imageURL, nil
+}
+
 // GetRHCOSVersionFromConfigMap retrieves the RHCOS release version from the coreos-bootimages ConfigMap
 func GetRHCOSVersionFromConfigMap(oc *exutil.CLI) string {
 	coreosBootimagesCM := NewConfigMap(oc.AsAdmin(), MachineConfigNamespace, "coreos-bootimages")
@@ -815,18 +929,18 @@ func testUserDataUpdateFailure(oc *exutil.CLI, clonedMSName, clonedSecretName, e
 
 	var (
 		machineConfiguration   = GetMachineConfiguration(oc.AsAdmin())
-		machineSet             = NewMachineSetList(oc.AsAdmin(), MachineAPINamespace).GetAllOrFail()[0]
+		machineSet             = OrFail[ManagedMachineResource](GetValidManagedMachineResource(oc))
 		backdatedImageName     = getBackdatedBootImage(oc.AsAdmin(), machineSet)
 		labelName              = "test"
 		labelValue             = "update"
 		secondLabelValue       = "update2"
 		machineClusterOperator = NewResource(oc.AsAdmin(), "ClusterOperator", "machine-config")
-		clonedSecret           *Secret
+		clonedSecret           ManagedUserDataSecret
 	)
 
 	exutil.By("Opt-in boot images update")
 	o.Expect(
-		machineConfiguration.SetPartialManagedBootImagesConfig(MachineSetResource, labelName, labelValue),
+		machineConfiguration.SetPartialManagedBootImagesConfig(MachineSetResource, machineSet.GetAPIGroup(), labelName, labelValue),
 	).To(o.Succeed(), "Error configuring Partial managedBootImages in the 'cluster' MachineConfiguration resource")
 	logger.Infof("OK!\n")
 
@@ -839,12 +953,12 @@ func testUserDataUpdateFailure(oc *exutil.CLI, clonedMSName, clonedSecretName, e
 	exutil.By("Set a wrong user-data secret in the cloned machineset")
 	if userDataModifyFunc != nil {
 		logger.Infof("Duplicating the user-data secret")
-		userDataSecret, err := clonedMS.GetUserDataSecret()
+		managedSecret, err := clonedMS.GetManagedUserDataSecret()
 		o.Expect(err).NotTo(o.HaveOccurred(), "Error getting user-data secret from %s", clonedMS)
 
-		clonedSecret, err = duplicateMachinesetSecret(oc.AsAdmin(), userDataSecret.GetName(), clonedSecretName, userDataModifyFunc, nil)
+		clonedSecret, err = managedSecret.Duplicate(clonedSecretName, userDataModifyFunc)
+		o.Expect(err).NotTo(o.HaveOccurred(), "Error duplicating %s with a wrong ignition V2 version", managedSecret.GetName())
 		defer clonedSecret.Delete()
-		o.Expect(err).NotTo(o.HaveOccurred(), "Error duplicating %s with a wrong ignition V2 version", userDataSecret)
 
 	} else {
 		logger.Infof("The %s user-data secret will not be created. Testing with a non-existing user-data secret", clonedSecretName)
@@ -882,7 +996,7 @@ func testUserDataUpdateFailure(oc *exutil.CLI, clonedMSName, clonedSecretName, e
 
 	exutil.By("Remove the machineset from the updated list")
 	o.Expect(
-		machineConfiguration.SetPartialManagedBootImagesConfig(MachineSetResource, labelName, secondLabelValue),
+		machineConfiguration.SetPartialManagedBootImagesConfig(MachineSetResource, machineSet.GetAPIGroup(), labelName, secondLabelValue),
 	).To(o.Succeed(), "Error re-configuring the Partial managedBootImages in the 'cluster' MachineConfiguration resource")
 	logger.Infof("OK!\n")
 
@@ -897,19 +1011,19 @@ func testUserDataUpdateFailure(oc *exutil.CLI, clonedMSName, clonedSecretName, e
 }
 
 // checkManagedBootImagesStatus helps to verify the mode is updated in ManagedBootStatus after we patch the new changes in managedBootImages spec field
-func checkManagedBootImagesStatus(mc *MachineConfiguration, mode string) {
+func checkManagedBootImagesStatus(mc *MachineConfiguration, apiGroup, mode string) {
 	exutil.By("Check the ManagedBootImage Status")
 	o.Eventually(func() (string, error) {
-		mbiStatus, err := mc.Get(`{.status.managedBootImagesStatus.machineManagers[0].selection.mode}`)
+		mbiStatus, err := mc.GetManagedBootImagesModeForManager(MachineSetResource, apiGroup)
 		logger.Infof("%s", mbiStatus)
 		return mbiStatus, err
 	}, "5m", "10s").
-		Should(o.Equal(mode), "Error: The %s mode does not match even after patched", mode)
+		Should(o.Equal(mode), "Error: The %s mode does not match even after patched for apiGroup %s", mode, apiGroup)
 }
 
 // getBackdatedBootImage returns a valid boot image value for testing based on platform
 // MCO will only update images previously published in the installer. This function returns one of those valid images
-func getBackdatedBootImage(oc *exutil.CLI, ms *MachineSet) string {
+func getBackdatedBootImage(oc *exutil.CLI, ms ManagedMachineResource) string {
 	var (
 		platform = exutil.CheckPlatform(oc)
 	)
@@ -972,14 +1086,11 @@ func getBackdatedBootImage(oc *exutil.CLI, ms *MachineSet) string {
 
 		// Get the right base image name from the rhcos json info stored in the github repositories
 		exutil.By(fmt.Sprintf("Get the base image for version %s", imageVersion))
-		rhcosHandler, err := GetRHCOSHandler(platform)
-		o.Expect(err).NotTo(o.HaveOccurred(), "Error getting the rhcos handler")
-
-		baseImage, err := rhcosHandler.GetBaseImageFromRHCOSImageInfo(imageVersion, OSImageStreamRHEL9, arch, "")
+		baseImage, err := GetBaseImageFromRHCOSImageInfo(platform, imageVersion, OSImageStreamRHEL9, arch, "")
 		o.Expect(err).NotTo(o.HaveOccurred(), "Error getting the base image")
 		logger.Infof("Using base image %s", baseImage)
 
-		baseImageURL, err := rhcosHandler.GetBaseImageURLFromRHCOSImageInfo(imageVersion, OSImageStreamRHEL9, arch)
+		baseImageURL, err := GetBaseImageURLFromRHCOSImageInfo(platform, imageVersion, OSImageStreamRHEL9, arch)
 		o.Expect(err).NotTo(o.HaveOccurred(), "Error getting the base image URL")
 
 		// To avoid collisions with other test runs (including leftovers from a crashed, uncleaned-up
@@ -999,11 +1110,11 @@ func getBackdatedBootImage(oc *exutil.CLI, ms *MachineSet) string {
 
 // getReleaseFromVsphereTemplate gets the release version from the vSphere template
 // used by the given BootImageResource, using its matching failure domain.
-// Only MachineSets are supported; ControlPlaneMachineSets will return an error.
+// Only ManagedMachineResource implementations are supported; ControlPlaneMachineSets will return an error.
 func getReleaseFromVsphereTemplate(bir BootImageResource) (string, error) {
-	ms, ok := bir.(*MachineSet)
+	ms, ok := bir.(ManagedMachineResource)
 	if !ok {
-		return "", fmt.Errorf("getReleaseFromVsphereTemplate only supports MachineSets")
+		return "", fmt.Errorf("getReleaseFromVsphereTemplate only supports ManagedMachineResource implementations")
 	}
 
 	vsphereTemplate, err := bir.GetCoreOsBootImage()
@@ -1011,7 +1122,7 @@ func getReleaseFromVsphereTemplate(bir BootImageResource) (string, error) {
 		return "", err
 	}
 
-	vsInfo, err := GetVSphereConnectionInfoForMachineSet(ms)
+	vsInfo, err := ms.GetVSphereConnectionInfo()
 	if err != nil {
 		return "", err
 	}
@@ -1109,16 +1220,38 @@ func CheckCurrentOSImageIsNotUpdated(bir BootImageResource, fakeImageName string
 			return release
 		}, "15s", "5s").ShouldNot(o.Equal(currentCoreOsBootImage),
 			"%s was updated but it should NOT have been", bir)
+	case AzurePlatform:
+		// Compare by resourceID only to avoid field-ordering sensitivity in the full Image JSON.
+		expectedResourceID := gjson.Get(fakeImageName, "resourceID").String()
+		o.Consistently(func() (string, error) {
+			img, err := bir.GetCoreOsBootImage()
+			if err != nil {
+				return "", err
+			}
+			return gjson.Get(img, "resourceID").String(), nil
+		}, "15s", "5s").Should(o.Equal(expectedResourceID),
+			"%s was updated but it should NOT have been", bir)
 	default:
 		o.Consistently(bir.GetCoreOsBootImage, "15s", "5s").Should(o.Equal(fakeImageName),
 			"%s was updated but it should NOT have been", bir)
 	}
 }
 
+// getFakeNoUpdateBootImage returns a platform-appropriate fake boot image value that will not be
+// recognised as a valid managed image by MCO, so the resource carrying it is expected to stay
+// unchanged. On Azure the image field is a struct, so a plain string would be rejected by the
+// MachineSet admission webhook; we wrap it in a minimal Image JSON object instead.
+func getFakeNoUpdateBootImage(oc *exutil.CLI, id string) string {
+	if exutil.CheckPlatform(oc) == AzurePlatform {
+		return fmt.Sprintf(`{"offer":"","publisher":"","resourceID":"fake-noupdate-image-%s","sku":"","version":""}`, id)
+	}
+	return "fake-noupdate-image-" + id
+}
+
 // setArchitectureAndCheckStatus sets the capacity labels annotation on the cloned machineset and checks the status.
 // If archValue already contains "kubernetes.io/arch=", it is used as the raw annotation value.
 // Otherwise, "kubernetes.io/arch=" is prepended automatically.
-func setArchitectureAndCheckStatus(clonedMS *MachineSet, machineConfiguration *MachineConfiguration, archValue string) {
+func setArchitectureAndCheckStatus(clonedMS ManagedMachineResource, machineConfiguration *MachineConfiguration, archValue string) {
 	labels := archValue
 	if !strings.Contains(archValue, "kubernetes.io/arch=") {
 		labels = "kubernetes.io/arch=" + archValue

@@ -3,6 +3,7 @@ package daemon
 import (
 	"bytes"
 	"compress/gzip"
+	"encoding/json"
 	"fmt"
 	"math/rand"
 	"os"
@@ -14,9 +15,10 @@ import (
 	"testing"
 	"time"
 
-	ign3types "github.com/coreos/ignition/v2/config/v3_5/types"
+	ign3types "github.com/coreos/ignition/v2/config/v3_6/types"
 	mcfgv1 "github.com/openshift/api/machineconfiguration/v1"
 	opv1 "github.com/openshift/api/operator/v1"
+	"github.com/openshift/machine-config-operator/pkg/apihelpers"
 	ctrlcommon "github.com/openshift/machine-config-operator/pkg/controller/common"
 	"github.com/openshift/machine-config-operator/pkg/daemon/constants"
 	"github.com/openshift/machine-config-operator/pkg/daemon/osrelease"
@@ -48,8 +50,8 @@ func setupTempDirWithEtc(t *testing.T) (string, func()) {
 
 	// Stub out a test directory structure -- we need to create /etc so createOrigFile can use it
 	etcDir := filepath.Join(testDir, "etc")
-	err := os.MkdirAll(etcDir, 0755)
-	require.Nil(t, err)
+	err := os.MkdirAll(etcDir, 0o755)
+	require.NoError(t, err)
 
 	oldOrigParentDirPath := origParentDirPath
 	oldNoOrigParentDirPath := noOrigParentDirPath
@@ -241,9 +243,11 @@ func TestMachineConfigDiff(t *testing.T) {
 }
 
 func newTestIgnitionFile(i uint) ign3types.File {
-	mode := 0644
-	return ign3types.File{Node: ign3types.Node{Path: fmt.Sprintf("/etc/config%d", i)},
-		FileEmbedded1: ign3types.FileEmbedded1{Contents: ign3types.Resource{Source: helpers.StrToPtr(fmt.Sprintf("data:,config%d", i))}, Mode: &mode}}
+	mode := 0o644
+	return ign3types.File{
+		Node:          ign3types.Node{Path: fmt.Sprintf("/etc/config%d", i)},
+		FileEmbedded1: ign3types.FileEmbedded1{Contents: ign3types.Resource{Source: helpers.StrToPtr(fmt.Sprintf("data:,config%d", i))}, Mode: &mode},
+	}
 }
 
 func newMachineConfigFromFiles(files []ign3types.File) *mcfgv1.MachineConfig {
@@ -311,20 +315,26 @@ func TestKernelAguments(t *testing.T) {
 		{
 			oldKargs: []string{"foo", "bar=1 hello=world", "baz"},
 			newKargs: []string{"foo", "bar=1", "hello=world"},
-			out: []string{"--delete-if-present=foo", "--delete-if-present=bar=1", "--delete-if-present=hello=world", "--delete-if-present=baz",
-				"--append=foo", "--append=bar=1", "--append=hello=world"},
+			out: []string{
+				"--delete-if-present=foo", "--delete-if-present=bar=1", "--delete-if-present=hello=world", "--delete-if-present=baz",
+				"--append=foo", "--append=bar=1", "--append=hello=world",
+			},
 		},
 		{
 			oldKargs: []string{" baz=test bar=\"hello world\""},
 			newKargs: []string{" baz=test bar=\"hello world\"", "foo"},
-			out: []string{"--delete-if-present=baz=test", "--delete-if-present=bar=\"hello world\"",
-				"--append=baz=test", "--append=bar=\"hello world\"", "--append=foo"},
+			out: []string{
+				"--delete-if-present=baz=test", "--delete-if-present=bar=\"hello world\"",
+				"--append=baz=test", "--append=bar=\"hello world\"", "--append=foo",
+			},
 		},
 		{
 			oldKargs: []string{"hugepagesz=1G hugepages=4", "hugepagesz=2M hugepages=4"},
 			newKargs: []string{"hugepagesz=1G hugepages=4", "hugepagesz=2M hugepages=6"},
-			out: []string{"--delete-if-present=hugepagesz=1G", "--delete-if-present=hugepages=4", "--delete-if-present=hugepagesz=2M", "--delete-if-present=hugepages=4",
-				"--append=hugepagesz=1G", "--append=hugepages=4", "--append=hugepagesz=2M", "--append=hugepages=6"},
+			out: []string{
+				"--delete-if-present=hugepagesz=1G", "--delete-if-present=hugepages=4", "--delete-if-present=hugepagesz=2M", "--delete-if-present=hugepages=4",
+				"--append=hugepagesz=1G", "--append=hugepages=4", "--append=hugepagesz=2M", "--append=hugepages=6",
+			},
 		},
 	}
 
@@ -435,7 +445,6 @@ func TestUpdateSSHKeys(t *testing.T) {
 	err := d.updateSSHKeys(newIgnCfg.Passwd.Users, oldIgnConfig.Passwd.Users)
 	if err != nil {
 		t.Errorf("Expected no error. Got %s.", err)
-
 	}
 
 	// if Users is empty, nothing should happen and no error should ever be generated
@@ -640,7 +649,8 @@ func TestCalculatePostConfigChangeAction(t *testing.T) {
 			// test that updating openshift-config-user-ca-bundle.crt is crio restart
 			oldConfig:      helpers.NewMachineConfig("00-test", nil, "dummy://", []ign3types.File{files["restart-crio1"]}),
 			newConfig:      helpers.NewMachineConfig("01-test", nil, "dummy://", []ign3types.File{files["restart-crio2"]}),
-			expectedAction: []string{postConfigChangeActionRestartCrio}},
+			expectedAction: []string{postConfigChangeActionRestartCrio},
+		},
 		{
 			// test that updating openshift-config-user-ca-bundle.crt is crio restart and that it overrides a following crio reload
 			oldConfig:      helpers.NewMachineConfig("00-test", nil, "dummy://", []ign3types.File{files["restart-crio1"]}),
@@ -680,13 +690,6 @@ func checkReconcilableResults(t *testing.T, key string, reconcilableError error)
 	}
 }
 
-// checkIrreconcilableResults is a shortcut for verifing results that should be irreconcilable
-func checkIrreconcilableResults(t *testing.T, key string, reconcilableError error) {
-	if reconcilableError == nil {
-		t.Errorf("Different %s values should not be reconcilable.", key)
-	}
-}
-
 // TestOriginalFileBackupRestore tests backikg up and restoring original files (files that are present in the base image and
 // get overwritten by a machine configuration)
 func TestOriginalFileBackupRestore(t *testing.T) {
@@ -699,7 +702,7 @@ func TestOriginalFileBackupRestore(t *testing.T) {
 
 	// Write a file in the /tmp dir to test whether orig files are selectively preserved
 	controlFile := filepath.Join(testDir, "control-file")
-	err := os.WriteFile(controlFile, []byte("control file contents"), 0755)
+	err := os.WriteFile(controlFile, []byte("control file contents"), 0o755)
 	assert.Nil(t, err)
 
 	// Back up the tmp file
@@ -716,13 +719,13 @@ func TestOriginalFileBackupRestore(t *testing.T) {
 }
 
 func TestFindClosestFilePolicyPathMatch(t *testing.T) {
-
 	policyActions := map[string][]opv1.NodeDisruptionPolicyStatusAction{
 		"Empty":       {},
 		"None":        {{Type: opv1.NoneStatusAction}},
 		"Reboot":      {{Type: opv1.RebootStatusAction}},
 		"RestartCrio": {{Type: opv1.RestartStatusAction, Restart: &opv1.RestartService{ServiceName: "crio.service"}}},
-		"ReloadCrio":  {{Type: opv1.ReloadStatusAction, Reload: &opv1.ReloadService{ServiceName: "crio.service"}}}}
+		"ReloadCrio":  {{Type: opv1.ReloadStatusAction, Reload: &opv1.ReloadService{ServiceName: "crio.service"}}},
+	}
 
 	tests := []struct {
 		diffPath             string
@@ -822,7 +825,6 @@ func TestFindClosestFilePolicyPathMatch(t *testing.T) {
 
 	for idx, test := range tests {
 		t.Run(fmt.Sprintf("case#%d", idx), func(t *testing.T) {
-
 			pathFound, actionsFound := ctrlcommon.FindClosestFilePolicyPathMatch(test.diffPath, test.filePolicies)
 
 			if !reflect.DeepEqual(test.expectedPathFound, pathFound) {
@@ -923,14 +925,22 @@ func TestGenerateExtensionsArgs(t *testing.T) {
 
 // MockPodmanInterface for testing podmanCopy function
 type MockPodmanInterface struct {
-	createContainerFunc func(additionalArgs []string, containerName, imgURL string) ([]byte, error)
+	createContainerFunc               func(additionalArgs []string, containerName, imgURL string) ([]byte, error)
+	getPodmanImageInfoByReferenceFunc func(reference string) (*PodmanImageInfo, error)
+	getPodmanInfoFunc                 func() (*PodmanInfo, error)
 }
 
 func (m *MockPodmanInterface) GetPodmanImageInfoByReference(reference string) (*PodmanImageInfo, error) {
+	if m.getPodmanImageInfoByReferenceFunc != nil {
+		return m.getPodmanImageInfoByReferenceFunc(reference)
+	}
 	return nil, fmt.Errorf("not implemented in mock")
 }
 
 func (m *MockPodmanInterface) GetPodmanInfo() (*PodmanInfo, error) {
+	if m.getPodmanInfoFunc != nil {
+		return m.getPodmanInfoFunc()
+	}
 	return nil, fmt.Errorf("not implemented in mock")
 }
 
@@ -939,6 +949,81 @@ func (m *MockPodmanInterface) CreatePodmanContainer(additionalArgs []string, con
 		return m.createContainerFunc(additionalArgs, containerName, imgURL)
 	}
 	return []byte("test-container-id"), nil
+}
+
+func TestCreateLayeredImportPolicy_TaggedOSImageWithRestrictivePolicy(t *testing.T) {
+	const (
+		target     = "quay.io/openshift/os:stable"
+		imageID    = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+		repoDigest = "quay.io/openshift/os@sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+	)
+	hostPolicy := []byte(`{
+		"default": [{"type":"reject"}],
+		"transports": {
+			"docker": {
+				"quay.io": [{"type":"insecureAcceptAnything"}]
+			}
+		}
+	}`)
+	imageInfo := &PodmanImageInfo{
+		ID:          imageID,
+		RepoDigests: []string{repoDigest},
+		// RepoDigest remains empty because target is a tag, not a repo digest.
+	}
+	var inspectedReference string
+	mockPodman := &MockPodmanInterface{
+		getPodmanImageInfoByReferenceFunc: func(reference string) (*PodmanImageInfo, error) {
+			inspectedReference = reference
+			return imageInfo, nil
+		},
+		getPodmanInfoFunc: func() (*PodmanInfo, error) {
+			return &PodmanInfo{Store: PodmanStorageConfig{GraphDriverName: "overlay", GraphRoot: "/var/lib/containers/storage"}}, nil
+		},
+	}
+	daemon := &Daemon{
+		podmanInterface:   mockPodman,
+		NodeUpdaterClient: &RpmOstreeClient{podmanInterface: mockPodman},
+	}
+
+	policyPath, err := daemon.createLayeredImportPolicyFromContent(target, t.TempDir(), hostPolicy)
+	require.NoError(t, err)
+	require.FileExists(t, policyPath)
+	assert.Equal(t, target, inspectedReference)
+	assert.Empty(t, imageInfo.RepoDigest)
+
+	policyContent, err := os.ReadFile(policyPath)
+	require.NoError(t, err)
+	var patchedPolicy struct {
+		Default []struct {
+			Type string `json:"type"`
+		} `json:"default"`
+		Transports map[string]map[string][]struct {
+			Type string `json:"type"`
+		} `json:"transports"`
+	}
+	require.NoError(t, json.Unmarshal(policyContent, &patchedPolicy))
+	require.Len(t, patchedPolicy.Default, 1)
+	assert.Equal(t, "reject", patchedPolicy.Default[0].Type)
+	assert.Equal(t, "insecureAcceptAnything", patchedPolicy.Transports["docker"]["quay.io"][0].Type)
+
+	expectedKey := "[overlay@/var/lib/containers/storage]" + target + "@" + imageID
+	storageRules := patchedPolicy.Transports[imagePolicyTransportContainerStorage]
+	require.Len(t, storageRules, 1)
+	require.Contains(t, storageRules, expectedKey)
+	require.Len(t, storageRules[expectedKey], 1)
+	assert.Equal(t, "insecureAcceptAnything", storageRules[expectedKey][0].Type)
+	assert.NotContains(t, storageRules, "")
+}
+
+func TestCreateLayeredImportPolicyFromContent_InvalidPolicySkipsPatch(t *testing.T) {
+	daemon := &Daemon{}
+	policyPath, err := daemon.createLayeredImportPolicyFromContent(
+		"quay.io/openshift/os:stable",
+		t.TempDir(),
+		[]byte("not valid JSON"),
+	)
+	require.NoError(t, err)
+	assert.Empty(t, policyPath)
 }
 
 // Assisted by: Cursor
@@ -1044,4 +1129,88 @@ func TestLegacyExtensionPackageUpgradeScenario(t *testing.T) {
 	}
 
 	require.True(t, foundNewMatch, "Should find a valid package set matching the new OS image state (current packages)")
+}
+
+// TestFRRPeersFileChangeIsNonDisruptive locks the node side of a BGP VIP peer
+// password rotation: the template controller re-renders 00-master with only
+// frr-peers.json changed, and with the default cluster policies that diff
+// maps to the None action, so the update needs neither a drain nor a reboot.
+func TestFRRPeersFileChangeIsNonDisruptive(t *testing.T) {
+	const frrPeersPath = "/etc/kubernetes/static-pod-resources/frr-k8s/frr-peers.json"
+	clusterPolicies := apihelpers.MergeClusterPolicies(opv1.NodeDisruptionPolicyConfig{})
+
+	actions := calculatePostConfigChangeNodeDisruptionActionFromMCDiffs(false, []string{frrPeersPath}, nil, clusterPolicies)
+	assert.Equal(t, []opv1.NodeDisruptionPolicyStatusAction{{Type: opv1.NoneStatusAction}}, actions)
+	assert.False(t, apihelpers.CheckNodeDisruptionActionsForTargetActions(actions, opv1.RebootStatusAction))
+
+	oldIgn := ctrlcommon.NewIgnConfig()
+	newIgn := ctrlcommon.NewIgnConfig()
+	drain, err := isDrainRequiredForNodeDisruptionActions(actions, oldIgn, newIgn)
+	require.NoError(t, err)
+	assert.False(t, drain)
+}
+
+func TestStripIrreconcilableStorageSections(t *testing.T) {
+	ignCfg := ctrlcommon.NewIgnConfig()
+
+	ignCfg.Storage.Files = []ign3types.File{
+		newTestIgnitionFile(0),
+		newTestIgnitionFile(1),
+	}
+	ignCfg.Storage.Disks = []ign3types.Disk{
+		{Device: "/dev/sda"},
+	}
+	ignCfg.Storage.Filesystems = []ign3types.Filesystem{
+		{Device: "/dev/sda1", Path: helpers.StrToPtr("/var/lib/containers"), Format: helpers.StrToPtr("xfs")},
+	}
+	ignCfg.Storage.Raid = []ign3types.Raid{
+		{Name: "md0", Level: helpers.StrToPtr("raid1"), Devices: []ign3types.Device{"/dev/sda1", "/dev/sdb1"}},
+	}
+	ignCfg.Storage.Directories = []ign3types.Directory{
+		{Node: ign3types.Node{Path: "/etc/foo"}},
+	}
+	ignCfg.Storage.Links = []ign3types.Link{
+		{Node: ign3types.Node{Path: "/etc/bar"}, LinkEmbedded1: ign3types.LinkEmbedded1{Target: helpers.StrToPtr("/etc/baz")}},
+	}
+
+	mc := helpers.CreateMachineConfigFromIgnition(ignCfg)
+	mc.Name = "rendered-worker-test"
+	mc.Spec.OSImageURL = "registry.example.com/rhcos:latest"
+	mc.Spec.KernelArguments = []string{"quiet"}
+
+	stripped, err := stripIrreconcilableStorageSections(mc)
+	require.NoError(t, err)
+
+	// Original MC must not be mutated
+	origIgnCfg, err := ctrlcommon.ParseAndConvertConfig(mc.Spec.Config.Raw)
+	require.NoError(t, err)
+	assert.Len(t, origIgnCfg.Storage.Disks, 1, "original disks must be unchanged")
+	assert.Len(t, origIgnCfg.Storage.Filesystems, 1, "original filesystems must be unchanged")
+
+	// Stripped MC should have irreconcilable sections removed
+	strippedIgnCfg, err := ctrlcommon.ParseAndConvertConfig(stripped.Spec.Config.Raw)
+	require.NoError(t, err)
+
+	assert.Empty(t, strippedIgnCfg.Storage.Disks, "disks should be stripped")
+	assert.Empty(t, strippedIgnCfg.Storage.Filesystems, "filesystems should be stripped")
+	assert.Empty(t, strippedIgnCfg.Storage.Raid, "raid should be stripped")
+	assert.Empty(t, strippedIgnCfg.Storage.Directories, "directories should be stripped")
+	assert.Empty(t, strippedIgnCfg.Storage.Links, "links should be stripped")
+
+	// Files must be preserved
+	assert.Len(t, strippedIgnCfg.Storage.Files, 2, "files should be preserved")
+
+	// Non-Ignition fields must be preserved
+	assert.Equal(t, mc.Name, stripped.Name)
+	assert.Equal(t, mc.Spec.OSImageURL, stripped.Spec.OSImageURL)
+	assert.Equal(t, mc.Spec.KernelArguments, stripped.Spec.KernelArguments)
+
+	// The stripped MC should now be reconcilable against an empty MC
+	emptyMC := canonicalizeEmptyMC(nil)
+	_, err = reconcilable(emptyMC, stripped, nil)
+	assert.NoError(t, err, "stripped MC should be reconcilable against an empty MC")
+
+	// The original MC should NOT be reconcilable against an empty MC
+	_, err = reconcilable(emptyMC, mc, nil)
+	assert.Error(t, err, "original MC with storage sections should not be reconcilable against an empty MC")
 }

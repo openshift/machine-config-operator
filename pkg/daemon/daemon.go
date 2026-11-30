@@ -13,13 +13,15 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
-	ign3types "github.com/coreos/ignition/v2/config/v3_5/types"
+	ign3types "github.com/coreos/ignition/v2/config/v3_6/types"
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/renameio"
 	"github.com/openshift/api/features"
@@ -131,7 +133,6 @@ type Daemon struct {
 
 	queue       workqueue.TypedRateLimitingInterface[string]
 	ccQueue     workqueue.TypedRateLimitingInterface[string]
-	cmQueue     workqueue.TypedRateLimitingInterface[string]
 	enqueueNode func(*corev1.Node)
 	syncHandler func(node string) error
 
@@ -250,10 +251,6 @@ const (
 	userCABundleFilePath  = "/etc/pki/ca-trust/source/anchors/openshift-config-user-ca-bundle.crt"
 	kubeConfigPath        = "/etc/kubernetes/kubeconfig"
 
-	// Where nmstate writes the link files if it persisted ifnames.
-	// https://github.com/nmstate/nmstate/blob/03c7b03bd4c9b0067d3811dbbf72635201519356/rust/src/cli/persist_nic.rs#L32-L36
-	systemdNetworkDir = "etc/systemd/network"
-
 	// Config drift error message fragments used to identify drift-related degradation
 	configDriftContentMismatch = "content mismatch"
 	configDriftModeMismatch    = "mode mismatch"
@@ -267,9 +264,7 @@ const (
 	onceFromRemoteConfig
 )
 
-var (
-	defaultRebootTimeout = 24 * time.Hour
-)
+var defaultRebootTimeout = 24 * time.Hour
 
 // rebootCommand creates a new transient systemd unit to reboot the system.
 // With the upstream implementation of kubelet graceful shutdown feature,
@@ -278,8 +273,10 @@ var (
 // kubelet uses systemd inhibitor locks to delay node shutdown to terminate pods.
 // https://kubernetes.io/docs/concepts/architecture/nodes/#graceful-node-shutdown
 func rebootCommand(rationale string, workaroundOCPBUGS51150 bool) *exec.Cmd {
-	systemdRunArgs := []string{"--unit", "machine-config-daemon-reboot",
-		"--description", fmt.Sprintf("machine-config-daemon: %s", rationale)}
+	systemdRunArgs := []string{
+		"--unit", "machine-config-daemon-reboot",
+		"--description", fmt.Sprintf("machine-config-daemon: %s", rationale),
+	}
 	// we need this until we have https://github.com/ostreedev/ostree/pull/3389
 	if workaroundOCPBUGS51150 {
 		systemdRunArgs = append(systemdRunArgs, "-p", "Requires=ostree-finalize-staged.service", "-p", "After=ostree-finalize-staged.service")
@@ -541,23 +538,29 @@ func ReexecuteForTargetRoot(target string) error {
 		return fmt.Errorf("failed to get target OS: %w", err)
 	}
 
-	var sourceBinarySuffix string
+	sourceBinary := "/usr/bin/machine-config-daemon"
 	if sourceOsVersion.IsLikeRHEL() && targetOsVersion.IsLikeRHEL() {
-		sourceMajor := sourceOsVersion.BaseVersionMajor()
-		targetMajor := targetOsVersion.BaseVersionMajor()
-
+		sourceVersion := sourceOsVersion.BaseVersionMajor()
+		targetVersion := targetOsVersion.BaseVersionMajor()
 		// When container is newer than target, use target-compatible binary
-		switch {
-		case sourceMajor == 10 && targetMajor == 9:
-			sourceBinarySuffix = ".rhel9"
-			klog.Info("container is rhel10, target is rhel9")
-		default:
-			klog.Infof("using appropriate binary for source=rhel-%d target=rhel-%d", sourceMajor, targetMajor)
+		if sourceVersion > targetVersion {
+			suffixes, err := getVersionedBinarySuffixes(sourceBinary + "*")
+			if err != nil {
+				return fmt.Errorf("failed to get machine-config-daemon versioned binaries: %w", err)
+			}
+			suffix, exists := suffixes[targetVersion]
+			if !exists {
+				return fmt.Errorf("no RHEL%d-compatible machine-config-daemon binary found (container is RHEL%d, target is RHEL%d)", targetVersion, sourceVersion, targetVersion)
+			}
+			sourceBinary += suffix
+			klog.Infof("container is rhel%d, target is rhel%d, using binary: %s", sourceVersion, targetVersion, sourceBinary)
+		} else {
+			klog.Infof("using appropriate binary for source=rhel-%d target=rhel-%d", sourceVersion, targetVersion)
 		}
+
 	} else {
 		klog.Info("assuming we can use container binary chroot() to host")
 	}
-	sourceBinary := "/usr/bin/machine-config-daemon" + sourceBinarySuffix
 	src, err := os.Open(sourceBinary)
 	if err != nil {
 		return fmt.Errorf("opening %s: %w", sourceBinary, err)
@@ -607,6 +610,46 @@ func ReexecuteForTargetRoot(target string) error {
 	newEnv := append(os.Environ(), fmt.Sprintf("%s=1", reexecEnv))
 	klog.Infof("Invoking re-exec %s", targetBin)
 	return syscall.Exec(targetBin, newArgv, newEnv)
+}
+
+// regexRhelSuffix matches RHEL-versioned binary suffixes like ".rhel8", ".rhel9", ".rhel10"
+// The regex ensures we only match the specific pattern and not similar-looking files
+// like ".backup8" or ".test9"
+var regexRhelSuffix = regexp.MustCompile(`^\.rhel(\d+)$`)
+
+// getVersionedBinarySuffixes discovers available versioned binaries by globbing the filesystem.
+// For a base path like "/usr/bin/machine-config-daemon*", it finds files like:
+// - /usr/bin/machine-config-daemon.rhel8
+// - /usr/bin/machine-config-daemon.rhel9
+// Returns a map of version number (e.g., 8, 9) to suffix (e.g., ".rhel8", ".rhel9")
+// Only files matching the exact pattern ".rhel<N>" are recognized.
+func getVersionedBinarySuffixes(basePath string) (map[int]string, error) {
+	result := map[int]string{}
+	matches, err := filepath.Glob(basePath)
+	if err != nil {
+		return nil, err
+	}
+	for _, match := range matches {
+		extension := filepath.Ext(match)
+		if extension == "" {
+			continue
+		}
+
+		// Only accept files with the exact ".rhel<N>" pattern
+		submatches := regexRhelSuffix.FindStringSubmatch(extension)
+		if submatches == nil {
+			// Skip files that don't match the pattern (e.g., .backup8, .test9)
+			continue
+		}
+
+		// submatches[1] contains the captured digit group
+		version, err := strconv.Atoi(submatches[1])
+		if err != nil {
+			return nil, err
+		}
+		result[version] = extension
+	}
+	return result, nil
 }
 
 // worker runs a worker thread that just dequeues items, processes them, and marks them done.
@@ -863,25 +906,13 @@ func (dn *Daemon) syncNode(key string) error {
 	}
 
 	if node.Annotations[constants.MachineConfigDaemonPostConfigAction] == constants.MachineConfigDaemonStateRebooting {
-		klog.Info("Detected Rebooting Annotation, applying MCN.")
-		err := upgrademonitor.GenerateAndApplyMachineConfigNodes(
-			&upgrademonitor.Condition{State: mcfgv1.MachineConfigNodeUpdateRebooted, Reason: string(mcfgv1.MachineConfigNodeUpdateRebooted), Message: "Node has rebooted"},
-			nil,
-			metav1.ConditionTrue,
-			metav1.ConditionFalse,
-			node,
-			dn.mcfgClient,
-			dn.fgHandler,
-			pool,
-		)
+		complete, err := dn.reportCompletedReboot(node, pool)
 		if err != nil {
-			klog.Errorf("Error making MCN for Rebooted: %v", err)
+			klog.Errorf("Error reporting completed reboot for node %s: %v", node.Name, err)
 		}
-		removeRebooting := make(map[string]string)
-		removeRebooting[constants.MachineConfigDaemonPostConfigAction] = ""
-		_, err = dn.nodeWriter.SetAnnotations(removeRebooting)
-		if err != nil {
-			klog.Errorf("Could not unset rebooting Anno: %v", err)
+		if !complete {
+			// Retry without degrading the node or blocking daemon startup.
+			dn.queue.AddAfter(key, 10*time.Second)
 		}
 	}
 
@@ -1018,6 +1049,43 @@ func (dn *Daemon) syncNode(key string) error {
 	}
 	klog.V(4).Infof("Node %s is already synced", node.Name)
 	return nil
+}
+
+// reportCompletedReboot records an MCO reboot only after kubelet reports this boot.
+// It leaves the rebooting annotation in place until the status and marker are written.
+func (dn *Daemon) reportCompletedReboot(node *corev1.Node, pool string) (bool, error) {
+	if dn.bootID == "" || node.Status.NodeInfo.BootID != dn.bootID {
+		klog.V(2).Infof("Waiting for node %s to report the daemon's boot ID", node.Name)
+		return false, nil
+	}
+	// The upgrade monitor does not create an MCN for a pending or provisioning
+	// node, so a nil error in those phases does not guarantee status was written.
+	if node.Status.Phase == corev1.NodePending || node.Status.Phase == corev1.NodePhase("Provisioning") {
+		return false, nil
+	}
+
+	klog.Info("Detected Rebooting Annotation, applying MCN.")
+	if err := upgrademonitor.GenerateAndApplyMachineConfigNodes(
+		&upgrademonitor.Condition{State: mcfgv1.MachineConfigNodeUpdateRebooted, Reason: string(mcfgv1.MachineConfigNodeUpdateRebooted), Message: "Node has rebooted"},
+		nil,
+		metav1.ConditionTrue,
+		metav1.ConditionFalse,
+		node,
+		dn.mcfgClient,
+		dn.fgHandler,
+		pool,
+	); err != nil {
+		return false, fmt.Errorf("updating rebooted MCN condition: %w", err)
+	}
+
+	_, err := dn.nodeWriter.SetAnnotations(map[string]string{
+		constants.MachineConfigDaemonPostConfigAction:                "",
+		constants.MachineConfigDaemonLastObservedBootIDAnnotationKey: dn.bootID,
+	})
+	if err != nil {
+		return false, fmt.Errorf("recording rebooted boot ID: %w", err)
+	}
+	return true, nil
 }
 
 // Validates that the on-disk state matches the currently applied machineconfig
@@ -1345,7 +1413,10 @@ func (dn *Daemon) RunFirstbootCompleteMachineconfig(machineConfigFile string) er
 	// This currently will incur a double reboot; see https://github.com/coreos/rpm-ostree/issues/4018
 	// If skopeo is < 1.22.2 on a multi-arch image, run as a privileged container which has updated skopeo.
 	// See https://redhat.atlassian.net/browse/OCPBUGS-83826 and https://redhat.atlassian.net/browse/OCPBUGS-81187
-	if !newEnough || !skopeoSupportsMultiArchSigstore(mc.Spec.OSImageURL) {
+	// If rpm-ostree is < 2023.5, it has a skopeo-proxy sandboxing bug when rebasing
+	// from containers-storage or registry sources; run as a privileged container instead.
+	// See https://issues.redhat.com/browse/OCPBUGS-86768 (temporary until 4.13/4.14 boot images are unsupported).
+	if !newEnough || !skopeoSupportsMultiArchSigstore(mc.Spec.OSImageURL) || !dn.NodeUpdaterClient.SupportsContainerStorageRebase() {
 		logSystem("rpm-ostree or skopeo is not new enough for new-format image; forcing an update via container and queuing immediate reboot")
 		if err := dn.InplaceUpdateViaNewContainer(mc.Spec.OSImageURL); err != nil {
 			return err
@@ -2036,7 +2107,6 @@ func (dn *Daemon) generateBootstrappingMCMismatchError(currentConfigOnDisk *onDi
 }
 
 func (dn *Daemon) createBootstrapMachineConfigDiffFile(oldConfig, newConfig *mcfgv1.MachineConfig) {
-
 	if _, err := os.Stat(bootstrapConfigDiffPath); err == nil {
 		// If the file already exists, we don't need to write it again
 		return
@@ -2105,10 +2175,18 @@ func removeIgnitionArtifacts() error {
 	return nil
 }
 
-// PersistNetworkInterfaces runs if the host is RHEL8 or RHEL9, which can happen
-// when scaling up older bootimages and targeting newer RHEL versions.  In this case,
-// we may want to pin NIC interface names that reference static IP addresses.
+// PersistNetworkInterfaces persists NIC device names across RHEL version transitions.
+// NIC device names can change between RHEL major versions (e.g., RHEL8→9, RHEL9→10),
+// which can break static network configurations. This function ensures consistent
+// NIC naming by persisting interface names for all RHEL-like systems.
+//
+// Rather than treating each RHEL version transition as a special case requiring
+// code updates, we now persist NIC names unconditionally for all RHEL-like systems.
+// This simplifies the logic and eliminates the need to update this code for future
+// RHEL releases (RHEL11, RHEL12, etc.).
+//
 // More information:
+//   - RHEL 8→9 transition: https://issues.redhat.com/browse/OCPBUGS-10787
 //   - RHEL 9→10 transition: https://issues.redhat.com/browse/OCPBUGS-63593
 func PersistNetworkInterfaces(osRoot string) error {
 	hostos, err := osrelease.GetHostRunningOSFromRoot(osRoot)
@@ -2116,22 +2194,17 @@ func PersistNetworkInterfaces(osRoot string) error {
 		return fmt.Errorf("checking operating system: %w", err)
 	}
 
+	// Only handle RHEL-like systems; Fedora-level updates are expected to
+	// handle this automatically via host updates.
+	if !hostos.IsLikeRHEL() {
+		return nil
+	}
+
 	nmstateBinary := "/usr/bin/nmstatectl"
 	// If we're already chrooted into the host / in the MCD case, then we
 	// need to find the binary in our saved copy of /usr/bin from the host.
 	if osRoot == "/" {
 		nmstateBinary = filepath.Join(originalContainerBin, "nmstatectl")
-	}
-
-	// For the moment, we only look at RHEL-like systems...this logic isn't
-	// yet aiming to try to handle Fedora-level updates.  For that, most
-	// likely this NIC pinning should actually be driven automatically by
-	// host updates.  If you change this, you'll need to change the conditions
-	// below too.
-	persisting := hostos.IsEL9()
-	cleanup := hostos.IsEL10()
-	if !(persisting || cleanup) {
-		return nil
 	}
 
 	tmpKargs, err := os.CreateTemp("", "nmstate-kargs")
@@ -2142,30 +2215,15 @@ func PersistNetworkInterfaces(osRoot string) error {
 
 	cmd := exec.Command(nmstateBinary, "persist-nic-names", "--root", osRoot, "--kargs-out", tmpKargs.Name())
 
-	switch {
-	case persisting:
-		if hostos.IsEL9() {
-			klog.Info("Persisting NIC names for RHEL9 host system (RHEL9→10 transition)")
-		}
-	case cleanup:
-		klog.Info("Cleaning up NIC name persistence for RHEL10 host system")
-		cmd.Args = append(cmd.Args, "--cleanup")
-	default:
-		return fmt.Errorf("unexpected host OS %s", hostos.ToPrometheusLabel())
-	}
+	// Log which RHEL version we're persisting for (informational only)
+	majorVersion := hostos.BaseVersionMajor()
+	klog.Infof("Persisting NIC names for RHEL%d host system", majorVersion)
 
 	// nmstate always logs to stderr, so we need to capture/forward that too
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	klog.Infof("Running: %s", strings.Join(cmd.Args, " "))
 	if err := cmd.Run(); err != nil {
-		if cleanup {
-			// nmstatectl clean up will fail if stamp file not
-			// found or `ROOT/etc/systemd/network` folder not
-			// found, these error is OK to ignore
-			klog.Infof("Cleanup error ignored: %v", err)
-			return nil
-		}
 		return fmt.Errorf("failed to run nmstatectl: %w", err)
 	}
 
@@ -2179,18 +2237,10 @@ func PersistNetworkInterfaces(osRoot string) error {
 	}
 	kargs := strings.Split(string(kargsBuf), " ")
 
+	// Append the kernel arguments to persist NIC names
 	var rpmOstreeArgs []string
-	switch {
-	case persisting:
-		for _, karg := range kargs {
-			rpmOstreeArgs = append(rpmOstreeArgs, "--append", karg)
-		}
-	case cleanup:
-		for _, karg := range kargs {
-			rpmOstreeArgs = append(rpmOstreeArgs, "--remove", karg)
-		}
-	default:
-		return fmt.Errorf("unexpected host OS %s", hostos.ToPrometheusLabel())
+	for _, karg := range kargs {
+		rpmOstreeArgs = append(rpmOstreeArgs, "--append", karg)
 	}
 
 	if osRoot != "/" {
@@ -2324,6 +2374,26 @@ func (dn *Daemon) checkStateOnFirstRun() error {
 
 	if dn.nodeWriter != nil {
 		dn.nodeWriter.Eventf(corev1.EventTypeNormal, "BootResync", "%s", fmt.Sprintf("Booting node %s, currentConfig %s, desiredConfig %s", dn.node.Name, state.currentConfig.GetName(), state.desiredConfig.GetName()))
+	}
+
+	// Write Updated=False before triggering the update, mirroring the non-booting syncNode
+	// path (daemon.go syncNode else-branch). Without this, if the MCD restarts while an
+	// update is already pending, the Updated condition is never set to False, and the
+	// post-reboot isParentConditionChanged guard short-circuits before correcting
+	// status.configVersion.current (upgrade_monitor.go).
+	if pool, poolErr := helpers.GetPrimaryPoolNameForMCN(dn.mcpLister, dn.node); poolErr != nil {
+		klog.Errorf("Error getting pool for MCN Updated=False on boot resync: %v", poolErr)
+	} else if mcnErr := upgrademonitor.GenerateAndApplyMachineConfigNodes(
+		&upgrademonitor.Condition{State: mcfgv1.MachineConfigNodeUpdated, Reason: string(mcfgv1.MachineConfigNodeUpdated), Message: fmt.Sprintf("Node %s needs an update", dn.node.GetName())},
+		nil,
+		metav1.ConditionFalse,
+		metav1.ConditionFalse,
+		dn.node,
+		dn.mcfgClient,
+		dn.fgHandler,
+		pool,
+	); mcnErr != nil {
+		klog.Errorf("Error writing MCN Updated=False on boot resync for node %s: %v", dn.node.Name, mcnErr)
 	}
 
 	// currentConfig != desiredConfig, and we're not booting up into the desiredConfig.

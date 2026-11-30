@@ -3,6 +3,8 @@ package common
 const (
 	// MCONamespace is the namespace that should be used for all API objects owned by the MCO by default
 	MCONamespace = "openshift-machine-config-operator"
+	// VSphereCredentialsSecretName is the CredentialsRequest target consumed by the MCO.
+	VSphereCredentialsSecretName = "vsphere-cloud-credentials"
 
 	// OpenshiftConfigManagedNamespace is the namespace that has the etc-pki-entitlement/Simple Content Access Cert
 	OpenshiftConfigManagedNamespace = "openshift-config-managed"
@@ -116,10 +118,10 @@ const (
 
 	// InternalMCOIgnitionVersion is the ignition version that the MCO converts everything to internally. The intent here is that
 	// we should be able to update this constant when we bump the internal ignition version instead of having to hunt down all of
-	// the version references and figure out "was this supposed to be explicitly 3.5.0 or just the default version which happens
-	// to be 3.5.0 currently". Ideally if you find an explicit "3.5.0", it's supposed to be "3.5.0" version. If it's this constant,
+	// the version references and figure out "was this supposed to be explicitly 3.6.0 or just the default version which happens
+	// to be 3.6.0 currently". Ideally if you find an explicit "3.6.0", it's supposed to be "3.6.0" version. If it's this constant,
 	// it's supposed to be the internal default version.
-	InternalMCOIgnitionVersion = "3.5.0"
+	InternalMCOIgnitionVersion = "3.6.0"
 
 	// This is the minimum acceptable ignition spec required for boot image updates. This should be updated to be in line with the above.
 	MinimumAcceptableStubIgnitionSpec = "3"
@@ -176,6 +178,8 @@ const (
 
 	// NodeSizingEnabledEnvPath is the file path for the node sizing enabled environment file
 	NodeSizingEnabledEnvPath = "/etc/node-sizing-enabled.env"
+	// SystemGomaxprocsEnvPath is the file path for the system GOMAXPROCS behavior environment file
+	SystemGomaxprocsEnvPath = "/etc/system-gomaxprocs.env"
 
 	// Current Boot Image Skew Limits
 	// Note: Update units in status_test.go when the following are bumped
@@ -198,4 +202,6 @@ const (
 	MachineConfigOperatorImagesConfigMapName string = "machine-config-operator-images"
 	// The name of the machine-config-osimageurl ConfigMap.
 	MachineConfigOSImageURLConfigMapName string = "machine-config-osimageurl"
+	// The name of the ConfigMap used to persist the image inspection cache across Pod restarts.
+	InspectionCacheConfigMapName string = "machine-config-image-inspection-cache"
 )

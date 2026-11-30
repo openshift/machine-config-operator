@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -17,7 +18,9 @@ import (
 	"k8s.io/klog/v2"
 
 	"k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
@@ -28,7 +31,7 @@ import (
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/record"
 
-	ign3types "github.com/coreos/ignition/v2/config/v3_5/types"
+	ign3types "github.com/coreos/ignition/v2/config/v3_6/types"
 	apicfgv1 "github.com/openshift/api/config/v1"
 	features "github.com/openshift/api/features"
 	mcfgv1 "github.com/openshift/api/machineconfiguration/v1"
@@ -37,6 +40,7 @@ import (
 	configv1informer "github.com/openshift/client-go/config/informers/externalversions"
 	"github.com/openshift/client-go/machineconfiguration/clientset/versioned/fake"
 	informers "github.com/openshift/client-go/machineconfiguration/informers/externalversions"
+	mcfglistersv1 "github.com/openshift/client-go/machineconfiguration/listers/machineconfiguration/v1"
 	fakeoperatorclient "github.com/openshift/client-go/operator/clientset/versioned/fake"
 	operatorinformer "github.com/openshift/client-go/operator/informers/externalversions"
 	ctrlcommon "github.com/openshift/machine-config-operator/pkg/controller/common"
@@ -93,7 +97,6 @@ func newFixture(t *testing.T) *fixture {
 	f.objects = []runtime.Object{}
 	f.fgHandler = ctrlcommon.NewFeatureGatesHardcodedHandler(
 		[]apicfgv1.FeatureGateName{
-			features.FeatureGateSigstoreImageVerification,
 			features.FeatureGateCRIOCredentialProviderConfig,
 		},
 		[]apicfgv1.FeatureGateName{},
@@ -343,10 +346,6 @@ func (f *fixture) run(mcpname string) {
 	f.runController(mcpname, false)
 }
 
-func (f *fixture) runExpectError(mcpname string) {
-	f.runController(mcpname, true)
-}
-
 func (f *fixture) runController(mcpname string, expectError bool) {
 	c := f.newController()
 	if !c.addedPolicyObservers {
@@ -461,10 +460,6 @@ func (f *fixture) expectGetMachineConfigAction(config *mcfgv1.MachineConfig) {
 
 func (f *fixture) expectCreateMachineConfigAction(config *mcfgv1.MachineConfig) {
 	f.actions = append(f.actions, core.NewRootCreateAction(schema.GroupVersionResource{Resource: "machineconfigs"}, config))
-}
-
-func (f *fixture) expectDeleteMachineConfigAction(config *mcfgv1.MachineConfig) {
-	f.actions = append(f.actions, core.NewRootDeleteAction(schema.GroupVersionResource{Resource: "machineconfigs"}, config.Name))
 }
 
 func (f *fixture) expectUpdateMachineConfigAction(config *mcfgv1.MachineConfig) {
@@ -723,6 +718,20 @@ func (f *fixture) verifyCRIOCredentialProviderConfigContents(t *testing.T, mcNam
 // The patch bytes to expect when creating/updating a containerruntimeconfig
 var ctrcfgPatchBytes = []byte("{\"metadata\":{\"finalizers\":[\"99-master-generated-containerruntime\"]}}")
 
+// sortedMCPLister makes pool iteration deterministic in tests.
+type sortedMCPLister struct {
+	mcfglistersv1.MachineConfigPoolLister
+}
+
+func (s *sortedMCPLister) List(selector labels.Selector) ([]*mcfgv1.MachineConfigPool, error) {
+	pools, err := s.MachineConfigPoolLister.List(selector)
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(pools, func(i, j int) bool { return pools[i].Name < pools[j].Name })
+	return pools, nil
+}
+
 // TestContainerRuntimeConfigCreate ensures that a create happens when an existing containerruntime config is created.
 // It tests that the necessary get, create, and update steps happen in the correct order.
 func TestContainerRuntimeConfigCreate(t *testing.T) {
@@ -752,16 +761,62 @@ func TestContainerRuntimeConfigCreate(t *testing.T) {
 			f.expectGetMachineConfigAction(mcs2)
 			f.expectGetMachineConfigAction(mcs1)
 			f.expectGetMachineConfigAction(mcs1)
+			f.expectGetContainerRuntimeConfigAction(ctrcfg1)
 			f.expectUpdateContainerRuntimeConfig(ctrcfg1)
 			f.expectUpdateContainerRuntimeConfigRoot(ctrcfg1)
 			f.expectCreateMachineConfigAction(mcs1)
 			f.expectPatchContainerRuntimeConfig(ctrcfg1, ctrcfgPatchBytes)
 			f.expectGetMachineConfigAction(mcs2)
+			f.expectGetContainerRuntimeConfigAction(ctrcfg1)
 			f.expectUpdateContainerRuntimeConfig(ctrcfg1)
 
 			f.run(getKey(ctrcfg1, t))
 		})
 	}
+}
+
+// TestSkipUpdateContinuesToNextPool verifies that an up-to-date pool does not prevent
+// reconciliation of later pools (OCPBUGS-84661).
+func TestSkipUpdateContinuesToNextPool(t *testing.T) {
+	f := newFixture(t)
+	f.skipActionsValidation = true
+
+	cc := newControllerConfig(ctrlcommon.ControllerConfigName, apicfgv1.AWSPlatformType)
+	const sharedLabel = "custom-container-runtime-label"
+	poolA := helpers.NewMachineConfigPool("pool-a", nil, helpers.MasterSelector, "v0")
+	poolA.Labels[sharedLabel] = ""
+	poolB := helpers.NewMachineConfigPool("pool-b", nil, helpers.WorkerSelector, "v0")
+	poolB.Labels[sharedLabel] = ""
+	cfg := newContainerRuntimeConfig("multi-pool-ctrcfg", &mcfgv1.ContainerRuntimeConfiguration{LogLevel: "debug"}, metav1.AddLabelToSelector(&metav1.LabelSelector{}, sharedLabel, ""))
+	cfg.SetAnnotations(map[string]string{ctrlcommon.MCNameSuffixAnnotationKey: ""})
+	cfg.Status.ObservedGeneration = cfg.Generation
+	cfg.Status.Conditions = []mcfgv1.ContainerRuntimeConfigCondition{{Type: mcfgv1.ContainerRuntimeConfigSuccess}}
+
+	f.ccLister = append(f.ccLister, cc)
+	f.mcpLister = append(f.mcpLister, poolA, poolB)
+	f.mccrLister = append(f.mccrLister, cfg)
+	f.objects = append(f.objects, cfg)
+	ctrl := f.newController()
+
+	keyA, err := getManagedKeyCtrCfg(poolA, f.client, cfg)
+	require.NoError(t, err)
+	keyB, err := getManagedKeyCtrCfg(poolB, f.client, cfg)
+	require.NoError(t, err)
+	mcA := helpers.NewMachineConfig(keyA, map[string]string{"node-role/master": ""}, "dummy://", nil)
+	mcA.SetAnnotations(map[string]string{ctrlcommon.GeneratedByControllerVersionAnnotationKey: version.Hash})
+	mcB := helpers.NewMachineConfig(keyB, map[string]string{"node-role/worker": ""}, "dummy://", nil)
+	mcB.SetAnnotations(map[string]string{ctrlcommon.GeneratedByControllerVersionAnnotationKey: "old-controller-version"})
+	_, err = f.client.MachineconfigurationV1().MachineConfigs().Create(context.TODO(), mcA, metav1.CreateOptions{})
+	require.NoError(t, err)
+	_, err = f.client.MachineconfigurationV1().MachineConfigs().Create(context.TODO(), mcB, metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	ctrl.mcpLister = &sortedMCPLister{ctrl.mcpLister}
+	require.NoError(t, ctrl.syncHandler(getKey(cfg, t)))
+
+	updated, err := f.client.MachineconfigurationV1().MachineConfigs().Get(context.TODO(), keyB, metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, version.Hash, updated.Annotations[ctrlcommon.GeneratedByControllerVersionAnnotationKey])
 }
 
 // TestContainerRuntimeConfigUpdate ensures that an update happens when an existing containerruntime config is updated.
@@ -793,11 +848,13 @@ func TestContainerRuntimeConfigUpdate(t *testing.T) {
 			f.expectGetMachineConfigAction(mcsUpdate)
 			f.expectGetMachineConfigAction(mcs)
 			f.expectGetMachineConfigAction(mcs)
+			f.expectGetContainerRuntimeConfigAction(ctrcfg1)
 			f.expectUpdateContainerRuntimeConfig(ctrcfg1)
 			f.expectUpdateContainerRuntimeConfigRoot(ctrcfg1)
 			f.expectCreateMachineConfigAction(mcs)
 			f.expectPatchContainerRuntimeConfig(ctrcfg1, ctrcfgPatchBytes)
 			f.expectGetMachineConfigAction(mcs)
+			f.expectGetContainerRuntimeConfigAction(ctrcfg1)
 			f.expectUpdateContainerRuntimeConfig(ctrcfg1)
 
 			c := f.newController()
@@ -837,10 +894,12 @@ func TestContainerRuntimeConfigUpdate(t *testing.T) {
 
 			f.expectGetMachineConfigAction(mcsUpdate)
 			f.expectGetMachineConfigAction(mcsUpdate)
+			f.expectGetContainerRuntimeConfigAction(ctrcfgUpdate)
 			f.expectUpdateContainerRuntimeConfig(ctrcfgUpdate)
 			f.expectUpdateMachineConfigAction(mcsUpdate)
 			f.expectPatchContainerRuntimeConfig(ctrcfgUpdate, ctrcfgPatchBytes)
 			f.expectGetMachineConfigAction(mcsUpdate)
+			f.expectGetContainerRuntimeConfigAction(ctrcfgUpdate)
 			f.expectUpdateContainerRuntimeConfig(ctrcfgUpdate)
 
 			f.validateActions()
@@ -1376,7 +1435,6 @@ func TestRunImageBootstrap(t *testing.T) {
 				imagePolicyNamespaces: 1,
 			},
 		} {
-
 			t.Run(string(platform), func(t *testing.T) {
 				cc := newControllerConfig(ctrlcommon.ControllerConfigName, platform)
 				pools := []*mcfgv1.MachineConfigPool{
@@ -1386,10 +1444,7 @@ func TestRunImageBootstrap(t *testing.T) {
 				// Adding the release-image registry "release-reg.io" to the list of blocked registries to ensure that is it not added to
 				// both registries.conf and policy.json as blocked
 				imgCfg := newImageConfig("cluster", &apicfgv1.RegistrySources{InsecureRegistries: []string{"insecure-reg-1.io", "insecure-reg-2.io"}, BlockedRegistries: []string{"blocked-reg.io", "release-reg.io"}, ContainerRuntimeSearchRegistries: []string{"search-reg.io"}})
-				// set FeatureGateSigstoreImageVerification enabled for testing
-				fgHandler := ctrlcommon.NewFeatureGatesHardcodedHandler([]apicfgv1.FeatureGateName{features.FeatureGateSigstoreImageVerification}, []apicfgv1.FeatureGateName{})
-
-				mcs, err := RunImageBootstrap("../../../templates", cc, pools, tc.icspRules, tc.idmsRules, tc.itmsRules, imgCfg, tc.clusterImagePolicies, tc.imagePolicies, fgHandler)
+				mcs, err := RunImageBootstrap("../../../templates", cc, pools, tc.icspRules, tc.idmsRules, tc.itmsRules, imgCfg, tc.clusterImagePolicies, tc.imagePolicies, ctrlcommon.NewFeatureGatesHardcodedHandler(nil, nil))
 				require.NoError(t, err)
 
 				require.Len(t, mcs, len(pools))
@@ -1753,6 +1808,7 @@ func TestCtrruntimeConfigMultiCreate(t *testing.T) {
 				f.expectCreateMachineConfigAction(mcs)
 				f.expectPatchContainerRuntimeConfig(ccr, []byte(expectedPatch))
 				f.expectGetMachineConfigAction(mcs)
+				f.expectGetContainerRuntimeConfigAction(ccr)
 				f.expectUpdateContainerRuntimeConfig(ccr)
 				f.run(poolName)
 			}
@@ -1863,6 +1919,7 @@ func TestAddAnnotationExistingContainerRuntimeConfig(t *testing.T) {
 			f.expectUpdateMachineConfigAction(ctrcfgMC)
 			f.expectPatchContainerRuntimeConfig(ctrc, []byte("{}"))
 			f.expectGetMachineConfigAction(ctrcfgMC)
+			f.expectGetContainerRuntimeConfigAction(ctrc)
 			f.expectUpdateContainerRuntimeConfig(ctrc)
 
 			c := f.newController()
@@ -2132,7 +2189,6 @@ func TestContainerRuntimeConfigAdditionalStorageConfig(t *testing.T) {
 			// Enable the AdditionalStorageConfig feature gate
 			f.fgHandler = ctrlcommon.NewFeatureGatesHardcodedHandler(
 				[]apicfgv1.FeatureGateName{
-					features.FeatureGateSigstoreImageVerification,
 					features.FeatureGateAdditionalStorageConfig,
 				},
 				[]apicfgv1.FeatureGateName{},
@@ -2167,11 +2223,13 @@ func TestContainerRuntimeConfigAdditionalStorageConfig(t *testing.T) {
 			f.expectGetMachineConfigAction(mcs2)
 			f.expectGetMachineConfigAction(mcs1)
 			f.expectGetMachineConfigAction(mcs1)
+			f.expectGetContainerRuntimeConfigAction(ctrcfg)
 			f.expectUpdateContainerRuntimeConfig(ctrcfg)
 			f.expectUpdateContainerRuntimeConfigRoot(ctrcfg)
 			f.expectCreateMachineConfigAction(mcs1)
 			f.expectPatchContainerRuntimeConfig(ctrcfg, ctrcfgPatchBytes)
 			f.expectGetMachineConfigAction(mcs2)
+			f.expectGetContainerRuntimeConfigAction(ctrcfg)
 			f.expectUpdateContainerRuntimeConfig(ctrcfg)
 
 			f.run(getKey(ctrcfg, t))
@@ -2185,7 +2243,7 @@ func TestContainerRuntimeConfigAdditionalStorageConfigFeatureGateDisabled(t *tes
 			f := newFixture(t)
 			// Disable the AdditionalStorageConfig feature gate
 			f.fgHandler = ctrlcommon.NewFeatureGatesHardcodedHandler(
-				[]apicfgv1.FeatureGateName{features.FeatureGateSigstoreImageVerification},
+				[]apicfgv1.FeatureGateName{},
 				[]apicfgv1.FeatureGateName{features.FeatureGateAdditionalStorageConfig},
 			)
 			f.newController()
@@ -2227,6 +2285,7 @@ func TestContainerRuntimeConfigAdditionalStorageConfigFeatureGateDisabled(t *tes
 			f.expectCreateMachineConfigAction(mcs1)
 			f.expectPatchContainerRuntimeConfig(ctrcfg, ctrcfgPatchBytes)
 			f.expectGetMachineConfigAction(mcs2)
+			f.expectGetContainerRuntimeConfigAction(ctrcfg)
 			f.expectUpdateContainerRuntimeConfig(ctrcfg)
 
 			f.run(getKey(ctrcfg, t))
@@ -2235,7 +2294,8 @@ func TestContainerRuntimeConfigAdditionalStorageConfigFeatureGateDisabled(t *tes
 }
 
 func TestCrioCredentialProviderConfigCreate(t *testing.T) {
-	for _, platform := range []apicfgv1.PlatformType{apicfgv1.AWSPlatformType,
+	for _, platform := range []apicfgv1.PlatformType{
+		apicfgv1.AWSPlatformType,
 		apicfgv1.GCPPlatformType,
 		apicfgv1.AzurePlatformType,
 		apicfgv1.NonePlatformType,
@@ -2283,7 +2343,8 @@ func TestCrioCredentialProviderConfigCreate(t *testing.T) {
 }
 
 func TestCrioCredentialProviderConfigUpdate(t *testing.T) {
-	for _, platform := range []apicfgv1.PlatformType{apicfgv1.AWSPlatformType,
+	for _, platform := range []apicfgv1.PlatformType{
+		apicfgv1.AWSPlatformType,
 		apicfgv1.GCPPlatformType,
 		apicfgv1.AzurePlatformType,
 		apicfgv1.NonePlatformType,
@@ -2360,7 +2421,6 @@ func TestCrioCredentialProviderConfigUpdate(t *testing.T) {
 			close(stopCh)
 
 			f.verifyCRIOCredentialProviderConfigContents(t, mcs.Name, criocpUpdate, verifyOpts)
-
 		})
 	}
 }
@@ -2386,7 +2446,8 @@ func newCrioCredentialProviderConfig(name string, matchImages []string) *apicfgv
 }
 
 func TestCrioCredentialProviderConfigCreateEmpty(t *testing.T) {
-	for _, platform := range []apicfgv1.PlatformType{apicfgv1.AWSPlatformType,
+	for _, platform := range []apicfgv1.PlatformType{
+		apicfgv1.AWSPlatformType,
 		apicfgv1.GCPPlatformType,
 		apicfgv1.AzurePlatformType,
 		apicfgv1.NonePlatformType,
@@ -2426,6 +2487,68 @@ func TestCrioCredentialProviderConfigCreateEmpty(t *testing.T) {
 			}
 
 			f.verifyCRIOCredentialProviderConfigContents(t, mcs.Name, criocp, verifyOpts)
+		})
+	}
+}
+
+// TestStatusUpdateConflictRequeues verifies that when the final status write
+// in syncContainerRuntimeConfig fails with a 409 Conflict error (e.g., due to
+// a concurrent finalizer update), the sync function returns an error so the
+// workqueue re-queues the item. This is a regression test for:
+// MCO render controller permanently stuck due to ContainerRuntimeConfig
+// failure during SNO bootstrap.
+// Without the fix, syncStatusOnly swallows the status update failure (logs a
+// warning and returns nil), leaving the CR with no .status and permanently
+// blocking the render controller.
+func TestStatusUpdateConflictRequeues(t *testing.T) {
+	for _, platform := range []apicfgv1.PlatformType{apicfgv1.AWSPlatformType, apicfgv1.NonePlatformType} {
+		t.Run(string(platform), func(t *testing.T) {
+			f := newFixture(t)
+			f.skipActionsValidation = true
+
+			cc := newControllerConfig(ctrlcommon.ControllerConfigName, platform)
+			mcp := helpers.NewMachineConfigPool("master", nil, helpers.MasterSelector, "v0")
+			mcp2 := helpers.NewMachineConfigPool("worker", nil, helpers.WorkerSelector, "v0")
+			ctrcfg := newContainerRuntimeConfig("enable-crun-master", &mcfgv1.ContainerRuntimeConfiguration{LogLevel: "debug"}, metav1.AddLabelToSelector(&metav1.LabelSelector{}, "pools.operator.machineconfiguration.openshift.io/master", ""))
+
+			f.ccLister = append(f.ccLister, cc)
+			f.mcpLister = append(f.mcpLister, mcp, mcp2)
+			f.mccrLister = append(f.mccrLister, ctrcfg)
+			f.objects = append(f.objects, ctrcfg)
+
+			c := f.newController()
+
+			// Inject a reactor that makes every UpdateStatus call on
+			// containerruntimeconfigs return a 409 Conflict error, simulating
+			// the race where a concurrent finalizer patch bumps the
+			// resourceVersion between the lister read and the status write.
+			ctrRuntimeResource := schema.GroupVersionResource{
+				Group:    "machineconfiguration.openshift.io",
+				Version:  "v1",
+				Resource: "containerruntimeconfigs",
+			}
+			f.client.PrependReactor("update", "containerruntimeconfigs", func(action core.Action) (bool, runtime.Object, error) {
+				if action.GetSubresource() != "status" {
+					return false, nil, nil
+				}
+				return true, nil, apierrors.NewConflict(
+					ctrRuntimeResource.GroupResource(),
+					"enable-crun-master",
+					fmt.Errorf("the object has been modified; please apply your changes to the latest version and try again"),
+				)
+			})
+
+			err := c.syncHandler(getKey(ctrcfg, t))
+
+			// The sync function should return an error when the status write
+			// fails, so the workqueue re-queues the item. If err is nil, the
+			// bug is present: the controller silently swallowed the status
+			// update failure.
+			if err == nil {
+				t.Errorf("syncHandler returned nil; expected an error when status update fails with 409 Conflict. " +
+					"This means the item will NOT be re-queued and the CR will be left without .status, " +
+					"permanently blocking the render controller.")
+			}
 		})
 	}
 }

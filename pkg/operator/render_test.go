@@ -120,6 +120,7 @@ func TestRenderAllManifests(t *testing.T) {
 				HTTPSProxy: "https://i.am.a.proxy.server",
 				NoProxy:    "*",
 			},
+			BGPVIPPeersJSON: `{"localASN":64512,"defaultPeers":[{"peerAddress":"192.168.111.1","peerASN":64513}]}`,
 			Infra: &configv1.Infrastructure{
 				Status: configv1.InfrastructureStatus{
 					PlatformStatus: &configv1.PlatformStatus{
@@ -134,6 +135,9 @@ func TestRenderAllManifests(t *testing.T) {
 			},
 		},
 	}
+	// The bootstrap node's frr-peers.json renders the resolved peers file;
+	// without passwords it is the transport itself.
+	renderConfig.BGPVIPPeersFileJSON = renderConfig.ControllerConfig.BGPVIPPeersJSON
 
 	// Some of the templates accept a different schema type that doesn't have a
 	// known type, but contains elements of the above renderConfig.
@@ -318,6 +322,29 @@ func TestRenderAsset(t *testing.T) {
 				},
 			},
 			FindExpected: []string{
+				"--payload-version=4.8.0-rc.0",
+			},
+		},
+		{
+			// Test that bootstrap MCC pod is rendered correctly with proxy config
+			Path: "manifests/bootstrap-pod-v2.yaml",
+			RenderConfig: &renderConfig{
+				TargetNamespace: "testing-namespace",
+				ReleaseVersion:  "4.8.0-rc.0",
+				Images: &ctrlcommon.RenderConfigImages{
+					MachineConfigOperator: "mco-operator-image",
+				},
+				ControllerConfig: mcfgv1.ControllerConfigSpec{
+					Proxy: &configv1.ProxyStatus{
+						HTTPSProxy: "https://i.am.a.proxy.server",
+						NoProxy:    ".cluster.local",
+					},
+				},
+			},
+			FindExpected: []string{
+				"image: mco-operator-image",
+				"- name: HTTPS_PROXY\n      value: https://i.am.a.proxy.server",
+				"- name: NO_PROXY\n      value: \".cluster.local\"",
 				"--payload-version=4.8.0-rc.0",
 			},
 		},

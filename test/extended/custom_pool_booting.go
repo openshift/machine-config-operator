@@ -19,7 +19,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/disruptive][Serial][Disruptive]", func() {
+var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longduration][Serial][Disruptive]", func() {
 	defer g.GinkgoRecover()
 
 	var (
@@ -145,7 +145,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/disruptive
 
 		// Grab node name from the new machine object
 		machine := runningMachines[0]
-		newNodeName = machine.GetNodeOrFail().GetName()
+		newNodeName = extpriv.OrFail[*extpriv.Node](machine.GetNode()).GetName()
 		logger.Infof("Machine %s is running with node %s", machine.GetName(), newNodeName)
 
 		exutil.By("Verifying node labels and annotations")

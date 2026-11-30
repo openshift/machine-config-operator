@@ -3,6 +3,7 @@ package bootimage
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"testing"
 
@@ -14,6 +15,7 @@ import (
 	opv1 "github.com/openshift/api/operator/v1"
 	configlistersv1 "github.com/openshift/client-go/config/listers/config/v1"
 	fakemcopclient "github.com/openshift/client-go/operator/clientset/versioned/fake"
+	ctrlcommon "github.com/openshift/machine-config-operator/pkg/controller/common"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
@@ -25,7 +27,6 @@ import (
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/util/workqueue"
 	"k8s.io/klog/v2"
-	ctrlcommon "github.com/openshift/machine-config-operator/pkg/controller/common"
 )
 
 func TestIsClusterStable(t *testing.T) {
@@ -551,7 +552,7 @@ func TestReconcileAzureProviderSpec(t *testing.T) {
 		currentImage    machinev1beta1.Image
 		expectedImage   machinev1beta1.Image
 		expectPatch     bool
-		expectSkip      bool
+		expectReconcileSkipped      bool
 		streamData      *stream.Stream                  // Custom stream data for specific tests
 		securityProfile *machinev1beta1.SecurityProfile // Custom security profile for specific tests
 	}{
@@ -682,7 +683,6 @@ func TestReconcileAzureProviderSpec(t *testing.T) {
 				Version:    "419.94.20250101",
 				Type:       machinev1beta1.AzureImageTypeMarketplaceNoPlan,
 			},
-			expectSkip: true,
 		},
 		{
 			name: "Skip unsupported architecture s390x",
@@ -695,7 +695,6 @@ func TestReconcileAzureProviderSpec(t *testing.T) {
 				Version:    "419.94.20250101",
 				Type:       machinev1beta1.AzureImageTypeMarketplaceNoPlan,
 			},
-			expectSkip: true,
 		},
 		{
 			name: "Paid OCP Gen1 image updates to newer version",
@@ -813,7 +812,7 @@ func TestReconcileAzureProviderSpec(t *testing.T) {
 				Version:    "419.94.20250101",
 				Type:       machinev1beta1.AzureImageTypeMarketplaceNoPlan,
 			},
-			expectSkip: true,
+			expectReconcileSkipped: true,
 			streamData: &stream.Stream{
 				Architectures: map[string]stream.Arch{
 					"x86_64": {
@@ -835,13 +834,91 @@ func TestReconcileAzureProviderSpec(t *testing.T) {
 				Version:    "419.94.20250101",
 				Type:       machinev1beta1.AzureImageTypeMarketplaceNoPlan,
 			},
-			expectSkip: true,
+			expectReconcileSkipped: true,
 			streamData: &stream.Stream{
 				Architectures: map[string]stream.Arch{
 					"x86_64": {
 						RHELCoreOSExtensions: &rhcos.Extensions{
 							Marketplace: &rhcos.Marketplace{
 								Azure: nil, // Azure marketplace is nil
+							},
+						},
+					},
+				},
+			},
+		},
+		{
+			name: "Skip when Gen1 Azure marketplace image is unavailable (Gen1 removal)",
+			arch: "x86_64",
+			currentImage: machinev1beta1.Image{
+				Offer:      "aro4",
+				Publisher:  "azureopenshift",
+				ResourceID: "",
+				SKU:        "aro_418",
+				Version:    "418.94.20241201",
+				Type:       machinev1beta1.AzureImageTypeMarketplaceNoPlan,
+			},
+			expectReconcileSkipped: true,
+			streamData: &stream.Stream{
+				Architectures: map[string]stream.Arch{
+					"x86_64": {
+						RHELCoreOSExtensions: &rhcos.Extensions{
+							Marketplace: &rhcos.Marketplace{
+								Azure: &rhcos.AzureMarketplace{
+									NoPurchasePlan: &rhcos.AzureMarketplaceImages{
+										// Gen1 intentionally omitted, mirroring the stream once
+										// Gen1 Azure images are removed upstream (CORS-4441).
+										Gen2: &rhcos.AzureMarketplaceImage{
+											Offer:     "aro4",
+											Publisher: "azureopenshift",
+											SKU:       "aro_50-x64",
+											Version:   "50.0.20260601",
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+		{
+			name: "Post-Gen1-removal Gen2 SKU ('gen2' suffix) still updates",
+			arch: "x86_64",
+			currentImage: machinev1beta1.Image{
+				Offer:      "aro4",
+				Publisher:  "azureopenshift",
+				ResourceID: "",
+				SKU:        "aro_5-0_x86_gen2",
+				Version:    "50.0.20260601",
+				Type:       machinev1beta1.AzureImageTypeMarketplaceNoPlan,
+			},
+			expectedImage: machinev1beta1.Image{
+				Offer:      "aro4",
+				Publisher:  "azureopenshift",
+				ResourceID: "",
+				SKU:        "aro_5-0_x86_gen2",
+				Version:    "50.0.20260701",
+				Type:       machinev1beta1.AzureImageTypeMarketplaceNoPlan,
+			},
+			expectPatch: true,
+			streamData: &stream.Stream{
+				Architectures: map[string]stream.Arch{
+					"x86_64": {
+						RHELCoreOSExtensions: &rhcos.Extensions{
+							Marketplace: &rhcos.Marketplace{
+								Azure: &rhcos.AzureMarketplace{
+									NoPurchasePlan: &rhcos.AzureMarketplaceImages{
+										// Gen1 intentionally omitted, mirroring the stream once
+										// Gen1 Azure images are removed upstream (CORS-4441).
+										Gen2: &rhcos.AzureMarketplaceImage{
+											Offer:     "aro4",
+											Publisher: "azureopenshift",
+											SKU:       "aro_5-0_x86_gen2",
+											Version:   "50.0.20260701",
+										},
+									},
+								},
 							},
 						},
 					},
@@ -859,12 +936,12 @@ func TestReconcileAzureProviderSpec(t *testing.T) {
 				Version:    "419.94.20250101",
 				Type:       machinev1beta1.AzureImageTypeMarketplaceNoPlan,
 			},
-			expectSkip: true,
 			securityProfile: &machinev1beta1.SecurityProfile{
 				Settings: machinev1beta1.SecuritySettings{
 					SecurityType: "ConfidentialVM",
 				},
 			},
+			expectReconcileSkipped: true,
 		},
 		{
 			name: "Skip machineset with TrustedLaunch SecurityType",
@@ -877,12 +954,12 @@ func TestReconcileAzureProviderSpec(t *testing.T) {
 				Version:    "419.94.20250101",
 				Type:       machinev1beta1.AzureImageTypeMarketplaceNoPlan,
 			},
-			expectSkip: true,
 			securityProfile: &machinev1beta1.SecurityProfile{
 				Settings: machinev1beta1.SecuritySettings{
 					SecurityType: "TrustedLaunch",
 				},
 			},
+			expectReconcileSkipped: true,
 		},
 		{
 			name: "Process machineset with SecurityProfile but empty SecurityType",
@@ -954,7 +1031,7 @@ func TestReconcileAzureProviderSpec(t *testing.T) {
 				testStreamData = tt.streamData
 			}
 
-			patchRequired, _, updatedProviderSpec, _, err := reconcileAzureProviderSpec(
+			patchRequired, reconcileSkipped, updatedProviderSpec, _, err := reconcileAzureProviderSpec(
 				testStreamData,
 				tt.arch,
 				infra,
@@ -965,16 +1042,166 @@ func TestReconcileAzureProviderSpec(t *testing.T) {
 
 			require.NoError(t, err)
 
-			if tt.expectSkip {
-				assert.False(t, patchRequired, "Expected no patch for skipped case")
-				return
-			}
-
+			assert.Equal(t, tt.expectReconcileSkipped, reconcileSkipped, "Reconcile skipped mismatch")
 			assert.Equal(t, tt.expectPatch, patchRequired, "Patch required mismatch")
 
 			if tt.expectPatch {
 				require.NotNil(t, updatedProviderSpec, "Updated provider spec should not be nil when patch is required")
 				assert.Equal(t, tt.expectedImage, updatedProviderSpec.Image, "Updated image mismatch")
+			}
+		})
+	}
+}
+
+func TestReconcileGCPProviderSpec(t *testing.T) {
+	streamData := &stream.Stream{
+		Architectures: map[string]stream.Arch{
+			"x86_64": {
+				Images: stream.Images{
+					Gcp: &stream.GcpImage{
+						Project: "rhcos-cloud",
+						Name:    "rhcos-4-22-0-x86-64-v20260101",
+					},
+				},
+			},
+			"aarch64": {
+				Images: stream.Images{
+					Gcp: &stream.GcpImage{
+						Project: "rhcos-cloud",
+						Name:    "rhcos-4-22-0-aarch64-v20260101",
+					},
+				},
+			},
+		},
+	}
+
+	testSecret := &corev1.Secret{
+		ObjectMeta: v1.ObjectMeta{
+			Name:      "test-secret",
+			Namespace: "openshift-machine-api",
+		},
+		Data: map[string][]byte{
+			"userData": []byte(`{"ignition":{"version":"3.4.0"},"storage":{"files":[]},"systemd":{},"passwd":{}}`),
+		},
+	}
+
+	fakeClient := fake.NewClientset(testSecret)
+
+	tests := []struct {
+		name                  string
+		arch                  string
+		disks                 []*machinev1beta1.GCPDisk
+		expectPatch           bool
+		expectReconcileSkipped bool
+		expectedImage         string
+		streamData            *stream.Stream
+	}{
+		{
+			name: "boot disk image updated to stream target",
+			arch: "x86_64",
+			disks: []*machinev1beta1.GCPDisk{
+				{Boot: true, Image: "projects/rhcos-cloud/global/images/rhcos-4-18-0-x86-64-v20240101"},
+			},
+			expectPatch:   true,
+			expectedImage: "projects/rhcos-cloud/global/images/rhcos-4-22-0-x86-64-v20260101",
+		},
+		{
+			name: "boot disk already at stream target — no patch",
+			arch: "x86_64",
+			disks: []*machinev1beta1.GCPDisk{
+				{Boot: true, Image: "projects/rhcos-cloud/global/images/rhcos-4-22-0-x86-64-v20260101"},
+			},
+			expectPatch: false,
+		},
+		{
+			name: "custom boot image — skip",
+			arch: "x86_64",
+			disks: []*machinev1beta1.GCPDisk{
+				{Boot: true, Image: "projects/my-project/global/images/custom-rhcos"},
+			},
+			expectReconcileSkipped: true,
+		},
+		{
+			name: "non-boot disk is ignored",
+			arch: "x86_64",
+			disks: []*machinev1beta1.GCPDisk{
+				{Boot: false, Image: "projects/my-project/global/images/data-disk"},
+				{Boot: true, Image: "projects/rhcos-cloud/global/images/rhcos-4-18-0-x86-64-v20240101"},
+			},
+			expectPatch:   true,
+			expectedImage: "projects/rhcos-cloud/global/images/rhcos-4-22-0-x86-64-v20260101",
+		},
+		{
+			name: "aarch64 uses architecture-specific image",
+			arch: "aarch64",
+			disks: []*machinev1beta1.GCPDisk{
+				{Boot: true, Image: "projects/rhcos-cloud/global/images/rhcos-4-18-0-aarch64-v20240101"},
+			},
+			expectPatch:   true,
+			expectedImage: "projects/rhcos-cloud/global/images/rhcos-4-22-0-aarch64-v20260101",
+		},
+		{
+			name: "no GCP image in stream for arch — skip",
+			arch: "x86_64",
+			disks: []*machinev1beta1.GCPDisk{
+				{Boot: true, Image: "projects/rhcos-cloud/global/images/rhcos-4-18-0-x86-64-v20240101"},
+			},
+			streamData: &stream.Stream{
+				Architectures: map[string]stream.Arch{
+					"x86_64": {Images: stream.Images{Gcp: nil}},
+				},
+			},
+			expectReconcileSkipped: true,
+		},
+		{
+			name: "arch not in stream — skip",
+			arch: "s390x",
+			disks: []*machinev1beta1.GCPDisk{
+				{Boot: true, Image: "projects/rhcos-cloud/global/images/rhcos-4-18-0-s390x-v20240101"},
+			},
+			expectReconcileSkipped: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			providerSpec := &machinev1beta1.GCPMachineProviderSpec{
+				Disks: tt.disks,
+				UserDataSecret: &corev1.LocalObjectReference{
+					Name: "test-secret",
+				},
+			}
+
+			testStreamData := streamData
+			if tt.streamData != nil {
+				testStreamData = tt.streamData
+			}
+
+			patchRequired, reconcileSkipped, updatedProviderSpec, rhcosVersion, err := reconcileGCPProviderSpec(
+				testStreamData,
+				tt.arch,
+				&osconfigv1.Infrastructure{},
+				providerSpec,
+				"test-machineset",
+				fakeClient,
+			)
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.expectReconcileSkipped, reconcileSkipped, "reconcileSkipped mismatch")
+			assert.Equal(t, tt.expectPatch, patchRequired, "patchRequired mismatch")
+			assert.Empty(t, rhcosVersion, "rhcosVersion should always be empty for GCP")
+
+			if tt.expectPatch {
+				require.NotNil(t, updatedProviderSpec)
+				var bootDisk *machinev1beta1.GCPDisk
+				for _, d := range updatedProviderSpec.Disks {
+					if d.Boot {
+						bootDisk = d
+						break
+					}
+				}
+				require.NotNil(t, bootDisk)
+				assert.Equal(t, tt.expectedImage, bootDisk.Image)
 			}
 		})
 	}
@@ -1079,6 +1306,103 @@ func TestResetClusterBootImage(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tc.expectedVersion,
 				updated.Status.BootImageSkewEnforcementStatus.Automatic.OCPVersion)
+		})
+	}
+}
+
+// TestUpdateConditionsDegradedCrossResource verifies that a Degraded condition set by one resource
+// sync is not cleared by a subsequent clean sync from another resource, and that all per-resource
+// sync errors appear in the condition message regardless of which resource calls last.
+func TestUpdateConditionsDegradedCrossResource(t *testing.T) {
+	cases := []struct {
+		name                string
+		mapiStats           MachineResourceStats
+		cpmsStats           MachineResourceStats
+		capiMSStats         MachineResourceStats
+		capiMDStats         MachineResourceStats
+		syncError           error
+		wantDegraded        bool
+		wantMessageContains []string
+	}{
+		{
+			name:         "no errors — not degraded, no error text",
+			wantDegraded: false,
+		},
+		{
+			name:                "MAPI syncErr preserved when CAPI calls with nil",
+			mapiStats:           MachineResourceStats{erroredCount: 1, syncErr: fmt.Errorf("mapi-list-failed")},
+			wantDegraded:        true,
+			wantMessageContains: []string{"mapi-list-failed"},
+		},
+		{
+			name:                "CPMS syncErr preserved when CAPI calls with nil",
+			cpmsStats:           MachineResourceStats{erroredCount: 1, syncErr: fmt.Errorf("cpms-list-failed")},
+			wantDegraded:        true,
+			wantMessageContains: []string{"cpms-list-failed"},
+		},
+		{
+			name:                "CAPI MachineSet syncErr preserved when MachineDeployments call with nil",
+			capiMSStats:         MachineResourceStats{erroredCount: 1, syncErr: fmt.Errorf("capi-ms-failed")},
+			wantDegraded:        true,
+			wantMessageContains: []string{"capi-ms-failed"},
+		},
+		{
+			name:                "CAPI MachineDeployment syncErr preserved when MachineSets call with nil",
+			capiMDStats:         MachineResourceStats{erroredCount: 1, syncErr: fmt.Errorf("capi-md-failed")},
+			wantDegraded:        true,
+			wantMessageContains: []string{"capi-md-failed"},
+		},
+		{
+			name:                "top-level syncError appears in message",
+			syncError:           fmt.Errorf("top-level-boom"),
+			wantDegraded:        true,
+			wantMessageContains: []string{"top-level-boom"},
+		},
+		{
+			name:                "all resource errors aggregated in message",
+			mapiStats:           MachineResourceStats{erroredCount: 1, syncErr: fmt.Errorf("mapi-err")},
+			capiMSStats:         MachineResourceStats{erroredCount: 1, syncErr: fmt.Errorf("capi-ms-err")},
+			wantDegraded:        true,
+			wantMessageContains: []string{"mapi-err", "capi-ms-err"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mcop := &opv1.MachineConfiguration{
+				ObjectMeta: v1.ObjectMeta{Name: ctrlcommon.MCOOperatorKnobsObjectName},
+			}
+			fakeMcopClient := fakemcopclient.NewClientset(mcop)
+			ctrl := &Controller{
+				mcopClient:                 fakeMcopClient,
+				mapiStats:                  tc.mapiStats,
+				cpmsStats:                  tc.cpmsStats,
+				capiMachineSetStats:        tc.capiMSStats,
+				capiMachineDeploymentStats: tc.capiMDStats,
+			}
+
+			ctrl.updateConditions("test", tc.syncError, opv1.MachineConfigurationBootImageUpdateDegraded)
+
+			updated, err := fakeMcopClient.OperatorV1().MachineConfigurations().Get(
+				context.TODO(), ctrlcommon.MCOOperatorKnobsObjectName, v1.GetOptions{})
+			require.NoError(t, err)
+
+			var degraded *v1.Condition
+			for i := range updated.Status.Conditions {
+				if updated.Status.Conditions[i].Type == opv1.MachineConfigurationBootImageUpdateDegraded {
+					degraded = &updated.Status.Conditions[i]
+					break
+				}
+			}
+			require.NotNil(t, degraded, "Degraded condition not found")
+			if tc.wantDegraded {
+				assert.Equal(t, v1.ConditionTrue, degraded.Status)
+			} else {
+				assert.Equal(t, v1.ConditionFalse, degraded.Status)
+			}
+			for _, substr := range tc.wantMessageContains {
+				assert.Contains(t, degraded.Message, substr)
+			}
 		})
 	}
 }

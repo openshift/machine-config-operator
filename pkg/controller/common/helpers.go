@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -29,14 +30,15 @@ import (
 	ign2types "github.com/coreos/ignition/config/v2_2/types"
 	validate2 "github.com/coreos/ignition/config/validate"
 	ign3error "github.com/coreos/ignition/v2/config/shared/errors"
-	ign3 "github.com/coreos/ignition/v2/config/v3_5"
-	ign3types "github.com/coreos/ignition/v2/config/v3_5/types"
+	ign3 "github.com/coreos/ignition/v2/config/v3_6"
+	ign3types "github.com/coreos/ignition/v2/config/v3_6/types"
 	validate3 "github.com/coreos/ignition/v2/config/validate"
 	"github.com/ghodss/yaml"
 	"github.com/vincent-petithory/dataurl"
 	corev1 "k8s.io/api/core/v1"
 	kerr "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/tools/record"
 	"k8s.io/client-go/tools/reference"
@@ -298,9 +300,9 @@ func WriteTerminationError(err error) {
 	klog.Fatal(msg)
 }
 
-// ConvertRawExtIgnitionToV3_5 ensures that the Ignition config in
-// the RawExtension is spec v3.5, or translates to it.
-func ConvertRawExtIgnitionToV3_5(inRawExtIgn *runtime.RawExtension) (runtime.RawExtension, error) {
+// ConvertRawExtIgnitionToV3_6 ensures that the Ignition config in
+// the RawExtension is spec v3.6, or translates to it.
+func ConvertRawExtIgnitionToV3_6(inRawExtIgn *runtime.RawExtension) (runtime.RawExtension, error) {
 	// Parse the raw extension to the MCO's current internal ignition version
 	ignCfgV3, err := IgnParseWrapper(inRawExtIgn.Raw)
 	if err != nil {
@@ -323,7 +325,7 @@ func ConvertRawExtIgnitionToV3_5(inRawExtIgn *runtime.RawExtension) (runtime.Raw
 // ConvertRawExtIgnitionToVersion takes the Ignition config in the
 // RawExtension and translates it to the requested targetVersion.
 func ConvertRawExtIgnitionToVersion(inRawExtIgn *runtime.RawExtension, targetVersion semver.Version) (runtime.RawExtension, error) {
-	rawExt, err := ConvertRawExtIgnitionToV3_5(inRawExtIgn)
+	rawExt, err := ConvertRawExtIgnitionToV3_6(inRawExtIgn)
 	if err != nil {
 		return runtime.RawExtension{}, err
 	}
@@ -386,12 +388,11 @@ func validateIgn2FileModes(cfg ign2types.Config) error {
 	return nil
 }
 
-// Validates that Ignition V3 file modes do not have special bits (sticky, setuid, setgid) set
-// https://bugzilla.redhat.com/show_bug.cgi?id=2038240
+// Validates that Ignition V3.6 onwards dont exceed the fileMode limits. Special bits are allowed from V3.6 only.
 func validateIgn3FileModes(cfg ign3types.Config) error {
 	for _, file := range cfg.Storage.Files {
-		if file.Mode != nil && os.FileMode(*file.Mode) > os.ModePerm { //nolint:gosec
-			return fmt.Errorf("invalid mode %#o for %s, cannot exceed %#o", *file.Mode, file.Path, os.ModePerm)
+		if file.Mode != nil && (*file.Mode > 0o7777 || *file.Mode < 0) {
+			return fmt.Errorf("invalid mode %#o for %s, cannot exceed %#o or be negative", *file.Mode, file.Path, 0o7777)
 		}
 	}
 
@@ -847,10 +848,14 @@ func TranspileCoreOSConfigToIgn(files, units []string) (*ign3types.Config, error
 	overwrite := true
 	outConfig := ign3types.Config{}
 	// Convert data to Ignition resources
-	for _, contents := range files {
+	for i, contents := range files {
 		f := new(fcctbase.File)
 		if err := yaml.Unmarshal([]byte(contents), f); err != nil {
-			return nil, fmt.Errorf("failed to unmarshal %q into struct: %w", contents, err)
+			// Never echo contents or decoder text: rendered files can carry
+			// secrets (e.g. the BGP VIP peers file holds resolved passwords),
+			// and decoder errors can quote file keys and values. The file's
+			// index in files is the only identifier reported.
+			return nil, fmt.Errorf("failed to unmarshal file %d into struct", i)
 		}
 		f.Overwrite = &overwrite
 
@@ -1287,6 +1292,15 @@ func GetSecurityProfileCiphersFromAPIServer(apiServer *configv1.APIServer) (stri
 // Converts the ciphers to IANA names as supported by Kube ServingInfo config.
 // If profile is nil, returns config defined by the Intermediate TLS Profile
 func GetSecurityProfileCiphers(profile *configv1.TLSSecurityProfile) (string, []string) {
+	profileSpec := getTLSProfileSpec(profile)
+
+	// need to remap all Ciphers to their respective IANA names used by Go
+	return string(profileSpec.MinTLSVersion), crypto.OpenSSLToIANACipherSuites(profileSpec.Ciphers)
+}
+
+// getTLSProfileSpec resolves a TLSSecurityProfile to the effective TLSProfileSpec,
+// falling back to the Intermediate profile when nothing usable is configured.
+func getTLSProfileSpec(profile *configv1.TLSSecurityProfile) *configv1.TLSProfileSpec {
 	var profileType configv1.TLSProfileType
 	if profile == nil {
 		profileType = configv1.TLSProfileIntermediateType
@@ -1308,15 +1322,104 @@ func GetSecurityProfileCiphers(profile *configv1.TLSSecurityProfile) (string, []
 		profileSpec = configv1.TLSProfiles[configv1.TLSProfileIntermediateType]
 	}
 
-	// need to remap all Ciphers to their respective IANA names used by Go
-	return string(profileSpec.MinTLSVersion), crypto.OpenSSLToIANACipherSuites(profileSpec.Ciphers)
+	return profileSpec
 }
 
-// Converts tlsMinVersion and tlscipherSuites flags to a tlsConfig object that is used
+// TLSGroupsOptions describes the target cluster's TLS group policy.
+type TLSGroupsOptions struct {
+	// FIPSEnabled is the target cluster's FIPS state from its MachineConfigs.
+	FIPSEnabled bool
+
+	// Enabled is the target cluster's TLSGroupPreferences feature gate.
+	Enabled bool
+}
+
+// GetSecurityProfileGroups converts profile groups to curve IDs for use with
+// kubelet, Go TLS servers (MCS), and kube-rbac-proxy. Nil means the preference
+// list should be omitted, letting the runtime use its built-in defaults.
+func GetSecurityProfileGroups(profile *configv1.TLSSecurityProfile, opts TLSGroupsOptions) []int32 {
+	if !opts.Enabled {
+		return nil
+	}
+	groups := getTLSProfileSpec(profile).Groups
+	if len(groups) == 0 {
+		return nil
+	}
+
+	curveIDs, unrecognized := crypto.TLSGroupsToCurvePreferences(groups)
+	for _, group := range unrecognized {
+		klog.Warningf("Dropping TLS group %q: not supported by the Go version in use", group)
+	}
+	if opts.FIPSEnabled {
+		curveIDs = FilterFIPSApprovedCurvePreferences(curveIDs)
+	}
+	if len(curveIDs) == 0 {
+		klog.Warningf("All configured TLS groups were filtered out, falling back to platform defaults")
+		return nil
+	}
+	return curveIDs
+}
+
+// FilterFIPSApprovedCurvePreferences drops curve IDs that are not approved under FIPS,
+// preserving order. It returns nil when the input was non-empty and nothing survives, so
+// the tlsCurvePreferences key is omitted rather than rendered as an empty list.
+func FilterFIPSApprovedCurvePreferences(curveIDs []int32) []int32 {
+	if len(curveIDs) == 0 {
+		return nil
+	}
+
+	// Derive the allowlist from library-go
+	approvedIDs, _ := crypto.TLSGroupsToCurvePreferences(crypto.FIPSApprovedTLSGroups(crypto.ValidTLSGroups()))
+	approvedSet := make(map[int32]struct{}, len(approvedIDs))
+	for _, id := range approvedIDs {
+		approvedSet[id] = struct{}{}
+	}
+
+	approved := make([]int32, 0, len(curveIDs))
+	for _, id := range curveIDs {
+		if _, ok := approvedSet[id]; ok {
+			approved = append(approved, id)
+		}
+	}
+	if len(approved) != len(curveIDs) {
+		klog.Warningf("Dropping non-FIPS-approved TLS curve preferences for a FIPS target: configured %v, approved %v", curveIDs, approved)
+	}
+	if len(approved) == 0 {
+		return nil
+	}
+	return approved
+}
+
+// GetSecurityProfileGroupsFromAPIServer resolves groups from the cluster TLS profile.
+func GetSecurityProfileGroupsFromAPIServer(apiServer *configv1.APIServer, opts TLSGroupsOptions) []int32 {
+	if apiServer == nil {
+		return GetSecurityProfileGroups(nil, opts)
+	}
+	return GetSecurityProfileGroups(apiServer.Spec.TLSSecurityProfile, opts)
+}
+
+// IsFIPSEnabledForMachineConfigs reports whether any supplied MachineConfig enables FIPS
+func IsFIPSEnabledForMachineConfigs(configs []*mcfgv1.MachineConfig) bool {
+	for _, cfg := range configs {
+		if cfg != nil && cfg.Spec.FIPS {
+			return true
+		}
+	}
+	return false
+}
+
+// IsFIPSEnabledForCluster reports whether the cluster is a FIPS target.
+func IsFIPSEnabledForCluster(lister mcfglistersv1.MachineConfigLister) (bool, error) {
+	mcs, err := lister.List(labels.Everything())
+	if err != nil {
+		return false, fmt.Errorf("listing MachineConfigs to determine FIPS mode: %w", err)
+	}
+	return IsFIPSEnabledForMachineConfigs(mcs), nil
+}
+
+// Converts tlsMinVersion, tlscipherSuites, and curvePreferences flags to a tlsConfig object that is used
 // by the http.Server() call used in apiserver.NewAPIServer() & apiserver.Serve()
-//
-//nolint:gosec
-func GetGoTLSConfig(tlsMinVersion string, tlscipherSuites []string) *tls.Config {
+func GetGoTLSConfig(tlsMinVersion string, tlscipherSuites []string, curvePreferences []int32) *tls.Config {
 	// Create tlsConfig from arguments, using k8sapiflag for the uint16 translation
 	tlsMinVersionID, tlsMinVersionErr := k8sapiflag.TLSVersion(tlsMinVersion)
 	tlscipherSuiteIDs, tlscipherSuiteIDsErr := k8sapiflag.TLSCipherSuites(tlscipherSuites)
@@ -1326,8 +1429,15 @@ func GetGoTLSConfig(tlsMinVersion string, tlscipherSuites []string) *tls.Config 
 		tlsMinVersionID, _ = k8sapiflag.TLSVersion(string(configv1.TLSProfiles[configv1.TLSProfileIntermediateType].MinTLSVersion))
 		tlscipherSuiteIDs, _ = k8sapiflag.TLSCipherSuites(configv1.TLSProfiles[configv1.TLSProfileIntermediateType].Ciphers)
 	}
-	// This causes a G402: TLS MinVersion too low. (gosec) verify error, possibly because the version is determined at runtime?
-	return &tls.Config{MinVersion: tlsMinVersionID, CipherSuites: tlscipherSuiteIDs}
+	var tlsCurvePreferences []tls.CurveID
+	for _, id := range curvePreferences {
+		if id < 0 || id > math.MaxUint16 {
+			klog.Warningf("Ignoring out-of-range TLS curve preference %d", id)
+			continue
+		}
+		tlsCurvePreferences = append(tlsCurvePreferences, tls.CurveID(id)) //nolint:gosec // bounds-checked above
+	}
+	return &tls.Config{MinVersion: tlsMinVersionID, CipherSuites: tlscipherSuiteIDs, CurvePreferences: tlsCurvePreferences} //nolint:gosec // G402: MinVersion is set at runtime from API validation
 }
 
 func GetBootstrapAPIServer() (*configv1.APIServer, error) {
@@ -1604,4 +1714,24 @@ func DetectRuncInMachineConfig(mc *mcfgv1.MachineConfig) (string, error) {
 		return mc.Name, nil
 	}
 	return "", nil
+}
+
+// IsBGPVIPManagement reports whether BGP-based VIP management is active:
+// BareMetal platform, vipManagement "BGP", and VIPs present. Without VIPs
+// (user-managed load balancer) there is nothing to advertise and the
+// VIP-consuming templates would render empty values, so the keepalived
+// default applies. Shared by the template renderer, the bootstrap manifest
+// selection, and the operator's peers ingestion so they cannot disagree.
+func IsBGPVIPManagement(infra *configv1.Infrastructure) bool {
+	if infra == nil || infra.Status.PlatformStatus == nil {
+		return false
+	}
+	ps := infra.Status.PlatformStatus
+	if ps.Type != configv1.BareMetalPlatformType || ps.BareMetal == nil {
+		return false
+	}
+	if len(ps.BareMetal.APIServerInternalIPs) == 0 || len(ps.BareMetal.IngressIPs) == 0 {
+		return false
+	}
+	return ps.BareMetal.VIPManagement == configv1.VIPManagementTypeBGP
 }

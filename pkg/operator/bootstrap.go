@@ -1,6 +1,7 @@
 package operator
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -17,7 +18,20 @@ type manifest struct {
 	name     string
 	data     []byte
 	filename string
+	// mode is the file mode to write; zero means defaultManifestFileMode.
+	mode os.FileMode
 }
+
+// defaultManifestFileMode is the mode of bootstrap assets unless a manifest
+// asks for a stricter one.
+const defaultManifestFileMode os.FileMode = 0o644
+
+// bgpVIPPeersFileMode is the mode of the bootstrap node's frr-peers.json,
+// which carries the resolved BGP peer passwords; it matches the 0600 the
+// MachineConfig gives the same file on the cluster nodes. The installer copies
+// the asset into /etc/kubernetes/static-pod-resources without forcing a mode,
+// so the installed file keeps it.
+const bgpVIPPeersFileMode os.FileMode = 0o600
 
 // RenderBootstrap writes to destinationDir static Pods.
 func RenderBootstrap(
@@ -85,19 +99,45 @@ func RenderBootstrap(
 			continue
 		}
 
-		path := filepath.Join(destinationDir, m.filename)
-		dirname := filepath.Dir(path)
-		if err := os.MkdirAll(dirname, 0o755); err != nil {
-			return err
-		}
-		// Disable gosec here to avoid throwing
-		// G306: Expect WriteFile permissions to be 0600 or less
-		// #nosec
-		if err := os.WriteFile(path, b, 0o644); err != nil {
+		if err := writeManifest(destinationDir, m, b); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// writeManifest writes one rendered bootstrap asset under destinationDir with
+// the manifest's mode. An explicit (stricter) mode is also enforced on a file
+// that already exists, which the open mode alone would leave untouched; it is
+// applied right after the file is opened (and truncated), before any content
+// is written.
+func writeManifest(destinationDir string, m manifest, data []byte) error {
+	path := filepath.Join(destinationDir, m.filename)
+	dirname := filepath.Dir(path)
+	if err := os.MkdirAll(dirname, 0o755); err != nil {
+		return err
+	}
+	mode := m.mode
+	if mode == 0 {
+		mode = defaultManifestFileMode
+	}
+	// Disable gosec here to avoid throwing
+	// G302/G306: Expect file permissions to be 0600 or less
+	// #nosec
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
+	if err != nil {
+		return err
+	}
+	if m.mode != 0 {
+		if err := f.Chmod(m.mode); err != nil {
+			// Keep the primary error; report a close failure as well.
+			return errors.Join(err, f.Close())
+		}
+	}
+	if _, err := f.Write(data); err != nil {
+		return errors.Join(err, f.Close())
+	}
+	return f.Close()
 }
 
 func buildSpec(dependencies *BootstrapDependencies, imgs *ctrlcommon.Images, releaseImage string) (*renderConfig, error) {
@@ -110,6 +150,15 @@ func buildSpec(dependencies *BootstrapDependencies, imgs *ctrlcommon.Images, rel
 		dependencies.DNS)
 	if err != nil {
 		return nil, err
+	}
+
+	// BGP-based VIP management renders frr-k8s and kube-vip static pods at
+	// bootstrap; without their images the manifests would carry empty image
+	// fields and the install dies much later with no useful signal.
+	if ctrlcommon.IsBGPVIPManagement(dependencies.Infrastructure) {
+		if imgs.FRRK8s == "" || imgs.KubeVip == "" {
+			return nil, fmt.Errorf("BGP-based VIP management is enabled but the frr-k8s (%q) or kube-vip (%q) image is missing from the release payload", imgs.FRRK8s, imgs.KubeVip)
+		}
 	}
 
 	if dependencies.AdditionalTrustBundle != "" {
@@ -130,6 +179,7 @@ func buildSpec(dependencies *BootstrapDependencies, imgs *ctrlcommon.Images, rel
 	}
 
 	spec.RootCAData = []byte(dependencies.MCSCA)
+	spec.BGPVIPPeersJSON = dependencies.BGPVIPPeersJSON
 	spec.PullSecret = nil
 	spec.BaseOSContainerImage = imgs.BaseOSContainerImage
 	spec.BaseOSExtensionsContainerImage = imgs.BaseOSExtensionsContainerImage
@@ -145,34 +195,46 @@ func buildSpec(dependencies *BootstrapDependencies, imgs *ctrlcommon.Images, rel
 		templatectrl.BaremetalRuntimeCfgKey: imgs.BaremetalRuntimeCfg,
 		templatectrl.KubeRbacProxyKey:       imgs.KubeRbacProxy,
 		templatectrl.DockerRegistryKey:      imgs.DockerRegistry,
+		templatectrl.FRRK8sKey:              imgs.FRRK8s,
+		templatectrl.KubeVIPKey:             imgs.KubeVip,
 	}
 
 	config := getRenderConfig("", dependencies.KubeAPIServerServingCA, spec,
-		&imgs.RenderConfigImages, dependencies.Infrastructure, nil, nil, "2")
+		&imgs.RenderConfigImages, dependencies.Infrastructure, nil, nil, "2", nil)
+	// The resolved peers file is only rendered into the bootstrap node's own
+	// frr-peers.json; the ControllerConfig above carries the references.
+	config.BGPVIPPeersFileJSON = dependencies.BGPVIPPeersFileJSON
 	return config, nil
 }
 
 func appendManifestsByPlatform(manifests []manifest, infra *configv1.Infrastructure) []manifest {
 	lbType := configv1.LoadBalancerTypeOpenShiftManagedDefault
+	var vipManagement configv1.VIPManagementType
 	if infra.Status.PlatformStatus.BareMetal != nil {
 		if infra.Status.PlatformStatus.BareMetal.LoadBalancer != nil {
 			lbType = infra.Status.PlatformStatus.BareMetal.LoadBalancer.Type
 		}
-		manifests = getPlatformManifests(manifests, strings.ToLower(string(configv1.BareMetalPlatformType)), lbType)
+		if ctrlcommon.IsBGPVIPManagement(infra) {
+			vipManagement = configv1.VIPManagementTypeBGP
+		}
+		// dual-stack clusters carry one API VIP per address family; the
+		// bootstrap node then needs one kube-vip instance per family
+		dualStackVIPs := len(infra.Status.PlatformStatus.BareMetal.APIServerInternalIPs) > 1
+		manifests = getPlatformManifests(manifests, strings.ToLower(string(configv1.BareMetalPlatformType)), lbType, vipManagement, dualStackVIPs)
 	}
 
 	if infra.Status.PlatformStatus.OpenStack != nil {
 		if infra.Status.PlatformStatus.OpenStack.LoadBalancer != nil {
 			lbType = infra.Status.PlatformStatus.OpenStack.LoadBalancer.Type
 		}
-		manifests = getPlatformManifests(manifests, strings.ToLower(string(configv1.OpenStackPlatformType)), lbType)
+		manifests = getPlatformManifests(manifests, strings.ToLower(string(configv1.OpenStackPlatformType)), lbType, "", false)
 	}
 
 	if infra.Status.PlatformStatus.Ovirt != nil {
 		if infra.Status.PlatformStatus.Ovirt.LoadBalancer != nil {
 			lbType = infra.Status.PlatformStatus.Ovirt.LoadBalancer.Type
 		}
-		manifests = getPlatformManifests(manifests, strings.ToLower(string(configv1.OvirtPlatformType)), lbType)
+		manifests = getPlatformManifests(manifests, strings.ToLower(string(configv1.OvirtPlatformType)), lbType, "", false)
 	}
 
 	if infra.Status.PlatformStatus.VSphere != nil {
@@ -189,14 +251,14 @@ func appendManifestsByPlatform(manifests []manifest, infra *configv1.Infrastruct
 				return manifests
 			}
 		}
-		manifests = getPlatformManifests(manifests, strings.ToLower(string(configv1.VSpherePlatformType)), lbType)
+		manifests = getPlatformManifests(manifests, strings.ToLower(string(configv1.VSpherePlatformType)), lbType, "", false)
 	}
 
 	if infra.Status.PlatformStatus.Nutanix != nil {
 		if infra.Status.PlatformStatus.Nutanix.LoadBalancer != nil {
 			lbType = infra.Status.PlatformStatus.Nutanix.LoadBalancer.Type
 		}
-		manifests = getPlatformManifests(manifests, strings.ToLower(string(configv1.NutanixPlatformType)), lbType)
+		manifests = getPlatformManifests(manifests, strings.ToLower(string(configv1.NutanixPlatformType)), lbType, "", false)
 	}
 
 	if infra.Status.PlatformStatus.GCP != nil {
@@ -205,7 +267,7 @@ func appendManifestsByPlatform(manifests []manifest, infra *configv1.Infrastruct
 			// We do not need the keepalived manifests to be generated because the cloud default Load Balancers are in use.
 			// So, setting the lbType to `UserManaged` although the default cloud LBs are not user managed.
 			lbType = configv1.LoadBalancerTypeUserManaged
-			manifests = getPlatformManifests(manifests, strings.ToLower(string(configv1.GCPPlatformType)), lbType)
+			manifests = getPlatformManifests(manifests, strings.ToLower(string(configv1.GCPPlatformType)), lbType, "", false)
 		}
 	}
 	if infra.Status.PlatformStatus.AWS != nil {
@@ -214,7 +276,7 @@ func appendManifestsByPlatform(manifests []manifest, infra *configv1.Infrastruct
 			// We do not need the keepalived manifests to be generated because the cloud default Load Balancers are in use.
 			// So, setting the lbType to `UserManaged` although the default cloud LBs are not user managed.
 			lbType = configv1.LoadBalancerTypeUserManaged
-			manifests = getPlatformManifests(manifests, strings.ToLower(string(configv1.AWSPlatformType)), lbType)
+			manifests = getPlatformManifests(manifests, strings.ToLower(string(configv1.AWSPlatformType)), lbType, "", false)
 		}
 	}
 	if infra.Status.PlatformStatus.Azure != nil {
@@ -223,14 +285,14 @@ func appendManifestsByPlatform(manifests []manifest, infra *configv1.Infrastruct
 			// We do not need the keepalived manifests to be generated because the cloud default Load Balancers are in use.
 			// So, setting the lbType to `UserManaged` although the default cloud LBs are not user managed.
 			lbType = configv1.LoadBalancerTypeUserManaged
-			manifests = getPlatformManifests(manifests, strings.ToLower(string(configv1.AzurePlatformType)), lbType)
+			manifests = getPlatformManifests(manifests, strings.ToLower(string(configv1.AzurePlatformType)), lbType, "", false)
 		}
 	}
 
 	return manifests
 }
 
-func getPlatformManifests(manifests []manifest, platformName string, lbType configv1.PlatformLoadBalancerType) []manifest {
+func getPlatformManifests(manifests []manifest, platformName string, lbType configv1.PlatformLoadBalancerType, vipManagement configv1.VIPManagementType, dualStackVIPs bool) []manifest {
 	var corednsName string
 	var corefileName string
 	switch platformName {
@@ -254,16 +316,32 @@ func getPlatformManifests(manifests []manifest, platformName string, lbType conf
 	)
 
 	if lbType == configv1.LoadBalancerTypeOpenShiftManagedDefault || lbType == "" {
-		platformManifests = append(platformManifests,
-			manifest{
-				name:     "manifests/on-prem/keepalived.yaml",
-				filename: platformName + "/manifests/keepalived.yaml",
-			},
-			manifest{
-				name:     "manifests/on-prem/keepalived.conf.tmpl",
-				filename: platformName + "/static-pod-resources/keepalived/keepalived.conf.tmpl",
-			},
-		)
+		if vipManagement == "BGP" {
+			platformManifests = append(platformManifests,
+				manifest{name: "manifests/on-prem/0000-frr-k8s.yaml", filename: platformName + "/manifests/0000-frr-k8s.yaml"},
+				manifest{name: "manifests/on-prem/frr.conf.tmpl", filename: platformName + "/static-pod-resources/frr-k8s/frr.conf.tmpl"},
+				manifest{name: "manifests/on-prem/frr-peers.json.tmpl", filename: platformName + "/static-pod-resources/frr-k8s/frr-peers.json", mode: bgpVIPPeersFileMode},
+				manifest{name: "manifests/on-prem/frr-startup-daemons", filename: platformName + "/static-pod-resources/frr-k8s/startup/daemons"},
+				manifest{name: "manifests/on-prem/frr-startup-vtysh.conf", filename: platformName + "/static-pod-resources/frr-k8s/startup/vtysh.conf"},
+				manifest{name: "manifests/on-prem/0010-kube-vip-api.yaml", filename: platformName + "/manifests/0010-kube-vip-api.yaml"},
+			)
+			if dualStackVIPs {
+				platformManifests = append(platformManifests,
+					manifest{name: "manifests/on-prem/0011-kube-vip-api-secondary.yaml", filename: platformName + "/manifests/0011-kube-vip-api-secondary.yaml"},
+				)
+			}
+		} else {
+			platformManifests = append(platformManifests,
+				manifest{
+					name:     "manifests/on-prem/keepalived.yaml",
+					filename: platformName + "/manifests/keepalived.yaml",
+				},
+				manifest{
+					name:     "manifests/on-prem/keepalived.conf.tmpl",
+					filename: platformName + "/static-pod-resources/keepalived/keepalived.conf.tmpl",
+				},
+			)
+		}
 	}
 
 	return append(manifests, platformManifests...)

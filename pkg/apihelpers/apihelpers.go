@@ -6,10 +6,12 @@ package apihelpers
 
 import (
 	"fmt"
+	"strings"
 
 	configv1 "github.com/openshift/api/config/v1"
 	mcfgv1 "github.com/openshift/api/machineconfiguration/v1"
 	opv1 "github.com/openshift/api/operator/v1"
+	mcfglistersv1 "github.com/openshift/client-go/machineconfiguration/listers/machineconfiguration/v1"
 	"github.com/openshift/machine-config-operator/pkg/daemon/constants"
 
 	corev1 "k8s.io/api/core/v1"
@@ -21,180 +23,189 @@ import (
 	"k8s.io/klog/v2"
 )
 
-var (
-	// This is the list of MCO's default node disruption policies.
-	defaultClusterPolicies = opv1.NodeDisruptionPolicyClusterStatus{
-		Files: []opv1.NodeDisruptionPolicyStatusFile{
-			{
-				Path: constants.KubeletAuthFile,
-				Actions: []opv1.NodeDisruptionPolicyStatusAction{
-					{
-						Type: opv1.NoneStatusAction,
-					},
-				},
-			},
-			{
-				Path: constants.GPGNoRebootPath,
-				Actions: []opv1.NodeDisruptionPolicyStatusAction{
-					{
-						Type: opv1.ReloadStatusAction,
-						Reload: &opv1.ReloadService{
-							ServiceName: "crio.service",
-						},
-					},
-				},
-			},
-			{
-				Path: constants.ContainerRegistryPolicyPath,
-				Actions: []opv1.NodeDisruptionPolicyStatusAction{
-					{
-						Type: opv1.ReloadStatusAction,
-						Reload: &opv1.ReloadService{
-							ServiceName: "crio.service",
-						},
-					},
-				},
-			},
-			{
-				Path: constants.ContainerRegistryConfPath,
-				Actions: []opv1.NodeDisruptionPolicyStatusAction{
-					{
-						Type: opv1.SpecialStatusAction,
-					},
-				},
-			},
-			{
-				Path: constants.SigstoreRegistriesConfigDir,
-				Actions: []opv1.NodeDisruptionPolicyStatusAction{
-					{
-						Type: opv1.ReloadStatusAction,
-						Reload: &opv1.ReloadService{
-							ServiceName: "crio.service",
-						},
-					},
-				},
-			},
-			{
-				Path: constants.CrioPoliciesDir,
-				Actions: []opv1.NodeDisruptionPolicyStatusAction{
-					{
-						Type: opv1.ReloadStatusAction,
-						Reload: &opv1.ReloadService{
-							ServiceName: "crio.service",
-						},
-					},
-				},
-			},
-			{
-				Path: constants.OpenShiftNMStateConfigDir,
-				Actions: []opv1.NodeDisruptionPolicyStatusAction{
-					{
-						Type: opv1.NoneStatusAction,
-					},
-				},
-			},
-			{
-				Path: constants.UserCABundlePath,
-				Actions: []opv1.NodeDisruptionPolicyStatusAction{
-					{
-						Type: opv1.RestartStatusAction,
-						Restart: &opv1.RestartService{
-							ServiceName: constants.UpdateCATrustServiceName,
-						},
-					},
-					{
-						Type: opv1.RestartStatusAction,
-						Restart: &opv1.RestartService{
-							ServiceName: "crio.service",
-						},
-					},
-				},
-			},
-			// Add default policy for KubernetesCredentialProvidersDir
-			{
-				Path: constants.KubernetesCredentialProvidersDir,
-				Actions: []opv1.NodeDisruptionPolicyStatusAction{
-					{
-						Type: opv1.RestartStatusAction,
-						Restart: &opv1.RestartService{
-							ServiceName: "kubelet.service",
-						},
-					},
-				},
-			},
-			{
-				Path: constants.KubeletCrioImageCredProviderConfPath,
-				Actions: []opv1.NodeDisruptionPolicyStatusAction{
-					{
-						Type: opv1.DaemonReloadStatusAction,
-					},
-					{
-						Type: opv1.RestartStatusAction,
-						Restart: &opv1.RestartService{
-							ServiceName: "kubelet.service",
-						},
-					},
-				},
-			},
-			{
-				Path: constants.IRIRegistryConfigPath,
-				Actions: []opv1.NodeDisruptionPolicyStatusAction{
-					{
-						Type: opv1.RestartStatusAction,
-						Restart: &opv1.RestartService{
-							ServiceName: constants.IRIRegistryServiceName,
-						},
-					},
-				},
-			},
-			{
-				Path: constants.IRILoadImageScriptPath,
-				Actions: []opv1.NodeDisruptionPolicyStatusAction{
-					{
-						Type: opv1.RestartStatusAction,
-						Restart: &opv1.RestartService{
-							ServiceName: constants.IRIRegistryServiceName,
-						},
-					},
-				},
-			},
-			{
-				Path: constants.IRIRootCAPath,
-				Actions: []opv1.NodeDisruptionPolicyStatusAction{
-					{
-						Type: opv1.RestartStatusAction,
-						Restart: &opv1.RestartService{
-							ServiceName: constants.UpdateCATrustServiceName,
-						},
-					},
-				},
-			},
-		},
-		Units: []opv1.NodeDisruptionPolicyStatusUnit{
-			{
-				Name: constants.IRIRegistryServiceName,
-				Actions: []opv1.NodeDisruptionPolicyStatusAction{
-					{
-						Type: opv1.DaemonReloadStatusAction,
-					},
-					{
-						Type: opv1.RestartStatusAction,
-						Restart: &opv1.RestartService{
-							ServiceName: constants.IRIRegistryServiceName,
-						},
-					},
-				},
-			},
-		},
-		SSHKey: opv1.NodeDisruptionPolicyStatusSSHKey{
+// This is the list of MCO's default node disruption policies.
+var defaultClusterPolicies = opv1.NodeDisruptionPolicyClusterStatus{
+	Files: []opv1.NodeDisruptionPolicyStatusFile{
+		{
+			Path: constants.KubeletAuthFile,
 			Actions: []opv1.NodeDisruptionPolicyStatusAction{
 				{
 					Type: opv1.NoneStatusAction,
 				},
 			},
 		},
-	}
-)
+		{
+			Path: constants.GPGNoRebootPath,
+			Actions: []opv1.NodeDisruptionPolicyStatusAction{
+				{
+					Type: opv1.ReloadStatusAction,
+					Reload: &opv1.ReloadService{
+						ServiceName: "crio.service",
+					},
+				},
+			},
+		},
+		{
+			Path: constants.ContainerRegistryPolicyPath,
+			Actions: []opv1.NodeDisruptionPolicyStatusAction{
+				{
+					Type: opv1.ReloadStatusAction,
+					Reload: &opv1.ReloadService{
+						ServiceName: "crio.service",
+					},
+				},
+			},
+		},
+		{
+			Path: constants.ContainerRegistryConfPath,
+			Actions: []opv1.NodeDisruptionPolicyStatusAction{
+				{
+					Type: opv1.SpecialStatusAction,
+				},
+			},
+		},
+		{
+			Path: constants.SigstoreRegistriesConfigDir,
+			Actions: []opv1.NodeDisruptionPolicyStatusAction{
+				{
+					Type: opv1.ReloadStatusAction,
+					Reload: &opv1.ReloadService{
+						ServiceName: "crio.service",
+					},
+				},
+			},
+		},
+		{
+			Path: constants.CrioPoliciesDir,
+			Actions: []opv1.NodeDisruptionPolicyStatusAction{
+				{
+					Type: opv1.ReloadStatusAction,
+					Reload: &opv1.ReloadService{
+						ServiceName: "crio.service",
+					},
+				},
+			},
+		},
+		{
+			Path: constants.OpenShiftNMStateConfigDir,
+			Actions: []opv1.NodeDisruptionPolicyStatusAction{
+				{
+					Type: opv1.NoneStatusAction,
+				},
+			},
+		},
+		{
+			Path: constants.UserCABundlePath,
+			Actions: []opv1.NodeDisruptionPolicyStatusAction{
+				{
+					Type: opv1.RestartStatusAction,
+					Restart: &opv1.RestartService{
+						ServiceName: constants.UpdateCATrustServiceName,
+					},
+				},
+				{
+					Type: opv1.RestartStatusAction,
+					Restart: &opv1.RestartService{
+						ServiceName: "crio.service",
+					},
+				},
+			},
+		},
+		// Add default policy for KubernetesCredentialProvidersDir
+		{
+			Path: constants.KubernetesCredentialProvidersDir,
+			Actions: []opv1.NodeDisruptionPolicyStatusAction{
+				{
+					Type: opv1.RestartStatusAction,
+					Restart: &opv1.RestartService{
+						ServiceName: "kubelet.service",
+					},
+				},
+			},
+		},
+		{
+			Path: constants.KubeletCrioImageCredProviderConfPath,
+			Actions: []opv1.NodeDisruptionPolicyStatusAction{
+				{
+					Type: opv1.DaemonReloadStatusAction,
+				},
+				{
+					Type: opv1.RestartStatusAction,
+					Restart: &opv1.RestartService{
+						ServiceName: "kubelet.service",
+					},
+				},
+			},
+		},
+		{
+			Path: constants.IRIRegistryConfigPath,
+			Actions: []opv1.NodeDisruptionPolicyStatusAction{
+				{
+					Type: opv1.RestartStatusAction,
+					Restart: &opv1.RestartService{
+						ServiceName: constants.IRIRegistryServiceName,
+					},
+				},
+			},
+		},
+		{
+			Path: constants.IRILoadImageScriptPath,
+			Actions: []opv1.NodeDisruptionPolicyStatusAction{
+				{
+					Type: opv1.RestartStatusAction,
+					Restart: &opv1.RestartService{
+						ServiceName: constants.IRIRegistryServiceName,
+					},
+				},
+			},
+		},
+		{
+			Path: constants.IRIRootCAPath,
+			Actions: []opv1.NodeDisruptionPolicyStatusAction{
+				{
+					Type: opv1.RestartStatusAction,
+					Restart: &opv1.RestartService{
+						ServiceName: constants.UpdateCATrustServiceName,
+					},
+				},
+			},
+		},
+		{
+			// The BGP VIP peers file only matters at early boot, before the
+			// frr-k8s static pod hands over to the FRRConfiguration CRs;
+			// day-2 peer edits must not disrupt nodes.
+			Path: "/etc/kubernetes/static-pod-resources/frr-k8s/frr-peers.json",
+			Actions: []opv1.NodeDisruptionPolicyStatusAction{
+				{
+					Type: opv1.NoneStatusAction,
+				},
+			},
+		},
+	},
+	Units: []opv1.NodeDisruptionPolicyStatusUnit{
+		{
+			Name: constants.IRIRegistryServiceName,
+			Actions: []opv1.NodeDisruptionPolicyStatusAction{
+				{
+					Type: opv1.DaemonReloadStatusAction,
+				},
+				{
+					Type: opv1.RestartStatusAction,
+					Restart: &opv1.RestartService{
+						ServiceName: constants.IRIRegistryServiceName,
+					},
+				},
+			},
+		},
+	},
+	SSHKey: opv1.NodeDisruptionPolicyStatusSSHKey{
+		Actions: []opv1.NodeDisruptionPolicyStatusAction{
+			{
+				Type: opv1.NoneStatusAction,
+			},
+		},
+	},
+}
 
 // NewMachineConfigPoolCondition creates a new MachineConfigPool condition.
 func NewMachineConfigPoolCondition(condType mcfgv1.MachineConfigPoolConditionType, status corev1.ConditionStatus, reason, message string) *mcfgv1.MachineConfigPoolCondition {
@@ -235,15 +246,9 @@ func SetMachineConfigPoolCondition(status *mcfgv1.MachineConfigPoolStatus, condi
 	newConditions := filterOutMachineConfigPoolCondition(status.Conditions, condition.Type)
 	newConditions = append(newConditions, condition)
 	status.Conditions = newConditions
-
 }
 
-// RemoveMachineConfigPoolCondition removes the MachineConfigPool condition with the provided type.
-func RemoveMachineConfigPoolCondition(status *mcfgv1.MachineConfigPoolStatus, condType mcfgv1.MachineConfigPoolConditionType) {
-	status.Conditions = filterOutMachineConfigPoolCondition(status.Conditions, condType)
-}
-
-// filterOutCondition returns a new slice of MachineConfigPool conditions without conditions with the provided type.
+// filterOutMachineConfigPoolCondition returns a new slice of MachineConfigPool conditions without conditions with the provided type.
 func filterOutMachineConfigPoolCondition(conditions []mcfgv1.MachineConfigPoolCondition, condType mcfgv1.MachineConfigPoolConditionType) []mcfgv1.MachineConfigPoolCondition {
 	var newConditions []mcfgv1.MachineConfigPoolCondition
 	for _, c := range conditions {
@@ -343,12 +348,7 @@ func SetControllerConfigStatusCondition(status *mcfgv1.ControllerConfigStatus, c
 	status.Conditions = newConditions
 }
 
-// RemoveControllerConfigStatusCondition removes the ControllerConfigStatus condition with the provided type.
-func RemoveControllerConfigStatusCondition(status *mcfgv1.ControllerConfigStatus, condType mcfgv1.ControllerConfigStatusConditionType) {
-	status.Conditions = filterOutControllerConfigStatusCondition(status.Conditions, condType)
-}
-
-// filterOutCondition returns a new slice of ControllerConfigStatus conditions without conditions with the provided type.
+// filterOutControllerConfigStatusCondition returns a new slice of ControllerConfigStatus conditions without conditions with the provided type.
 func filterOutControllerConfigStatusCondition(conditions []mcfgv1.ControllerConfigStatusCondition, condType mcfgv1.ControllerConfigStatusConditionType) []mcfgv1.ControllerConfigStatusCondition {
 	var newConditions []mcfgv1.ControllerConfigStatusCondition
 	for _, c := range conditions {
@@ -363,11 +363,6 @@ func filterOutControllerConfigStatusCondition(conditions []mcfgv1.ControllerConf
 // IsControllerConfigStatusConditionTrue returns true when the conditionType is present and set to `ConditionTrue`
 func IsControllerConfigStatusConditionTrue(conditions []mcfgv1.ControllerConfigStatusCondition, conditionType mcfgv1.ControllerConfigStatusConditionType) bool {
 	return IsControllerConfigStatusConditionPresentAndEqual(conditions, conditionType, corev1.ConditionTrue)
-}
-
-// IsControllerConfigStatusConditionFalse returns true when the conditionType is present and set to `ConditionFalse`
-func IsControllerConfigStatusConditionFalse(conditions []mcfgv1.ControllerConfigStatusCondition, conditionType mcfgv1.ControllerConfigStatusConditionType) bool {
-	return IsControllerConfigStatusConditionPresentAndEqual(conditions, conditionType, corev1.ConditionFalse)
 }
 
 // IsControllerConfigStatusConditionPresentAndEqual returns true when conditionType is present and equal to status.
@@ -402,59 +397,110 @@ func IsControllerConfigCompleted(ccName string, ccGetter func(string) (*mcfgv1.C
 	return fmt.Errorf("ControllerConfig has not completed: completed(%v) running(%v) failing(%v)", completed, running, failing)
 }
 
-// AreMCGeneratingSubControllersCompleted checks whether all MC producing sub-controllers are completed
-func AreMCGeneratingSubControllersCompletedForPool(crcLister func(labels.Selector) ([]*mcfgv1.ContainerRuntimeConfig, error), mckLister func(labels.Selector) ([]*mcfgv1.KubeletConfig, error), poolLabels map[string]string) error {
+// AreMCGeneratingSubControllersCompletedForPool performs the required checks to make sure
+// the sub-controllers are all done generating their managed MCs for the given pool.
+// The function makes sure that the kubelet and container runtime controllers have
+// generated the fresh versions of their managed MCs (if required), returning nil
+// if the state of the MCs is already the expected one or an error if any of them
+// is missing or the status of their associated CR is not Success.
+func AreMCGeneratingSubControllersCompletedForPool(crcLister mcfglistersv1.ContainerRuntimeConfigLister, mckLister mcfglistersv1.KubeletConfigLister, mcLister mcfglistersv1.MachineConfigLister, poolName string, poolLabels map[string]string) error {
+	if err := areContainerRuntimeConfigsCompletedForPool(crcLister, mcLister, poolName, poolLabels); err != nil {
+		return err
+	}
+	return areKubeletConfigsCompletedForPool(mckLister, mcLister, poolName, poolLabels)
+}
 
-	containerConfigs, err := crcLister(labels.Everything())
+func areContainerRuntimeConfigsCompletedForPool(crcLister mcfglistersv1.ContainerRuntimeConfigLister, mcLister mcfglistersv1.MachineConfigLister, poolName string, poolLabels map[string]string) error {
+	containerConfigs, err := crcLister.List(labels.Everything())
 	if err != nil {
 		return err
 	}
+	matchingCRCs := 0
 	for _, crc := range containerConfigs {
 		selector, err := metav1.LabelSelectorAsSelector(crc.Spec.MachineConfigPoolSelector)
 		if err != nil {
 			return fmt.Errorf("invalid label selector: %w", err)
 		}
-		if selector.Matches(labels.Set(poolLabels)) {
-			if crc.Generation != crc.Status.ObservedGeneration {
-				return fmt.Errorf("status for ContainerRuntimeConfig %s is being reported for %d, expecting it for %d", crc.ObjectMeta.Name, crc.Status.ObservedGeneration, crc.Generation)
-			}
-
-			if crc.Status.Conditions[len(crc.Status.Conditions)-1].Type != mcfgv1.ContainerRuntimeConfigSuccess {
-				return fmt.Errorf("ContainerRuntimeConfig has not completed")
-			}
+		if !selector.Matches(labels.Set(poolLabels)) {
+			continue
 		}
+		if crc.Generation != crc.Status.ObservedGeneration {
+			return fmt.Errorf("status for ContainerRuntimeConfig %s is being reported for %d, expecting it for %d", crc.ObjectMeta.Name, crc.Status.ObservedGeneration, crc.Generation)
+		}
+		if len(crc.Status.Conditions) == 0 || crc.Status.Conditions[len(crc.Status.Conditions)-1].Type != mcfgv1.ContainerRuntimeConfigSuccess {
+			return fmt.Errorf("ContainerRuntimeConfig has not completed")
+		}
+		matchingCRCs++
 	}
 
-	kubeletConfigs, err := mckLister(labels.Everything())
+	if matchingCRCs > 0 {
+		if err := verifyGeneratedMCsExist(mcLister, poolName, "containerruntime", matchingCRCs); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func areKubeletConfigsCompletedForPool(mckLister mcfglistersv1.KubeletConfigLister, mcLister mcfglistersv1.MachineConfigLister, poolName string, poolLabels map[string]string) error {
+	kubeletConfigs, err := mckLister.List(labels.Everything())
 	if err != nil {
 		return err
 	}
+	matchingKCs := 0
 	for _, mck := range kubeletConfigs {
 		selector, err := metav1.LabelSelectorAsSelector(mck.Spec.MachineConfigPoolSelector)
 		if err != nil {
 			return fmt.Errorf("invalid label selector: %w", err)
 		}
-		if selector.Matches(labels.Set(poolLabels)) {
-			if mck.Generation != mck.Status.ObservedGeneration {
-				return fmt.Errorf("status for KubeletConfig %s is being reported for %d, expecting it for %d", mck.ObjectMeta.Name, mck.Status.ObservedGeneration, mck.Generation)
-			}
-
-			if len(mck.Status.Conditions) == 0 {
-				return fmt.Errorf("KubeletConfig has not completed")
-			}
-			lastCondition := mck.Status.Conditions[len(mck.Status.Conditions)-1]
-			if !((lastCondition.Type == mcfgv1.KubeletConfigAccepted && lastCondition.Status == corev1.ConditionTrue) ||
-				lastCondition.Type == mcfgv1.KubeletConfigSuccess) { // backwards compatibility
-				return fmt.Errorf("KubeletConfig has not completed")
-			}
+		if !selector.Matches(labels.Set(poolLabels)) {
+			continue
 		}
+		if mck.Generation != mck.Status.ObservedGeneration {
+			return fmt.Errorf("status for KubeletConfig %s is being reported for %d, expecting it for %d", mck.ObjectMeta.Name, mck.Status.ObservedGeneration, mck.Generation)
+		}
+		if len(mck.Status.Conditions) == 0 {
+			return fmt.Errorf("KubeletConfig has not completed")
+		}
+		lastCondition := mck.Status.Conditions[len(mck.Status.Conditions)-1]
+		if !((lastCondition.Type == mcfgv1.KubeletConfigAccepted && lastCondition.Status == corev1.ConditionTrue) ||
+			lastCondition.Type == mcfgv1.KubeletConfigSuccess) {
+			return fmt.Errorf("KubeletConfig has not completed")
+		}
+		matchingKCs++
+	}
+
+	if matchingKCs > 0 {
+		if err := verifyGeneratedMCsExist(mcLister, poolName, "kubelet", matchingKCs); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// verifyGeneratedMCsExist checks that the expected number of generated MCs
+// (99-<poolName>-generated-<suffix>) exist for the pool. The prefix "99" and
+// the naming convention match what the kubelet-config and container-runtime-config
+// sub-controllers produce via ctrlcommon.GetManagedKey.
+func verifyGeneratedMCsExist(mcLister mcfglistersv1.MachineConfigLister, poolName, kind string, expectedCount int) error {
+	prefix := fmt.Sprintf("99-%s-generated-%s", poolName, kind)
+	allMCs, err := mcLister.List(labels.Everything())
+	if err != nil {
+		return err
+	}
+	found := 0
+	for _, mc := range allMCs {
+		if strings.HasPrefix(mc.Name, prefix) {
+			found++
+		}
+	}
+	if found < expectedCount {
+		return fmt.Errorf("expected at least %d generated %s MachineConfig(s) with prefix %q for pool %s, found %d", expectedCount, kind, prefix, poolName, found)
 	}
 	return nil
 }
 
 // Merges the cluster's default node disruption policies with the user defined policies, if any.
 func MergeClusterPolicies(userDefinedClusterPolicies opv1.NodeDisruptionPolicyConfig) opv1.NodeDisruptionPolicyClusterStatus {
-
 	mergedClusterPolicies := opv1.NodeDisruptionPolicyClusterStatus{}
 
 	// Add default file policies to the merged list.
@@ -560,7 +606,6 @@ func convertSpecActiontoStatusAction(action opv1.NodeDisruptionPolicySpecAction)
 
 // Checks if a list of NodeDisruptionActions contain any action from the set of target actions
 func CheckNodeDisruptionActionsForTargetActions(actions []opv1.NodeDisruptionPolicyStatusAction, targetActions ...opv1.NodeDisruptionPolicyStatusActionType) bool {
-
 	currentActions := sets.New[opv1.NodeDisruptionPolicyStatusActionType]()
 	for _, action := range actions {
 		currentActions.Insert(action.Type)
@@ -571,34 +616,51 @@ func CheckNodeDisruptionActionsForTargetActions(actions []opv1.NodeDisruptionPol
 
 // HasMAPIMachineSetManager checks if a MachineManager entry for a target resource exists.
 func HasMAPIMachineSetManager(machineManagers []opv1.MachineManager, resource opv1.MachineManagerMachineSetsResourceType) bool {
+	return HasMachineManager(machineManagers, resource, opv1.MachineAPI)
+}
+
+// GetMAPIMachineSetManager returns a target machine resource's machine manager. This should ideally
+// only be called if the machine manager exists in the list, returns None if not found.
+func GetMAPIMachineSetManager(machineManagers []opv1.MachineManager, resource opv1.MachineManagerMachineSetsResourceType) opv1.MachineManager {
+	return GetMachineManager(machineManagers, resource, opv1.MachineAPI)
+}
+
+// HasMAPIMachineSetManagerWithMode checks if a MachineManager entry for a target resource exists with the specified mode.
+func HasMAPIMachineSetManagerWithMode(machineManagers []opv1.MachineManager, resource opv1.MachineManagerMachineSetsResourceType, mode opv1.MachineManagerSelectorMode) bool {
+	return HasMachineManagerWithMode(machineManagers, resource, opv1.MachineAPI, mode)
+}
+
+// HasMachineManagerWithMode checks if a MachineManager entry exists for a given resource, API group, and mode.
+func HasMachineManagerWithMode(machineManagers []opv1.MachineManager, resource opv1.MachineManagerMachineSetsResourceType, apiGroup opv1.MachineManagerMachineSetsAPIGroupType, mode opv1.MachineManagerSelectorMode) bool {
 	for _, manager := range machineManagers {
-		if manager.Resource == resource {
+		if manager.Resource == resource && manager.APIGroup == apiGroup {
+			return manager.Selection.Mode == mode
+		}
+	}
+	return false
+}
+
+// HasMachineManager checks if a MachineManager entry exists for a given resource and API group.
+// Use this instead of HasMAPIMachineSetManager when the API group must also match (e.g. to
+// distinguish CAPI MachineSets from MAPI MachineSets).
+func HasMachineManager(machineManagers []opv1.MachineManager, resource opv1.MachineManagerMachineSetsResourceType, apiGroup opv1.MachineManagerMachineSetsAPIGroupType) bool {
+	for _, manager := range machineManagers {
+		if manager.Resource == resource && manager.APIGroup == apiGroup {
 			return true
 		}
 	}
 	return false
 }
 
-// GetMAPIMachineSetManager returns a target machine resource's machine manager. This should ideally
-// only be called if the machine manager exists in the list, returns None if not found.
-func GetMAPIMachineSetManager(machineManagers []opv1.MachineManager, resource opv1.MachineManagerMachineSetsResourceType) opv1.MachineManager {
+// GetMachineManager returns the MachineManager for the given resource and API group.
+// Returns a Mode=None manager if not found.
+func GetMachineManager(machineManagers []opv1.MachineManager, resource opv1.MachineManagerMachineSetsResourceType, apiGroup opv1.MachineManagerMachineSetsAPIGroupType) opv1.MachineManager {
 	for _, manager := range machineManagers {
-		if manager.Resource == resource {
+		if manager.Resource == resource && manager.APIGroup == apiGroup {
 			return manager
 		}
 	}
-	// Return a None manager if no match is found
-	return opv1.MachineManager{Resource: resource, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.None}}
-}
-
-// HasMAPIMachineSetManagerWithMode checks if a MachineManager entry for a target resource exists with the specified mode.
-func HasMAPIMachineSetManagerWithMode(machineManagers []opv1.MachineManager, resource opv1.MachineManagerMachineSetsResourceType, mode opv1.MachineManagerSelectorMode) bool {
-	for _, manager := range machineManagers {
-		if manager.Resource == resource {
-			return manager.Selection.Mode == mode
-		}
-	}
-	return false
+	return opv1.MachineManager{Resource: resource, APIGroup: apiGroup, Selection: opv1.MachineManagerSelector{Mode: opv1.None}}
 }
 
 // MergeMachineManager updates or adds a MachineManager entry for the target MachineSets resource

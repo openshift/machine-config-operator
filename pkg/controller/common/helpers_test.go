@@ -1,7 +1,11 @@
 package common
 
 import (
+	"crypto/tls"
+	"os"
+	"os/exec"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -10,8 +14,8 @@ import (
 	"github.com/clarketm/json"
 	ign2types "github.com/coreos/ignition/config/v2_2/types"
 	ign3utils "github.com/coreos/ignition/v2/config/util"
-	ign3 "github.com/coreos/ignition/v2/config/v3_5"
-	ign3types "github.com/coreos/ignition/v2/config/v3_5/types"
+	ign3 "github.com/coreos/ignition/v2/config/v3_6"
+	ign3types "github.com/coreos/ignition/v2/config/v3_6/types"
 	validate3 "github.com/coreos/ignition/v2/config/validate"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -19,9 +23,11 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 
+	configv1 "github.com/openshift/api/config/v1"
 	mcfgv1 "github.com/openshift/api/machineconfiguration/v1"
 	"github.com/openshift/client-go/machineconfiguration/clientset/versioned/fake"
 	informers "github.com/openshift/client-go/machineconfiguration/informers/externalversions"
+	cryptolib "github.com/openshift/library-go/pkg/crypto"
 	"github.com/openshift/machine-config-operator/pkg/controller/common/fixtures"
 	"github.com/openshift/machine-config-operator/test/helpers"
 )
@@ -67,7 +73,7 @@ dropins:
     ConditionPathExists=/enoent
 `
 	config, err := TranspileCoreOSConfigToIgn([]string{kubeletConfig, auditConfig}, []string{kubeletService, crioDropin, dockerDropin})
-	require.Nil(t, err)
+	require.NoError(t, err)
 	if report := validate3.ValidateWithContext(config, nil); report.IsFatal() {
 		t.Fatalf("invalid ignition V3 config found: %v", report)
 	}
@@ -80,7 +86,7 @@ func TestValidateIgnition(t *testing.T) {
 	// Test that an empty ignition config returns nil
 	testIgn2Config := ign2types.Config{}
 	isValid := ValidateIgnition(testIgn2Config)
-	require.Nil(t, isValid)
+	require.NoError(t, isValid)
 
 	// Test that an invalid ignition config returns and error
 	tempUser1 := ign2types.PasswdUser{Name: "core", SSHAuthorizedKeys: []ign2types.SSHAuthorizedKey{"5678", "abc"}}
@@ -91,16 +97,18 @@ func TestValidateIgnition(t *testing.T) {
 	// Test that a valid ignition config returns nil
 	testIgn2Config.Ignition.Version = "2.0.0"
 	ign2Mode := 420
-	ign2File := ign2types.File{Node: ign2types.Node{Filesystem: "root", Path: "/etc/testfileconfig"},
-		FileEmbedded1: ign2types.FileEmbedded1{Mode: &ign2Mode, Contents: ign2types.FileContents{Source: "data:,helloworld"}}}
+	ign2File := ign2types.File{
+		Node:          ign2types.Node{Filesystem: "root", Path: "/etc/testfileconfig"},
+		FileEmbedded1: ign2types.FileEmbedded1{Mode: &ign2Mode, Contents: ign2types.FileContents{Source: "data:,helloworld"}},
+	}
 	testIgn2Config.Storage.Files = []ign2types.File{ign2File}
 	isValid = ValidateIgnition(testIgn2Config)
-	require.Nil(t, isValid)
+	require.NoError(t, isValid)
 
 	// Test that an empty ignition config returns nil
 	testIgn3Config := ign3types.Config{}
 	isValid2 := ValidateIgnition(testIgn3Config)
-	require.Nil(t, isValid2)
+	require.NoError(t, isValid2)
 
 	// Test that an invalid ignition config returns an error
 	tempUser2 := ign3types.PasswdUser{Name: "core", SSHAuthorizedKeys: []ign3types.SSHAuthorizedKey{"5678", "abc"}}
@@ -112,21 +120,23 @@ func TestValidateIgnition(t *testing.T) {
 	testIgn3Config.Ignition.Version = InternalMCOIgnitionVersion
 	mode := 420
 	testfiledata := "data:,greatconfigstuff"
-	tempFile := ign3types.File{Node: ign3types.Node{Path: "/etc/testfileconfig"},
-		FileEmbedded1: ign3types.FileEmbedded1{Contents: ign3types.Resource{Source: &testfiledata}, Mode: &mode}}
+	tempFile := ign3types.File{
+		Node:          ign3types.Node{Path: "/etc/testfileconfig"},
+		FileEmbedded1: ign3types.FileEmbedded1{Contents: ign3types.Resource{Source: &testfiledata}, Mode: &mode},
+	}
 	testIgn3Config.Storage.Files = append(testIgn3Config.Storage.Files, tempFile)
+	isValid2 = ValidateIgnition(testIgn3Config)
+	require.NoError(t, isValid2)
+
+	// Ignition V3.6 onwards supports special bits.
+	toTestMode := 0o1777
+
+	testIgn3Config.Storage.Files[0].Mode = &toTestMode
 	isValid2 = ValidateIgnition(testIgn3Config)
 	require.Nil(t, isValid2)
 
-	// Test that file modes do not have special bits (sticky, setuid, setgid) set
-	// https://bugzilla.redhat.com/show_bug.cgi?id=2038240
-	invalidMode := 0o1777
-
-	testIgn3Config.Storage.Files[0].Mode = &invalidMode
-	isValid2 = ValidateIgnition(testIgn3Config)
-	require.NotNil(t, isValid2)
-
-	testIgn2Config.Storage.Files[0].Mode = &invalidMode
+	// Test that ignition V2 file modes do not have special bits (sticky, setuid, setgid) set.
+	testIgn2Config.Storage.Files[0].Mode = &toTestMode
 	isValid2 = ValidateIgnition(testIgn2Config)
 	require.NotNil(t, isValid2)
 
@@ -140,22 +150,22 @@ func TestValidateIgnition(t *testing.T) {
 // the expected supported minor versions in a sorted slice of strings
 func TestIgnitionConverterGetSupportedMinorVersions(t *testing.T) {
 	converter := newIgnitionConverter(buildConverterList())
-	supported := []string{"2.2", "3.0", "3.1", "3.2", "3.3", "3.4", "3.5"}
+	supported := []string{"2.2", "3.0", "3.1", "3.2", "3.3", "3.4", "3.5", "3.6"}
 	assert.Equal(t, supported, converter.GetSupportedMinorVersions())
 }
 
 // TestIgnitionConverterGetSupportedMinorVersion
 func TestIgnitionConverterGetSupportedMinorVersion(t *testing.T) {
 	converter := newIgnitionConverter(buildConverterList())
-	v350 := semver.New("3.5.0")
-	v352 := semver.New("3.5.2")
-	matchingVersion, err := converter.GetSupportedMinorVersion(*v350)
+	v360 := semver.New("3.6.0")
+	v362 := semver.New("3.6.2")
+	matchingVersion, err := converter.GetSupportedMinorVersion(*v360)
 	assert.NoError(t, err)
-	assert.True(t, matchingVersion.Equal(*v350))
+	assert.True(t, matchingVersion.Equal(*v360))
 
-	matchingMinorVersion, err := converter.GetSupportedMinorVersion(*v352)
+	matchingMinorVersion, err := converter.GetSupportedMinorVersion(*v362)
 	assert.NoError(t, err)
-	assert.True(t, matchingMinorVersion.Equal(*v350))
+	assert.True(t, matchingMinorVersion.Equal(*v360))
 
 	_, err = converter.GetSupportedMinorVersion(*semver.New("7.7.7"))
 	assert.ErrorIs(t, err, ErrIgnitionConverterUnknownVersion)
@@ -191,39 +201,45 @@ func TestIgnitionConverterConvert(t *testing.T) {
 		err           error
 	}{
 		{
-			name:          "Conversion from 2.2 to 3.5",
+			name:          "Conversion from 2.2 to 3.6",
 			inputConfig:   ign2Config,
 			inputVersion:  "2.2.0",
-			outputVersion: "3.5.0",
+			outputVersion: "3.6.0",
 		},
 		{
-			name:          "Conversion from 3.5 to 2.2",
+			name:          "Conversion from 3.6 to 2.2",
 			inputConfig:   ign3Config,
-			inputVersion:  "3.5.0",
+			inputVersion:  "3.6.0",
 			outputVersion: "2.2.0",
 		},
 		{
-			name:          "Conversion from 3.5 to 3.4",
+			name:          "Conversion from 3.6 to 3.5",
 			inputConfig:   ign3Config,
-			inputVersion:  "3.5.0",
+			inputVersion:  "3.6.0",
+			outputVersion: "3.5.0",
+		},
+		{
+			name:          "Conversion from 3.6 to 3.4",
+			inputConfig:   ign3Config,
+			inputVersion:  "3.6.0",
 			outputVersion: "3.4.0",
 		},
 		{
-			name:          "Conversion from 3.5 to 3.3",
+			name:          "Conversion from 3.6 to 3.3",
 			inputConfig:   ign3Config,
-			inputVersion:  "3.5.0",
+			inputVersion:  "3.6.0",
 			outputVersion: "3.3.0",
 		},
 		{
-			name:          "Conversion from 3.5 to 3.2",
+			name:          "Conversion from 3.6 to 3.2",
 			inputConfig:   ign3Config,
-			inputVersion:  "3.5.0",
+			inputVersion:  "3.6.0",
 			outputVersion: "3.2.0",
 		},
 		{
-			name:          "Conversion from 3.5 to 3.1",
+			name:          "Conversion from 3.6 to 3.1",
 			inputConfig:   ign3Config,
-			inputVersion:  "3.5.0",
+			inputVersion:  "3.6.0",
 			outputVersion: "3.1.0",
 		},
 		{
@@ -232,7 +248,8 @@ func TestIgnitionConverterConvert(t *testing.T) {
 			inputVersion:  "3.5.0",
 			outputVersion: "3.1.0",
 			err:           ErrIgnitionConverterWrongSourceType,
-		}, {
+		},
+		{
 			name:          "Conversion not supported",
 			inputConfig:   ign3Config,
 			inputVersion:  "3.1.0",
@@ -245,6 +262,8 @@ func TestIgnitionConverterConvert(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			result, err := converter.Convert(testCase.inputConfig, *semver.New(testCase.inputVersion), *semver.New(testCase.outputVersion))
 			if testCase.err == nil {
+				// fails fast, instead of continuing with empty struct and failing at assertion later.
+				require.NoError(t, err)
 				if testCase.outputVersion == testCase.inputVersion {
 					assert.Equal(t, testCase.inputConfig, result)
 				} else {
@@ -259,7 +278,6 @@ func TestIgnitionConverterConvert(t *testing.T) {
 			} else {
 				assert.ErrorIs(t, err, testCase.err)
 			}
-
 		})
 	}
 }
@@ -286,23 +304,24 @@ func TestParseAndConvert(t *testing.T) {
 	rawIgn := helpers.MarshalOrDie(testIgn2Config)
 	// check that it was parsed successfully
 	convertedIgn, err := ParseAndConvertConfig(rawIgn)
-	require.Nil(t, err)
+	require.NoError(t, err)
 	assert.Equal(t, testIgn3Config, convertedIgn)
 
 	// turn v3.1 config into a raw []byte
 	rawIgn = helpers.MarshalOrDie(testIgn3Config)
 	// check that it was parsed successfully
 	convertedIgn, err = ParseAndConvertConfig(rawIgn)
-	require.Nil(t, err)
+	require.NoError(t, err)
 	assert.Equal(t, testIgn3Config, convertedIgn)
 
 	// Make a valid Ign 3.2 cfg
-	testIgn3Config.Ignition.Version = InternalMCOIgnitionVersion
+	testIgn3Config.Ignition.Version = "3.2.0"
 	// turn it into a raw []byte
 	rawIgn = helpers.MarshalOrDie(testIgn3Config)
 	// check that it was parsed successfully
 	convertedIgn, err = ParseAndConvertConfig(rawIgn)
-	require.Nil(t, err)
+	require.NoError(t, err)
+	testIgn3Config.Ignition.Version = InternalMCOIgnitionVersion
 	assert.Equal(t, testIgn3Config, convertedIgn)
 
 	// Make a valid Ign 3.1 cfg
@@ -311,7 +330,7 @@ func TestParseAndConvert(t *testing.T) {
 	rawIgn = helpers.MarshalOrDie(testIgn3Config)
 	// check that it was parsed successfully back to the default version
 	convertedIgn, err = ParseAndConvertConfig(rawIgn)
-	require.Nil(t, err)
+	require.NoError(t, err)
 	testIgn3Config.Ignition.Version = InternalMCOIgnitionVersion
 	assert.Equal(t, testIgn3Config, convertedIgn)
 
@@ -321,7 +340,7 @@ func TestParseAndConvert(t *testing.T) {
 	rawIgn = helpers.MarshalOrDie(testIgn3Config)
 	// check that it was parsed successfully back to the default version
 	convertedIgn, err = ParseAndConvertConfig(rawIgn)
-	require.Nil(t, err)
+	require.NoError(t, err)
 	testIgn3Config.Ignition.Version = InternalMCOIgnitionVersion
 	assert.Equal(t, testIgn3Config, convertedIgn)
 
@@ -331,7 +350,7 @@ func TestParseAndConvert(t *testing.T) {
 	rawIgn = helpers.MarshalOrDie(testIgn3Config)
 	// check that it was parsed successfully back to the default version
 	convertedIgn, err = ParseAndConvertConfig(rawIgn)
-	require.Nil(t, err)
+	require.NoError(t, err)
 	testIgn3Config.Ignition.Version = InternalMCOIgnitionVersion
 	assert.Equal(t, testIgn3Config, convertedIgn)
 
@@ -341,12 +360,22 @@ func TestParseAndConvert(t *testing.T) {
 	rawIgn = helpers.MarshalOrDie(testIgn3Config)
 	// check that it was parsed successfully back to the default version
 	convertedIgn, err = ParseAndConvertConfig(rawIgn)
-	require.Nil(t, err)
+	require.NoError(t, err)
 	testIgn3Config.Ignition.Version = InternalMCOIgnitionVersion
 	assert.Equal(t, testIgn3Config, convertedIgn)
 
 	// Make a valid Ign 3.5 cfg
 	testIgn3Config.Ignition.Version = "3.5.0"
+	// turn it into a raw []byte
+	rawIgn = helpers.MarshalOrDie(testIgn3Config)
+	// check that it was parsed successfully back to the default version
+	convertedIgn, err = ParseAndConvertConfig(rawIgn)
+	require.NoError(t, err)
+	testIgn3Config.Ignition.Version = InternalMCOIgnitionVersion
+	assert.Equal(t, testIgn3Config, convertedIgn)
+
+	// Make a valid Ign 3.6 cfg
+	testIgn3Config.Ignition.Version = "3.6.0"
 	// turn it into a raw []byte
 	rawIgn = helpers.MarshalOrDie(testIgn3Config)
 	// check that it was parsed successfully back to the default version
@@ -385,7 +414,7 @@ func TestMergeMachineConfigs(t *testing.T) {
 	}
 	inMachineConfigs := []*mcfgv1.MachineConfig{machineConfigFIPS}
 	mergedMachineConfig, err := MergeMachineConfigs(inMachineConfigs, cconfig, nil)
-	require.Nil(t, err)
+	require.NoError(t, err)
 
 	// check that the outgoing config does have the version string set,
 	// despite not having a MC with an ignition conf
@@ -395,7 +424,7 @@ func TestMergeMachineConfigs(t *testing.T) {
 		},
 	}
 	rawOutIgn, err := json.Marshal(outIgn)
-	require.Nil(t, err)
+	require.NoError(t, err)
 	expectedMachineConfig := &mcfgv1.MachineConfig{
 		Spec: mcfgv1.MachineConfigSpec{
 			OSImageURL:      GetBaseImageContainer(&cconfig.Spec, nil),
@@ -506,7 +535,7 @@ func TestMergeMachineConfigs(t *testing.T) {
 	}
 
 	mergedMachineConfig, err = MergeMachineConfigs(inMachineConfigs, cconfig, nil)
-	require.Nil(t, err)
+	require.NoError(t, err)
 
 	expectedMachineConfig = &mcfgv1.MachineConfig{
 		Spec: mcfgv1.MachineConfigSpec{
@@ -561,7 +590,7 @@ func TestMergeMachineConfigs(t *testing.T) {
 	}, "bbb", MachineConfigPoolWorker)
 
 	filePath2Gzipped, err := helpers.CreateGzippedIgn3File(filePath2, testDataOld, mode)
-	require.Nil(t, err)
+	require.NoError(t, err)
 	machineConfigWorker3 := helpers.CreateMachineConfigFromIgnitionWithMetadata(ign3types.Config{
 		Ignition: ign3types.Ignition{
 			Version: ign3types.MaxVersion.String(),
@@ -590,7 +619,7 @@ func TestMergeMachineConfigs(t *testing.T) {
 
 	cconfig = &mcfgv1.ControllerConfig{}
 	mergedMachineConfig, err = MergeMachineConfigs(inMachineConfigs, cconfig, nil)
-	require.Nil(t, err)
+	require.NoError(t, err)
 
 	// The expectation here is that the merged config contains the MCs with name bbb (overrides aaa due to name) and ccc (overrides ddd due to pool)
 	expectedMachineConfig = &mcfgv1.MachineConfig{
@@ -643,7 +672,6 @@ func TestMergeMachineConfigs(t *testing.T) {
 		},
 	}
 	assert.Equal(t, *mergedMachineConfig, *expectedMachineConfig)
-
 }
 
 func TestRemoveIgnDuplicateFilesAndUnits(t *testing.T) {
@@ -740,7 +768,7 @@ func TestRemoveIgnDuplicateFilesAndUnits(t *testing.T) {
 	testIgn2Config.Systemd.Units = append(testIgn2Config.Systemd.Units, unitThree)
 
 	convertedIgn2Config, err := removeIgnDuplicateFilesUnitsUsers(testIgn2Config)
-	require.Nil(t, err)
+	require.NoError(t, err)
 
 	expectedIgn2Config := ign2types.Config{}
 	expectedIgn2Config.Storage.Files = append(expectedIgn2Config.Storage.Files, fileNew)
@@ -761,12 +789,18 @@ func TestSetDefaultFileOverwrite(t *testing.T) {
 	// Set up Files entries
 	mode := 420
 	testfiledata := "data:,test"
-	tempFileNoDefault := ign3types.File{Node: ign3types.Node{Path: "/etc/testfileconfig1"},
-		FileEmbedded1: ign3types.FileEmbedded1{Contents: ign3types.Resource{Source: &testfiledata}, Mode: &mode}}
-	tempFileOvewriteTrue := ign3types.File{Node: ign3types.Node{Path: "/etc/testfileconfig1", Overwrite: boolToPtr(true)},
-		FileEmbedded1: ign3types.FileEmbedded1{Contents: ign3types.Resource{Source: &testfiledata}, Mode: &mode}}
-	tempFileOverwriteFalse := ign3types.File{Node: ign3types.Node{Path: "/etc/testfileconfig2", Overwrite: boolToPtr(false)},
-		FileEmbedded1: ign3types.FileEmbedded1{Contents: ign3types.Resource{Source: &testfiledata}, Mode: &mode}}
+	tempFileNoDefault := ign3types.File{
+		Node:          ign3types.Node{Path: "/etc/testfileconfig1"},
+		FileEmbedded1: ign3types.FileEmbedded1{Contents: ign3types.Resource{Source: &testfiledata}, Mode: &mode},
+	}
+	tempFileOvewriteTrue := ign3types.File{
+		Node:          ign3types.Node{Path: "/etc/testfileconfig1", Overwrite: boolToPtr(true)},
+		FileEmbedded1: ign3types.FileEmbedded1{Contents: ign3types.Resource{Source: &testfiledata}, Mode: &mode},
+	}
+	tempFileOverwriteFalse := ign3types.File{
+		Node:          ign3types.Node{Path: "/etc/testfileconfig2", Overwrite: boolToPtr(false)},
+		FileEmbedded1: ign3types.FileEmbedded1{Contents: ign3types.Resource{Source: &testfiledata}, Mode: &mode},
+	}
 
 	// Set up two Ignition configs, one with overwrite: no default, overwrite: false (to be passed to MergeMachineConfigs)
 	// and one with a overwrite: true, overwrite: false (the expected output)
@@ -793,15 +827,15 @@ func TestSetDefaultFileOverwrite(t *testing.T) {
 			},
 		},
 	}
-	require.Nil(t, err)
+	require.NoError(t, err)
 
 	cconfig := &mcfgv1.ControllerConfig{}
 	mergedMachineConfig, err := MergeMachineConfigs([]*mcfgv1.MachineConfig{machineConfigPreMerge}, cconfig, nil)
-	require.Nil(t, err)
+	require.NoError(t, err)
 
 	// Convert and create the expected post-merge config
 	rawOutIgnPostMerge, err := json.Marshal(testIgn3ConfigPostMerge)
-	require.Nil(t, err)
+	require.NoError(t, err)
 	expectedMachineConfig := &mcfgv1.MachineConfig{
 		Spec: mcfgv1.MachineConfigSpec{
 			KernelArguments: []string{},
@@ -822,8 +856,10 @@ func TestIgnitionMergeCompressed(t *testing.T) {
 	mode := 420
 	testfiledata := "data:;base64,H4sIAAAAAAAAA0vLz+cCAKhlMn4EAAAA"
 	compression := "gzip"
-	tempFile := ign3types.File{Node: ign3types.Node{Path: "/etc/testfileconfig"},
-		FileEmbedded1: ign3types.FileEmbedded1{Contents: ign3types.Resource{Source: &testfiledata, Compression: &compression}, Mode: &mode}}
+	tempFile := ign3types.File{
+		Node:          ign3types.Node{Path: "/etc/testfileconfig"},
+		FileEmbedded1: ign3types.FileEmbedded1{Contents: ign3types.Resource{Source: &testfiledata, Compression: &compression}, Mode: &mode},
+	}
 	testIgn3Config.Storage.Files = append(testIgn3Config.Storage.Files, tempFile)
 
 	testIgn3Config2 := ign3types.Config{}
@@ -1016,292 +1052,293 @@ func TestGetMachinesByState(t *testing.T) {
 		layered       bool
 		mosc          *mcfgv1.MachineOSConfig
 		mosb          *mcfgv1.MachineOSBuild
-	}{{
-		name:          "no nodes",
-		nodes:         []*corev1.Node{},
-		currentConfig: machineConfigV1,
-	}, {
-		name: "node with nil annotations",
-		nodes: []*corev1.Node{
-			{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:        "node1",
-					Annotations: nil,
+	}{
+		{
+			name:          "no nodes",
+			nodes:         []*corev1.Node{},
+			currentConfig: machineConfigV1,
+		}, {
+			name: "node with nil annotations",
+			nodes: []*corev1.Node{
+				{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:        "node1",
+						Annotations: nil,
+					},
 				},
 			},
-		},
-		unavailable: []*corev1.Node{
-			{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:        "node1",
-					Annotations: nil,
+			unavailable: []*corev1.Node{
+				{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:        "node1",
+						Annotations: nil,
+					},
 				},
 			},
-		},
-	}, {
-		name: "node with empty annotations",
-		nodes: []*corev1.Node{
-			{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:        "node1",
-					Annotations: map[string]string{},
+		}, {
+			name: "node with empty annotations",
+			nodes: []*corev1.Node{
+				{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:        "node1",
+						Annotations: map[string]string{},
+					},
 				},
 			},
-		},
-		unavailable: []*corev1.Node{
-			{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:        "node1",
-					Annotations: map[string]string{},
+			unavailable: []*corev1.Node{
+				{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:        "node1",
+						Annotations: map[string]string{},
+					},
 				},
 			},
+		}, {
+			name: "1 node updated, 1 node ready, 1 updating, 1 not acted upon, 0 degraded",
+			nodes: []*corev1.Node{
+				newNode(machineConfigV0, machineConfigV0),
+				newNode(machineConfigV1, machineConfigV1),
+				newNode(machineConfigV0, machineConfigV1),
+			},
+			currentConfig: machineConfigV1,
+			updated:       []*corev1.Node{newNode(machineConfigV1, machineConfigV1)},
+			ready:         []*corev1.Node{newNode(machineConfigV1, machineConfigV1)},
+			unavailable:   []*corev1.Node{newNode(machineConfigV0, machineConfigV1)},
+		}, {
+			name: "2 node updated, 1 updating",
+			nodes: []*corev1.Node{
+				newNode(machineConfigV0, machineConfigV1),
+				newNode(machineConfigV1, machineConfigV1),
+				newNode(machineConfigV1, machineConfigV1),
+			},
+			currentConfig: machineConfigV1,
+			updated:       []*corev1.Node{newNode(machineConfigV1, machineConfigV1), newNode(machineConfigV1, machineConfigV1)},
+			ready:         []*corev1.Node{newNode(machineConfigV1, machineConfigV1), newNode(machineConfigV1, machineConfigV1)},
+			unavailable:   []*corev1.Node{newNode(machineConfigV0, machineConfigV1)},
+		}, {
+			name: "2 node updated, 1 updating, but 1 updated node is NotReady",
+			nodes: []*corev1.Node{
+				newNode(machineConfigV0, machineConfigV1),
+				newNode(machineConfigV1, machineConfigV1),
+				helpers.NewNodeWithReady("node-2", machineConfigV1, machineConfigV1, corev1.ConditionFalse),
+			},
+			currentConfig: machineConfigV1,
+			updated:       []*corev1.Node{newNode(machineConfigV1, machineConfigV1), helpers.NewNodeWithReady("node-2", machineConfigV1, machineConfigV1, corev1.ConditionFalse)},
+			ready:         []*corev1.Node{newNode(machineConfigV1, machineConfigV1)},
+			unavailable:   []*corev1.Node{newNode(machineConfigV0, machineConfigV1), helpers.NewNodeWithReady("node-2", machineConfigV1, machineConfigV1, corev1.ConditionFalse)},
+		}, {
+			name: "1 layered node updated, 1 updating, 1 not acted upon",
+			nodes: []*corev1.Node{
+				newLayeredNode(machineConfigV0, machineConfigV0, imageV0, imageV0),
+				newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1),
+				newLayeredNode(machineConfigV0, machineConfigV1, imageV0, imageV1),
+			},
+			currentConfig: machineConfigV1,
+			currentImage:  imageV1,
+			layered:       true,
+			mosc:          helpers.NewMachineOSConfigBuilder("mosc-1").WithCurrentImagePullspec(imageV1).WithMachineConfigPool("pool-1").MachineOSConfig(),
+			mosb:          helpers.NewMachineOSBuildBuilder("mosb-1").WithDesiredConfig(machineConfigV1).MachineOSBuild(),
+			updated:       []*corev1.Node{newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1)},
+			ready:         []*corev1.Node{newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1)},
+			unavailable:   []*corev1.Node{newLayeredNode(machineConfigV0, machineConfigV1, imageV0, imageV1)},
+		}, {
+			name: "2 layered nodes updated, 1 updating MachineConfig",
+			nodes: []*corev1.Node{
+				newLayeredNode(machineConfigV0, machineConfigV1, imageV1, imageV1),
+				newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1),
+				newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1),
+			},
+			currentConfig: machineConfigV1,
+			currentImage:  imageV1,
+			layered:       true,
+			mosc:          helpers.NewMachineOSConfigBuilder("mosc-1").WithCurrentImagePullspec(imageV1).WithMachineConfigPool("pool-1").MachineOSConfig(),
+			mosb:          helpers.NewMachineOSBuildBuilder("mosb-1").WithDesiredConfig(machineConfigV1).MachineOSBuild(),
+			updated: []*corev1.Node{
+				newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1),
+				newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1),
+			},
+			ready: []*corev1.Node{
+				newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1),
+				newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1),
+			},
+			unavailable: []*corev1.Node{newLayeredNode(machineConfigV0, machineConfigV1, imageV1, imageV1)},
+		}, {
+			name: "2 layered nodes updated, 1 updating image",
+			nodes: []*corev1.Node{
+				newLayeredNode(machineConfigV1, machineConfigV1, imageV0, imageV1),
+				newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1),
+				newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1),
+			},
+			currentConfig: machineConfigV1,
+			currentImage:  imageV1,
+			layered:       true,
+			mosc:          helpers.NewMachineOSConfigBuilder("mosc-1").WithCurrentImagePullspec(imageV1).WithMachineConfigPool("pool-1").MachineOSConfig(),
+			mosb:          helpers.NewMachineOSBuildBuilder("mosb-1").WithDesiredConfig(machineConfigV1).MachineOSBuild(),
+			updated: []*corev1.Node{
+				newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1),
+				newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1),
+			},
+			ready: []*corev1.Node{
+				newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1),
+				newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1),
+			},
+			unavailable: []*corev1.Node{newLayeredNode(machineConfigV1, machineConfigV1, imageV0, imageV1)},
+		}, {
+			name: "2 layered nodes updated, 1 updating, but 1 updated node is NotReady",
+			nodes: []*corev1.Node{
+				newLayeredNode(machineConfigV0, machineConfigV1, imageV0, imageV1),
+				newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1),
+				helpers.NewLayeredNodeWithReady("node-2", machineConfigV1, machineConfigV1, imageV1, imageV1, corev1.ConditionFalse),
+			},
+			currentConfig: machineConfigV1,
+			currentImage:  imageV1,
+			layered:       true,
+			mosc:          helpers.NewMachineOSConfigBuilder("mosc-1").WithCurrentImagePullspec(imageV1).WithMachineConfigPool("pool-1").MachineOSConfig(),
+			mosb:          helpers.NewMachineOSBuildBuilder("mosb-1").WithDesiredConfig(machineConfigV1).MachineOSBuild(),
+			updated: []*corev1.Node{
+				newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1),
+				helpers.NewLayeredNodeWithReady("node-2", machineConfigV1, machineConfigV1, imageV1, imageV1, corev1.ConditionFalse),
+			},
+			ready: []*corev1.Node{
+				newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1),
+			},
+			unavailable: []*corev1.Node{
+				newLayeredNode(machineConfigV0, machineConfigV1, imageV0, imageV1),
+				helpers.NewLayeredNodeWithReady("node-2", machineConfigV1, machineConfigV1, imageV1, imageV1, corev1.ConditionFalse),
+			},
+		}, {
+			name: "Layered pool with unlayered nodes, 2 updated, 1 not layered and not updating",
+			nodes: []*corev1.Node{
+				newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1),
+				newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1),
+				newNode(machineConfigV0, machineConfigV0),
+			},
+			currentConfig: machineConfigV1,
+			currentImage:  imageV1,
+			layered:       true,
+			mosc:          helpers.NewMachineOSConfigBuilder("mosc-1").WithCurrentImagePullspec(imageV1).WithMachineConfigPool("pool-1").MachineOSConfig(),
+			mosb:          helpers.NewMachineOSBuildBuilder("mosb-1").WithDesiredConfig(machineConfigV1).MachineOSBuild(),
+			updated: []*corev1.Node{
+				newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1),
+				newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1),
+			},
+			ready: []*corev1.Node{
+				newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1),
+				newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1),
+			},
+		}, {
+			name: "Layered pool with image not built, 3 not updated or ready, 0 updating",
+			nodes: []*corev1.Node{
+				newNode(machineConfigV1, machineConfigV1),
+				newNode(machineConfigV1, machineConfigV1),
+				newNode(machineConfigV1, machineConfigV1),
+			},
+			currentConfig: machineConfigV1,
+			layered:       true,
+			mosc:          helpers.NewMachineOSConfigBuilder("mosc-1").WithMachineConfigPool("pool-1").MachineOSConfig(),
+			mosb:          helpers.NewMachineOSBuildBuilder("mosb-1").WithDesiredConfig(machineConfigV1).MachineOSBuild(),
+		}, {
+			name: "Unlayered pool with 1 layered node, 2 updated, 1 not acted upon",
+			nodes: []*corev1.Node{
+				newNode(machineConfigV1, machineConfigV1),
+				newNode(machineConfigV1, machineConfigV1),
+				newLayeredNode(machineConfigV0, machineConfigV0, imageV1, imageV1),
+			},
+			currentConfig: machineConfigV1,
+			updated: []*corev1.Node{
+				newNode(machineConfigV1, machineConfigV1),
+				newNode(machineConfigV1, machineConfigV1),
+			},
+			ready: []*corev1.Node{
+				newNode(machineConfigV1, machineConfigV1),
+				newNode(machineConfigV1, machineConfigV1),
+			},
+		}, {
+			name: "Pool with image mode disabling, 1 node updating, 2 nodes not acted upon",
+			nodes: []*corev1.Node{
+				newLayeredNode(machineConfigV0, machineConfigV0, imageV1, ""),
+				newLayeredNode(machineConfigV0, machineConfigV0, imageV1, imageV1),
+				newLayeredNode(machineConfigV0, machineConfigV0, imageV1, imageV1),
+			},
+			currentConfig: machineConfigV0,
+			layered:       false,
+			unavailable: []*corev1.Node{
+				newLayeredNode(machineConfigV0, machineConfigV0, imageV1, ""),
+			},
+		}, {
+			name: "Nodes with mixed states",
+			nodes: []*corev1.Node{
+				newNodeWithState(machineConfigV0, machineConfigV0, "Degraded"),
+				newNodeWithState(machineConfigV0, machineConfigV0, "Done"),
+				newNodeWithState(machineConfigV0, machineConfigV0, "Unreconcilable"),
+				newNodeWithState(machineConfigV0, machineConfigV1, "Working"),
+				newNodeWithState(machineConfigV0, machineConfigV1, "Rebooting"),
+			},
+			currentConfig: machineConfigV0,
+			updated: []*corev1.Node{
+				newNodeWithState(machineConfigV0, machineConfigV0, "Done"),
+			},
+			ready: []*corev1.Node{
+				newNodeWithState(machineConfigV0, machineConfigV0, "Done"),
+			},
+			unavailable: []*corev1.Node{
+				newNodeWithState(machineConfigV0, machineConfigV0, "Degraded"),
+				newNodeWithState(machineConfigV0, machineConfigV0, "Unreconcilable"),
+				newNodeWithState(machineConfigV0, machineConfigV1, "Working"),
+				newNodeWithState(machineConfigV0, machineConfigV1, "Rebooting"),
+			},
+			degraded: []*corev1.Node{
+				newNodeWithState(machineConfigV0, machineConfigV0, "Degraded"),
+				newNodeWithState(machineConfigV0, machineConfigV0, "Unreconcilable"),
+			},
+		}, {
+			name: "Layered nodes with mixed states",
+			nodes: []*corev1.Node{
+				newLayeredNodeWithState(machineConfigV0, machineConfigV0, imageV1, imageV1, "Degraded"),
+				newLayeredNodeWithState(machineConfigV0, machineConfigV0, imageV1, imageV1, "Done"),
+				newLayeredNodeWithState(machineConfigV0, machineConfigV0, imageV1, imageV1, "Unreconcilable"),
+				newLayeredNodeWithState(machineConfigV0, machineConfigV1, imageV1, imageV1, "Working"),
+				newLayeredNodeWithState(machineConfigV0, machineConfigV1, imageV1, imageV1, "Rebooting"),
+			},
+			currentConfig: machineConfigV0,
+			currentImage:  imageV1,
+			layered:       true,
+			mosc:          helpers.NewMachineOSConfigBuilder("mosc-1").WithCurrentImagePullspec(imageV1).WithMachineConfigPool("pool-1").MachineOSConfig(),
+			mosb:          helpers.NewMachineOSBuildBuilder("mosb-1").WithDesiredConfig(machineConfigV0).MachineOSBuild(),
+			updated: []*corev1.Node{
+				newLayeredNodeWithState(machineConfigV0, machineConfigV0, imageV1, imageV1, "Done"),
+			},
+			ready: []*corev1.Node{
+				newLayeredNodeWithState(machineConfigV0, machineConfigV0, imageV1, imageV1, "Done"),
+			},
+			unavailable: []*corev1.Node{
+				newLayeredNodeWithState(machineConfigV0, machineConfigV0, imageV1, imageV1, "Degraded"),
+				newLayeredNodeWithState(machineConfigV0, machineConfigV0, imageV1, imageV1, "Unreconcilable"),
+				newLayeredNodeWithState(machineConfigV0, machineConfigV1, imageV1, imageV1, "Working"),
+				newLayeredNodeWithState(machineConfigV0, machineConfigV1, imageV1, imageV1, "Rebooting"),
+			},
+			degraded: []*corev1.Node{
+				newLayeredNodeWithState(machineConfigV0, machineConfigV0, imageV1, imageV1, "Degraded"),
+				newLayeredNodeWithState(machineConfigV0, machineConfigV0, imageV1, imageV1, "Unreconcilable"),
+			},
+		}, {
+			name: "0 layered nodes updated, 2 degraded",
+			nodes: []*corev1.Node{
+				newLayeredNodeWithState(machineConfigV1, machineConfigV0, imageV1, imageV1, "Degraded"),
+				newLayeredNodeWithState(machineConfigV1, machineConfigV0, imageV1, imageV1, "Unreconcilable"),
+				newLayeredNode(machineConfigV0, machineConfigV0, imageV1, imageV1),
+				newLayeredNode(machineConfigV0, machineConfigV0, imageV1, imageV1),
+			},
+			currentConfig: machineConfigV1,
+			currentImage:  imageV1,
+			layered:       true,
+			mosc:          helpers.NewMachineOSConfigBuilder("mosc-1").WithCurrentImagePullspec(imageV1).WithMachineConfigPool("pool-1").MachineOSConfig(),
+			mosb:          helpers.NewMachineOSBuildBuilder("mosb-1").WithDesiredConfig(machineConfigV0).MachineOSBuild(),
+			degraded: []*corev1.Node{
+				newLayeredNodeWithState(machineConfigV1, machineConfigV0, imageV1, imageV1, "Degraded"),
+				newLayeredNodeWithState(machineConfigV1, machineConfigV0, imageV1, imageV1, "Unreconcilable"),
+			},
 		},
-	}, {
-		name: "1 node updated, 1 node ready, 1 updating, 1 not acted upon, 0 degraded",
-		nodes: []*corev1.Node{
-			newNode(machineConfigV0, machineConfigV0),
-			newNode(machineConfigV1, machineConfigV1),
-			newNode(machineConfigV0, machineConfigV1),
-		},
-		currentConfig: machineConfigV1,
-		updated:       []*corev1.Node{newNode(machineConfigV1, machineConfigV1)},
-		ready:         []*corev1.Node{newNode(machineConfigV1, machineConfigV1)},
-		unavailable:   []*corev1.Node{newNode(machineConfigV0, machineConfigV1)},
-	}, {
-		name: "2 node updated, 1 updating",
-		nodes: []*corev1.Node{
-			newNode(machineConfigV0, machineConfigV1),
-			newNode(machineConfigV1, machineConfigV1),
-			newNode(machineConfigV1, machineConfigV1),
-		},
-		currentConfig: machineConfigV1,
-		updated:       []*corev1.Node{newNode(machineConfigV1, machineConfigV1), newNode(machineConfigV1, machineConfigV1)},
-		ready:         []*corev1.Node{newNode(machineConfigV1, machineConfigV1), newNode(machineConfigV1, machineConfigV1)},
-		unavailable:   []*corev1.Node{newNode(machineConfigV0, machineConfigV1)},
-	}, {
-		name: "2 node updated, 1 updating, but 1 updated node is NotReady",
-		nodes: []*corev1.Node{
-			newNode(machineConfigV0, machineConfigV1),
-			newNode(machineConfigV1, machineConfigV1),
-			helpers.NewNodeWithReady("node-2", machineConfigV1, machineConfigV1, corev1.ConditionFalse),
-		},
-		currentConfig: machineConfigV1,
-		updated:       []*corev1.Node{newNode(machineConfigV1, machineConfigV1), helpers.NewNodeWithReady("node-2", machineConfigV1, machineConfigV1, corev1.ConditionFalse)},
-		ready:         []*corev1.Node{newNode(machineConfigV1, machineConfigV1)},
-		unavailable:   []*corev1.Node{newNode(machineConfigV0, machineConfigV1), helpers.NewNodeWithReady("node-2", machineConfigV1, machineConfigV1, corev1.ConditionFalse)},
-	}, {
-		name: "1 layered node updated, 1 updating, 1 not acted upon",
-		nodes: []*corev1.Node{
-			newLayeredNode(machineConfigV0, machineConfigV0, imageV0, imageV0),
-			newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1),
-			newLayeredNode(machineConfigV0, machineConfigV1, imageV0, imageV1),
-		},
-		currentConfig: machineConfigV1,
-		currentImage:  imageV1,
-		layered:       true,
-		mosc:          helpers.NewMachineOSConfigBuilder("mosc-1").WithCurrentImagePullspec(imageV1).WithMachineConfigPool("pool-1").MachineOSConfig(),
-		mosb:          helpers.NewMachineOSBuildBuilder("mosb-1").WithDesiredConfig(machineConfigV1).MachineOSBuild(),
-		updated:       []*corev1.Node{newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1)},
-		ready:         []*corev1.Node{newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1)},
-		unavailable:   []*corev1.Node{newLayeredNode(machineConfigV0, machineConfigV1, imageV0, imageV1)},
-	}, {
-		name: "2 layered nodes updated, 1 updating MachineConfig",
-		nodes: []*corev1.Node{
-			newLayeredNode(machineConfigV0, machineConfigV1, imageV1, imageV1),
-			newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1),
-			newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1),
-		},
-		currentConfig: machineConfigV1,
-		currentImage:  imageV1,
-		layered:       true,
-		mosc:          helpers.NewMachineOSConfigBuilder("mosc-1").WithCurrentImagePullspec(imageV1).WithMachineConfigPool("pool-1").MachineOSConfig(),
-		mosb:          helpers.NewMachineOSBuildBuilder("mosb-1").WithDesiredConfig(machineConfigV1).MachineOSBuild(),
-		updated: []*corev1.Node{
-			newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1),
-			newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1),
-		},
-		ready: []*corev1.Node{
-			newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1),
-			newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1),
-		},
-		unavailable: []*corev1.Node{newLayeredNode(machineConfigV0, machineConfigV1, imageV1, imageV1)},
-	}, {
-		name: "2 layered nodes updated, 1 updating image",
-		nodes: []*corev1.Node{
-			newLayeredNode(machineConfigV1, machineConfigV1, imageV0, imageV1),
-			newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1),
-			newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1),
-		},
-		currentConfig: machineConfigV1,
-		currentImage:  imageV1,
-		layered:       true,
-		mosc:          helpers.NewMachineOSConfigBuilder("mosc-1").WithCurrentImagePullspec(imageV1).WithMachineConfigPool("pool-1").MachineOSConfig(),
-		mosb:          helpers.NewMachineOSBuildBuilder("mosb-1").WithDesiredConfig(machineConfigV1).MachineOSBuild(),
-		updated: []*corev1.Node{
-			newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1),
-			newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1),
-		},
-		ready: []*corev1.Node{
-			newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1),
-			newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1),
-		},
-		unavailable: []*corev1.Node{newLayeredNode(machineConfigV1, machineConfigV1, imageV0, imageV1)},
-	}, {
-		name: "2 layered nodes updated, 1 updating, but 1 updated node is NotReady",
-		nodes: []*corev1.Node{
-			newLayeredNode(machineConfigV0, machineConfigV1, imageV0, imageV1),
-			newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1),
-			helpers.NewLayeredNodeWithReady("node-2", machineConfigV1, machineConfigV1, imageV1, imageV1, corev1.ConditionFalse),
-		},
-		currentConfig: machineConfigV1,
-		currentImage:  imageV1,
-		layered:       true,
-		mosc:          helpers.NewMachineOSConfigBuilder("mosc-1").WithCurrentImagePullspec(imageV1).WithMachineConfigPool("pool-1").MachineOSConfig(),
-		mosb:          helpers.NewMachineOSBuildBuilder("mosb-1").WithDesiredConfig(machineConfigV1).MachineOSBuild(),
-		updated: []*corev1.Node{
-			newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1),
-			helpers.NewLayeredNodeWithReady("node-2", machineConfigV1, machineConfigV1, imageV1, imageV1, corev1.ConditionFalse),
-		},
-		ready: []*corev1.Node{
-			newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1),
-		},
-		unavailable: []*corev1.Node{
-			newLayeredNode(machineConfigV0, machineConfigV1, imageV0, imageV1),
-			helpers.NewLayeredNodeWithReady("node-2", machineConfigV1, machineConfigV1, imageV1, imageV1, corev1.ConditionFalse),
-		},
-	}, {
-		name: "Layered pool with unlayered nodes, 2 updated, 1 not layered and not updating",
-		nodes: []*corev1.Node{
-			newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1),
-			newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1),
-			newNode(machineConfigV0, machineConfigV0),
-		},
-		currentConfig: machineConfigV1,
-		currentImage:  imageV1,
-		layered:       true,
-		mosc:          helpers.NewMachineOSConfigBuilder("mosc-1").WithCurrentImagePullspec(imageV1).WithMachineConfigPool("pool-1").MachineOSConfig(),
-		mosb:          helpers.NewMachineOSBuildBuilder("mosb-1").WithDesiredConfig(machineConfigV1).MachineOSBuild(),
-		updated: []*corev1.Node{
-			newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1),
-			newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1),
-		},
-		ready: []*corev1.Node{
-			newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1),
-			newLayeredNode(machineConfigV1, machineConfigV1, imageV1, imageV1),
-		},
-	}, {
-		name: "Layered pool with image not built, 3 not updated or ready, 0 updating",
-		nodes: []*corev1.Node{
-			newNode(machineConfigV1, machineConfigV1),
-			newNode(machineConfigV1, machineConfigV1),
-			newNode(machineConfigV1, machineConfigV1),
-		},
-		currentConfig: machineConfigV1,
-		layered:       true,
-		mosc:          helpers.NewMachineOSConfigBuilder("mosc-1").WithMachineConfigPool("pool-1").MachineOSConfig(),
-		mosb:          helpers.NewMachineOSBuildBuilder("mosb-1").WithDesiredConfig(machineConfigV1).MachineOSBuild(),
-	}, {
-		name: "Unlayered pool with 1 layered node, 2 updated, 1 not acted upon",
-		nodes: []*corev1.Node{
-			newNode(machineConfigV1, machineConfigV1),
-			newNode(machineConfigV1, machineConfigV1),
-			newLayeredNode(machineConfigV0, machineConfigV0, imageV1, imageV1),
-		},
-		currentConfig: machineConfigV1,
-		updated: []*corev1.Node{
-			newNode(machineConfigV1, machineConfigV1),
-			newNode(machineConfigV1, machineConfigV1),
-		},
-		ready: []*corev1.Node{
-			newNode(machineConfigV1, machineConfigV1),
-			newNode(machineConfigV1, machineConfigV1),
-		},
-	}, {
-		name: "Pool with image mode disabling, 1 node updating, 2 nodes not acted upon",
-		nodes: []*corev1.Node{
-			newLayeredNode(machineConfigV0, machineConfigV0, imageV1, ""),
-			newLayeredNode(machineConfigV0, machineConfigV0, imageV1, imageV1),
-			newLayeredNode(machineConfigV0, machineConfigV0, imageV1, imageV1),
-		},
-		currentConfig: machineConfigV0,
-		layered:       false,
-		unavailable: []*corev1.Node{
-			newLayeredNode(machineConfigV0, machineConfigV0, imageV1, ""),
-		},
-	}, {
-		name: "Nodes with mixed states",
-		nodes: []*corev1.Node{
-			newNodeWithState(machineConfigV0, machineConfigV0, "Degraded"),
-			newNodeWithState(machineConfigV0, machineConfigV0, "Done"),
-			newNodeWithState(machineConfigV0, machineConfigV0, "Unreconcilable"),
-			newNodeWithState(machineConfigV0, machineConfigV1, "Working"),
-			newNodeWithState(machineConfigV0, machineConfigV1, "Rebooting"),
-		},
-		currentConfig: machineConfigV0,
-		updated: []*corev1.Node{
-			newNodeWithState(machineConfigV0, machineConfigV0, "Done"),
-		},
-		ready: []*corev1.Node{
-			newNodeWithState(machineConfigV0, machineConfigV0, "Done"),
-		},
-		unavailable: []*corev1.Node{
-			newNodeWithState(machineConfigV0, machineConfigV0, "Degraded"),
-			newNodeWithState(machineConfigV0, machineConfigV0, "Unreconcilable"),
-			newNodeWithState(machineConfigV0, machineConfigV1, "Working"),
-			newNodeWithState(machineConfigV0, machineConfigV1, "Rebooting"),
-		},
-		degraded: []*corev1.Node{
-			newNodeWithState(machineConfigV0, machineConfigV0, "Degraded"),
-			newNodeWithState(machineConfigV0, machineConfigV0, "Unreconcilable"),
-		},
-	}, {
-		name: "Layered nodes with mixed states",
-		nodes: []*corev1.Node{
-			newLayeredNodeWithState(machineConfigV0, machineConfigV0, imageV1, imageV1, "Degraded"),
-			newLayeredNodeWithState(machineConfigV0, machineConfigV0, imageV1, imageV1, "Done"),
-			newLayeredNodeWithState(machineConfigV0, machineConfigV0, imageV1, imageV1, "Unreconcilable"),
-			newLayeredNodeWithState(machineConfigV0, machineConfigV1, imageV1, imageV1, "Working"),
-			newLayeredNodeWithState(machineConfigV0, machineConfigV1, imageV1, imageV1, "Rebooting"),
-		},
-		currentConfig: machineConfigV0,
-		currentImage:  imageV1,
-		layered:       true,
-		mosc:          helpers.NewMachineOSConfigBuilder("mosc-1").WithCurrentImagePullspec(imageV1).WithMachineConfigPool("pool-1").MachineOSConfig(),
-		mosb:          helpers.NewMachineOSBuildBuilder("mosb-1").WithDesiredConfig(machineConfigV0).MachineOSBuild(),
-		updated: []*corev1.Node{
-			newLayeredNodeWithState(machineConfigV0, machineConfigV0, imageV1, imageV1, "Done"),
-		},
-		ready: []*corev1.Node{
-			newLayeredNodeWithState(machineConfigV0, machineConfigV0, imageV1, imageV1, "Done"),
-		},
-		unavailable: []*corev1.Node{
-			newLayeredNodeWithState(machineConfigV0, machineConfigV0, imageV1, imageV1, "Degraded"),
-			newLayeredNodeWithState(machineConfigV0, machineConfigV0, imageV1, imageV1, "Unreconcilable"),
-			newLayeredNodeWithState(machineConfigV0, machineConfigV1, imageV1, imageV1, "Working"),
-			newLayeredNodeWithState(machineConfigV0, machineConfigV1, imageV1, imageV1, "Rebooting"),
-		},
-		degraded: []*corev1.Node{
-			newLayeredNodeWithState(machineConfigV0, machineConfigV0, imageV1, imageV1, "Degraded"),
-			newLayeredNodeWithState(machineConfigV0, machineConfigV0, imageV1, imageV1, "Unreconcilable"),
-		},
-	}, {
-		name: "0 layered nodes updated, 2 degraded",
-		nodes: []*corev1.Node{
-			newLayeredNodeWithState(machineConfigV1, machineConfigV0, imageV1, imageV1, "Degraded"),
-			newLayeredNodeWithState(machineConfigV1, machineConfigV0, imageV1, imageV1, "Unreconcilable"),
-			newLayeredNode(machineConfigV0, machineConfigV0, imageV1, imageV1),
-			newLayeredNode(machineConfigV0, machineConfigV0, imageV1, imageV1),
-		},
-		currentConfig: machineConfigV1,
-		currentImage:  imageV1,
-		layered:       true,
-		mosc:          helpers.NewMachineOSConfigBuilder("mosc-1").WithCurrentImagePullspec(imageV1).WithMachineConfigPool("pool-1").MachineOSConfig(),
-		mosb:          helpers.NewMachineOSBuildBuilder("mosb-1").WithDesiredConfig(machineConfigV0).MachineOSBuild(),
-		degraded: []*corev1.Node{
-			newLayeredNodeWithState(machineConfigV1, machineConfigV0, imageV1, imageV1, "Degraded"),
-			newLayeredNodeWithState(machineConfigV1, machineConfigV0, imageV1, imageV1, "Unreconcilable"),
-		},
-	},
 	}
 
 	for _, test := range tests {
@@ -1827,12 +1864,6 @@ func TestIsMachineUpdatedMCN(t *testing.T) {
 	}
 }
 
-// assertExpectedNodes asserts that the actual nodes match the expected node names
-func assertExpectedNodes(t *testing.T, expected []string, actual []*corev1.Node) {
-	t.Helper()
-	assert.Equal(t, expected, helpers.GetNamesFromNodes(actual))
-}
-
 func TestGetEffectiveOSImageStreamName(t *testing.T) {
 	tests := []struct {
 		name           string
@@ -1940,37 +1971,37 @@ func TestDetectRuncInMachineConfig(t *testing.T) {
 		{
 			name: "runc in single drop-in",
 			mc: helpers.NewMachineConfig("test-runc", nil, "", []ign3types.File{
-				helpers.CreateEncodedIgn3File("/etc/crio/crio.conf.d/00-default", makeCRIODropIn("runc"), 0644),
+				helpers.CreateEncodedIgn3File("/etc/crio/crio.conf.d/00-default", makeCRIODropIn("runc"), 0o644),
 			}),
 			expectedMC: "test-runc",
 		},
 		{
 			name: "crun in single drop-in",
 			mc: helpers.NewMachineConfig("test", nil, "", []ign3types.File{
-				helpers.CreateEncodedIgn3File("/etc/crio/crio.conf.d/00-default", makeCRIODropIn("crun"), 0644),
+				helpers.CreateEncodedIgn3File("/etc/crio/crio.conf.d/00-default", makeCRIODropIn("crun"), 0o644),
 			}),
 			expectedMC: "",
 		},
 		{
 			name: "runc overridden by crun in later drop-in",
 			mc: helpers.NewMachineConfig("test", nil, "", []ign3types.File{
-				helpers.CreateEncodedIgn3File("/etc/crio/crio.conf.d/00-default", makeCRIODropIn("runc"), 0644),
-				helpers.CreateEncodedIgn3File("/etc/crio/crio.conf.d/01-ctrcfg", makeCRIODropIn("crun"), 0644),
+				helpers.CreateEncodedIgn3File("/etc/crio/crio.conf.d/00-default", makeCRIODropIn("runc"), 0o644),
+				helpers.CreateEncodedIgn3File("/etc/crio/crio.conf.d/01-ctrcfg", makeCRIODropIn("crun"), 0o644),
 			}),
 			expectedMC: "",
 		},
 		{
 			name: "crun overridden by runc in later drop-in",
 			mc: helpers.NewMachineConfig("test-runc-override", nil, "", []ign3types.File{
-				helpers.CreateEncodedIgn3File("/etc/crio/crio.conf.d/00-default", makeCRIODropIn("crun"), 0644),
-				helpers.CreateEncodedIgn3File("/etc/crio/crio.conf.d/01-ctrcfg", makeCRIODropIn("runc"), 0644),
+				helpers.CreateEncodedIgn3File("/etc/crio/crio.conf.d/00-default", makeCRIODropIn("crun"), 0o644),
+				helpers.CreateEncodedIgn3File("/etc/crio/crio.conf.d/01-ctrcfg", makeCRIODropIn("runc"), 0o644),
 			}),
 			expectedMC: "test-runc-override",
 		},
 		{
 			name: "non-CRI-O files are ignored",
 			mc: helpers.NewMachineConfig("test", nil, "", []ign3types.File{
-				helpers.CreateEncodedIgn3File("/etc/other/config", makeCRIODropIn("runc"), 0644),
+				helpers.CreateEncodedIgn3File("/etc/other/config", makeCRIODropIn("runc"), 0o644),
 			}),
 			expectedMC: "",
 		},
@@ -1984,7 +2015,7 @@ func TestDetectRuncInMachineConfig(t *testing.T) {
 		{
 			name: "runc in gzip-compressed drop-in",
 			mc: func() *mcfgv1.MachineConfig {
-				gzFile, err := helpers.CreateGzippedIgn3File("/etc/crio/crio.conf.d/00-default", makeCRIODropIn("runc"), 0644)
+				gzFile, err := helpers.CreateGzippedIgn3File("/etc/crio/crio.conf.d/00-default", makeCRIODropIn("runc"), 0o644)
 				if err != nil {
 					t.Fatalf("failed to create gzipped file: %v", err)
 				}
@@ -2072,3 +2103,380 @@ func TestGetAllValidPackageSetsForExtension(t *testing.T) {
 	}
 }
 
+func customProfileWithGroups(groups ...configv1.TLSGroup) *configv1.TLSSecurityProfile {
+	return &configv1.TLSSecurityProfile{
+		Type: configv1.TLSProfileCustomType,
+		Custom: &configv1.CustomTLSProfile{
+			TLSProfileSpec: configv1.TLSProfileSpec{
+				Ciphers:       []string{"ECDHE-ECDSA-AES128-GCM-SHA256"},
+				MinTLSVersion: configv1.VersionTLS12,
+				Groups:        groups,
+			},
+		},
+	}
+}
+
+func TestGetSecurityProfileGroups(t *testing.T) {
+	testCases := []struct {
+		name     string
+		profile  *configv1.TLSSecurityProfile
+		expected []int32
+	}{
+		{
+			name:     "nil profile",
+			profile:  nil,
+			expected: []int32{4588, 29, 23, 24},
+		},
+		{
+			name:     "old profile",
+			profile:  &configv1.TLSSecurityProfile{Type: configv1.TLSProfileOldType},
+			expected: []int32{4588, 29, 23, 24},
+		},
+		{
+			name:     "intermediate profile",
+			profile:  &configv1.TLSSecurityProfile{Type: configv1.TLSProfileIntermediateType},
+			expected: []int32{4588, 29, 23, 24},
+		},
+		{
+			name:     "modern profile",
+			profile:  &configv1.TLSSecurityProfile{Type: configv1.TLSProfileModernType},
+			expected: []int32{4588, 29, 23, 24},
+		},
+		{
+			name:     "custom type without a custom spec",
+			profile:  &configv1.TLSSecurityProfile{Type: configv1.TLSProfileCustomType},
+			expected: []int32{4588, 29, 23, 24},
+		},
+		{
+			name:     "custom profile without groups",
+			profile:  customProfileWithGroups(),
+			expected: nil,
+		},
+		{
+			name:     "custom profile with groups is translated to IANA codepoints",
+			profile:  customProfileWithGroups(configv1.TLSGroupX25519MLKEM768, configv1.TLSGroupX25519),
+			expected: []int32{4588, 29},
+		},
+		{
+			name: "all known groups",
+			profile: customProfileWithGroups(
+				configv1.TLSGroupSecP256r1,
+				configv1.TLSGroupSecP384r1,
+				configv1.TLSGroupSecP521r1,
+				configv1.TLSGroupX25519,
+				configv1.TLSGroupSecP256r1MLKEM768,
+				configv1.TLSGroupX25519MLKEM768,
+				configv1.TLSGroupSecP384r1MLKEM1024,
+			),
+			expected: []int32{23, 24, 25, 29, 4587, 4588, 4589},
+		},
+		{
+			name:     "unknown group is dropped",
+			profile:  customProfileWithGroups(configv1.TLSGroup("NotAGroup"), configv1.TLSGroupX25519),
+			expected: []int32{29},
+		},
+		{
+			name:     "all groups filtered out falls back to defaults",
+			profile:  customProfileWithGroups(configv1.TLSGroup("NotAGroup")),
+			expected: nil,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.expected, GetSecurityProfileGroups(tc.profile, TLSGroupsOptions{Enabled: true}))
+		})
+	}
+}
+
+func TestFilterFIPSApprovedCurvePreferences(t *testing.T) {
+	require.Nil(t, FilterFIPSApprovedCurvePreferences(nil), "empty input stays nil")
+
+	require.Equal(t, []int32{23, 24, 25}, FilterFIPSApprovedCurvePreferences([]int32{23, 24, 25}),
+		"approved curves are preserved in order")
+
+	require.Equal(t, []int32{23}, FilterFIPSApprovedCurvePreferences([]int32{4588, 29, 23}),
+		"non-approved curves are dropped")
+
+	require.Nil(t, FilterFIPSApprovedCurvePreferences([]int32{4588, 29}),
+		"nothing approved means the key is omitted, not rendered as an empty list")
+}
+
+func TestGetSecurityProfileGroupsFromAPIServer(t *testing.T) {
+	require.Nil(t, GetSecurityProfileGroupsFromAPIServer(nil, TLSGroupsOptions{}))
+
+	apiServer := &configv1.APIServer{
+		Spec: configv1.APIServerSpec{
+			TLSSecurityProfile: customProfileWithGroups(configv1.TLSGroupSecP256r1),
+		},
+	}
+	require.Equal(t, []int32{23}, GetSecurityProfileGroupsFromAPIServer(apiServer, TLSGroupsOptions{Enabled: true}))
+
+	// With the gate disabled, an unset profile must not emit curves.
+	require.Nil(t, GetSecurityProfileGroupsFromAPIServer(&configv1.APIServer{}, TLSGroupsOptions{}))
+}
+
+func TestGetSecurityProfileGroupsFromAPIServerDefaultProfile(t *testing.T) {
+	for _, input := range []struct {
+		name      string
+		apiServer *configv1.APIServer
+	}{
+		{name: "missing APIServer"},
+		{name: "unset profile", apiServer: &configv1.APIServer{}},
+	} {
+		for _, test := range []struct {
+			name string
+			opts TLSGroupsOptions
+			want []int32
+		}{
+			{name: "gate disabled"},
+			{name: "gate disabled with FIPS target", opts: TLSGroupsOptions{FIPSEnabled: true}},
+			{name: "gate enabled", opts: TLSGroupsOptions{Enabled: true}, want: []int32{4588, 29, 23, 24}},
+			{name: "gate enabled with FIPS target", opts: TLSGroupsOptions{Enabled: true, FIPSEnabled: true}, want: []int32{23, 24}},
+		} {
+			t.Run(input.name+"/"+test.name, func(t *testing.T) {
+				require.Equal(t, test.want, GetSecurityProfileGroupsFromAPIServer(input.apiServer, test.opts))
+			})
+		}
+	}
+}
+
+// Ciphers and minTLSVersion must keep behaving exactly as before the groups
+// support was factored out into getTLSProfileSpec.
+func TestGetSecurityProfileCiphersUnchanged(t *testing.T) {
+	minVersion, ciphers := GetSecurityProfileCiphers(nil)
+	expectedMin, expectedCiphers := GetSecurityProfileCiphers(&configv1.TLSSecurityProfile{Type: configv1.TLSProfileIntermediateType})
+	require.Equal(t, expectedMin, minVersion)
+	require.Equal(t, expectedCiphers, ciphers)
+
+	// Custom type with no custom spec falls back to intermediate.
+	minVersion, ciphers = GetSecurityProfileCiphers(&configv1.TLSSecurityProfile{Type: configv1.TLSProfileCustomType})
+	require.Equal(t, expectedMin, minVersion)
+	require.Equal(t, expectedCiphers, ciphers)
+}
+
+// TestGetSecurityProfileGroupsIndependentOfRenderer verifies all four
+// renderer/target FIPS combinations in separate processes.
+// Subprocesses vary the renderer's FIPS state, which is fixed at process startup.
+// Only the target's FIPS state should affect the result.
+func TestGetSecurityProfileGroupsIndependentOfRenderer(t *testing.T) {
+	if os.Getenv("MCO_TLS_GROUPS_FIPS_HELPER") == "1" {
+		rendererFIPS, err := strconv.ParseBool(os.Getenv("MCO_RENDERER_FIPS"))
+		require.NoError(t, err)
+		targetFIPS, err := strconv.ParseBool(os.Getenv("MCO_TARGET_FIPS"))
+		require.NoError(t, err)
+
+		require.Equal(t, rendererFIPS, cryptolib.IsFIPSEnabled(),
+			"the subprocess must actually run with the requested renderer FIPS state")
+		assertTLSGroupsForTargetFIPS(t, targetFIPS)
+		return
+	}
+
+	for _, test := range []struct {
+		name     string
+		renderer bool
+		target   bool
+	}{
+		{name: "non-FIPS renderer, non-FIPS target", renderer: false, target: false},
+		{name: "FIPS renderer, non-FIPS target", renderer: true, target: false},
+		{name: "non-FIPS renderer, FIPS target", renderer: false, target: true},
+		{name: "FIPS renderer, FIPS target", renderer: true, target: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			cmd := exec.Command(os.Args[0], "-test.run=^TestGetSecurityProfileGroupsIndependentOfRenderer$")
+			env := make([]string, 0, len(os.Environ())+4)
+			for _, value := range os.Environ() {
+				if !strings.HasPrefix(value, "GODEBUG=") {
+					env = append(env, value)
+				}
+			}
+			cmd.Env = append(env,
+				"GODEBUG=fips140="+map[bool]string{false: "off", true: "on"}[test.renderer],
+				"MCO_TLS_GROUPS_FIPS_HELPER=1",
+				"MCO_RENDERER_FIPS="+strconv.FormatBool(test.renderer),
+				"MCO_TARGET_FIPS="+strconv.FormatBool(test.target),
+			)
+			output, err := cmd.CombinedOutput()
+			require.NoError(t, err, "subprocess failed:\n%s", output)
+		})
+	}
+}
+
+func assertTLSGroupsForTargetFIPS(t *testing.T, targetFIPS bool) {
+	t.Helper()
+
+	profile := &configv1.TLSSecurityProfile{
+		Type: configv1.TLSProfileCustomType,
+		Custom: &configv1.CustomTLSProfile{
+			TLSProfileSpec: configv1.TLSProfileSpec{
+				Ciphers:       []string{"ECDHE-RSA-AES128-GCM-SHA256"},
+				MinTLSVersion: configv1.VersionTLS12,
+				Groups: []configv1.TLSGroup{
+					configv1.TLSGroupX25519MLKEM768, // not FIPS-approved by library-go
+					configv1.TLSGroupX25519,         // not FIPS-approved
+					configv1.TLSGroupSecP256r1,      // approved
+					configv1.TLSGroupSecP384r1,      // approved
+				},
+			},
+		},
+	}
+
+	want := []int32{4588, 29, 23, 24}
+	if targetFIPS {
+		want = []int32{23, 24}
+	}
+	require.Equal(t, want, GetSecurityProfileGroups(profile, TLSGroupsOptions{Enabled: true, FIPSEnabled: targetFIPS}))
+}
+
+// TestIsFIPSEnabledForMachineConfigs covers the target-side signal that feeds
+// the parameter above. It mirrors MergeMachineConfigs: any MachineConfig setting
+// fips: true turns FIPS on for the pool.
+func TestIsFIPSEnabledForMachineConfigs(t *testing.T) {
+	mc := func(name string, fips bool) *mcfgv1.MachineConfig {
+		return &mcfgv1.MachineConfig{
+			ObjectMeta: metav1.ObjectMeta{Name: name},
+			Spec:       mcfgv1.MachineConfigSpec{FIPS: fips},
+		}
+	}
+
+	require.False(t, IsFIPSEnabledForMachineConfigs(nil), "no MachineConfigs means no FIPS")
+	require.False(t, IsFIPSEnabledForMachineConfigs([]*mcfgv1.MachineConfig{mc("a", false), mc("b", false)}))
+	require.True(t, IsFIPSEnabledForMachineConfigs([]*mcfgv1.MachineConfig{mc("a", false), mc("99-fips", true)}),
+		"one MachineConfig setting fips: true turns it on, as MergeMachineConfigs does")
+	require.False(t, IsFIPSEnabledForMachineConfigs([]*mcfgv1.MachineConfig{nil}), "a nil entry must not panic")
+}
+
+// TestGetSecurityProfileGroupsFeatureGate tests all profile-derived groups with TLSGroupPreferences.
+func TestGetSecurityProfileGroupsFeatureGate(t *testing.T) {
+	named := func(t configv1.TLSProfileType) *configv1.TLSSecurityProfile {
+		return &configv1.TLSSecurityProfile{Type: t}
+	}
+
+	// Every predefined profile declares the same four groups today.
+	allFour := []int32{4588, 29, 23, 24}
+
+	for _, test := range []struct {
+		name    string
+		profile *configv1.TLSSecurityProfile
+		gateOff []int32
+		gateOn  []int32
+	}{
+		{
+			name:    "no profile configured at all",
+			profile: nil,
+			gateOff: nil,
+			gateOn:  allFour,
+		},
+		{name: "Old", profile: named(configv1.TLSProfileOldType), gateOff: nil, gateOn: allFour},
+		{name: "Intermediate", profile: named(configv1.TLSProfileIntermediateType), gateOff: nil, gateOn: allFour},
+		{name: "Modern", profile: named(configv1.TLSProfileModernType), gateOff: nil, gateOn: allFour},
+		{
+			name:    "Custom with groups",
+			profile: customProfileWithGroups(configv1.TLSGroupSecP256r1),
+			gateOff: nil,
+			gateOn:  []int32{23},
+		},
+		{
+			name:    "Custom without groups",
+			profile: customProfileWithGroups(),
+			gateOff: nil,
+			gateOn:  nil,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			require.Equal(t, test.gateOff,
+				GetSecurityProfileGroups(test.profile, TLSGroupsOptions{Enabled: false}),
+				"with the gate off no profile contributes groups")
+			require.Equal(t, test.gateOn,
+				GetSecurityProfileGroups(test.profile, TLSGroupsOptions{Enabled: true}),
+				"with the gate on named and Custom profiles contribute groups")
+		})
+	}
+
+	// FIPS filtering also applies to named profiles.
+	t.Run("named profile groups are still FIPS filtered", func(t *testing.T) {
+		require.Equal(t, []int32{23, 24},
+			GetSecurityProfileGroups(named(configv1.TLSProfileModernType),
+				TLSGroupsOptions{Enabled: true, FIPSEnabled: true}),
+			"Modern's X25519MLKEM768 and X25519 are dropped for a FIPS target")
+	})
+}
+
+// TestTranspileCoreOSConfigToIgnDoesNotEchoFileContents locks the generic
+// helper's error sanitization: a rendered file that does not parse may carry
+// secrets (the BGP VIP peers file holds resolved passwords), and decoder
+// errors can quote file keys and values, so the helper reports only the
+// failing file's index, without any decoder text. The cases call the helper
+// directly; some use inputs that the BGP password validation would reject
+// before rendering.
+func TestTranspileCoreOSConfigToIgnDoesNotEchoFileContents(t *testing.T) {
+	const marker = "SYNTHETIC-HELPER-LEAK-MARKER"
+	const validFile = "path: /etc/valid\ncontents:\n  inline: ok\n"
+	for name, file := range map[string]string{
+		"unterminated flow mapping": "path: /etc/example\ncontents: {inline: " + marker + "\n",
+		"NEL breaks a block scalar": "mode: 0600\npath: \"/etc/example\"\ncontents:\n  inline: |-\n    {\"password\":\"" + marker + "\u0085-tail\"}\n",
+		"unsupported null map key":  "path: /etc/example\nnull: " + marker + "\n",
+		"unknown anchor":            "path: /etc/example\ncontents:\n  inline: *" + marker + "\n",
+		"string into int field":     "path: /etc/example\nmode: " + marker + "\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, tc := range []struct {
+				files []string
+				want  string
+			}{
+				{files: []string{file}, want: "failed to unmarshal file 0 into struct"},
+				// After a file that parses, the failing file's own index.
+				{files: []string{validFile, file}, want: "failed to unmarshal file 1 into struct"},
+			} {
+				_, err := TranspileCoreOSConfigToIgn(tc.files, nil)
+				require.Error(t, err)
+				assert.NotContains(t, err.Error(), marker)
+				assert.EqualError(t, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestGetGoTLSConfig(t *testing.T) {
+	intermediateMinVersion := string(configv1.TLSProfiles[configv1.TLSProfileIntermediateType].MinTLSVersion)
+	intermediateCiphers := configv1.TLSProfiles[configv1.TLSProfileIntermediateType].Ciphers
+
+	testCases := []struct {
+		name             string
+		curvePreferences []int32
+		wantCurves       []tls.CurveID
+	}{
+		{
+			name:             "nil groups leaves CurvePreferences nil so Go uses its defaults",
+			curvePreferences: nil,
+			wantCurves:       nil,
+		},
+		{
+			name:             "empty non-nil groups leaves CurvePreferences nil so Go uses its defaults",
+			curvePreferences: []int32{},
+			wantCurves:       nil,
+		},
+		{
+			name:             "valid groups are set",
+			curvePreferences: []int32{4588, 29},
+			wantCurves:       []tls.CurveID{4588, 29},
+		},
+		{
+			name:             "out-of-range values are filtered out leaving CurvePreferences nil",
+			curvePreferences: []int32{-1, 70000},
+			wantCurves:       nil,
+		},
+		{
+			name:             "out-of-range values mixed with valid are filtered out",
+			curvePreferences: []int32{-1, 29, 70000},
+			wantCurves:       []tls.CurveID{29},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := GetGoTLSConfig(intermediateMinVersion, intermediateCiphers, tc.curvePreferences)
+			require.Equal(t, tc.wantCurves, cfg.CurvePreferences)
+		})
+	}
+}

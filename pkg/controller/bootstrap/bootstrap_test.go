@@ -10,14 +10,17 @@ import (
 	"strings"
 	"testing"
 
-	ign3types "github.com/coreos/ignition/v2/config/v3_5/types"
+	ign3types "github.com/coreos/ignition/v2/config/v3_6/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/diff"
+	kubeletconfigv1beta1 "k8s.io/kubelet/config/v1beta1"
 	"sigs.k8s.io/yaml"
 
 	apicfgv1 "github.com/openshift/api/config/v1"
+	"github.com/openshift/api/features"
 	mcfgv1 "github.com/openshift/api/machineconfiguration/v1"
 	mcoResourceRead "github.com/openshift/machine-config-operator/lib/resourceread"
 	ctrlcommon "github.com/openshift/machine-config-operator/pkg/controller/common"
@@ -257,7 +260,6 @@ func TestBootstrapRunHypershift(t *testing.T) {
 				},
 				Disabled: []apicfgv1.FeatureGateAttributes{
 					{Name: "OSStreams"},
-					{Name: "SigstoreImageVerification"},
 				},
 			}},
 		},
@@ -371,6 +373,202 @@ func TestBootstrapRun(t *testing.T) {
 	}
 }
 
+// Check pruning and rendering for self-managed and HyperShift bootstrap.
+func TestBootstrapTLSGroupsFeatureGate(t *testing.T) {
+	modern := &apicfgv1.TLSSecurityProfile{Type: apicfgv1.TLSProfileModernType, Modern: &apicfgv1.ModernTLSProfile{}}
+	custom := customProfileWithGroups(apicfgv1.TLSGroupX25519MLKEM768, apicfgv1.TLSGroupSecP256r1)
+	override := customProfileWithGroups(apicfgv1.TLSGroupX25519MLKEM768, apicfgv1.TLSGroupSecP384r1)
+
+	for _, hosted := range []bool{false, true} {
+		for _, test := range []struct {
+			name       string
+			gate       bool
+			fips       bool
+			profile    *apicfgv1.TLSSecurityProfile
+			override   *apicfgv1.TLSSecurityProfile
+			rawCurves  bool
+			wantMaster []int32
+			wantWorker []int32
+		}{
+			{name: "unset profile, gate disabled"},
+			{name: "unset profile, gate enabled", gate: true, wantMaster: []int32{4588, 29, 23, 24}, wantWorker: []int32{4588, 29, 23, 24}},
+			{name: "named profile, gate disabled", profile: modern},
+			{name: "named profile, gate enabled", gate: true, profile: modern, wantMaster: []int32{4588, 29, 23, 24}, wantWorker: []int32{4588, 29, 23, 24}},
+			{name: "named profile, FIPS target", gate: true, fips: true, profile: modern, wantMaster: []int32{23, 24}, wantWorker: []int32{23, 24}},
+			{name: "Custom profiles are pruned with gate disabled", profile: custom, override: override},
+			{name: "gate disabled preserves raw curves and prunes Custom groups", profile: custom, override: override, rawCurves: true, wantWorker: []int32{23, 29}},
+			{name: "Custom override, gate enabled", gate: true, profile: custom, override: override, wantMaster: []int32{4588, 23}, wantWorker: []int32{4588, 24}},
+			{name: "Custom override, FIPS target", gate: true, fips: true, profile: custom, override: override, wantMaster: []int32{23}, wantWorker: []int32{24}},
+			{name: "named override, gate enabled", gate: true, profile: custom, override: modern, wantMaster: []int32{4588, 23}, wantWorker: []int32{4588, 29, 23, 24}},
+			{name: "named override, FIPS target", gate: true, fips: true, profile: custom, override: modern, wantMaster: []int32{23}, wantWorker: []int32{23, 24}},
+		} {
+			t.Run(fmt.Sprintf("hosted=%t/%s", hosted, test.name), func(t *testing.T) {
+				bootstrap, _, srcDir, destDir := setupForBootstrapTest(t)
+				if hosted {
+					require.NoError(t, exec.Command("cp", "testdata/bootstrap-hypershift/machineconfigcontroller-controllerconfig.yaml", srcDir).Run())
+				}
+				writeManifest := func(name string, obj interface{}) {
+					t.Helper()
+					data, err := yaml.Marshal(obj)
+					require.NoError(t, err)
+					require.NoError(t, os.WriteFile(filepath.Join(srcDir, name), data, 0644))
+				}
+
+				data, err := os.ReadFile(filepath.Join(srcDir, "featuregate.yaml"))
+				require.NoError(t, err)
+				var fg apicfgv1.FeatureGate
+				require.NoError(t, yaml.Unmarshal(data, &fg))
+				gate := apicfgv1.FeatureGateAttributes{Name: features.FeatureGateTLSGroupPreferences}
+				if test.gate {
+					fg.Status.FeatureGates[0].Enabled = append(fg.Status.FeatureGates[0].Enabled, gate)
+				} else {
+					fg.Status.FeatureGates[0].Disabled = append(fg.Status.FeatureGates[0].Disabled, gate)
+				}
+				writeManifest("featuregate.yaml", &fg)
+				writeManifest("apiserver.yaml", &apicfgv1.APIServer{
+					TypeMeta:   metav1.TypeMeta{APIVersion: apicfgv1.GroupVersion.String(), Kind: "APIServer"},
+					ObjectMeta: metav1.ObjectMeta{Name: ctrlcommon.APIServerInstanceName},
+					Spec:       apicfgv1.APIServerSpec{TLSSecurityProfile: test.profile},
+				})
+				if test.override != nil {
+					raw := []byte(`{"maxPods":123}`)
+					if test.rawCurves {
+						raw = []byte(`{"maxPods":123,"tlsCurvePreferences":[23,29]}`)
+					}
+					writeManifest("kubeletconfig.yaml", &mcfgv1.KubeletConfig{
+						TypeMeta:   metav1.TypeMeta{APIVersion: mcfgv1.GroupVersion.String(), Kind: "KubeletConfig"},
+						ObjectMeta: metav1.ObjectMeta{Name: "worker-tls"},
+						Spec: mcfgv1.KubeletConfigSpec{
+							MachineConfigPoolSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"pools.operator.machineconfiguration.openshift.io/worker": ""}},
+							TLSSecurityProfile:        test.override,
+							KubeletConfig:             &runtime.RawExtension{Raw: raw},
+						},
+					})
+				}
+				if test.fips {
+					for _, role := range []string{"master", "worker"} {
+						mc, err := ctrlcommon.MachineConfigFromIgnConfig(role, "99-"+role+"-fips", ctrlcommon.NewIgnConfig())
+						require.NoError(t, err)
+						mc.TypeMeta = metav1.TypeMeta{APIVersion: mcfgv1.GroupVersion.String(), Kind: "MachineConfig"}
+						mc.Spec.FIPS = true
+						writeManifest(mc.Name+".yaml", mc)
+					}
+				}
+
+				require.NoError(t, bootstrap.Run(destDir))
+				for _, role := range []string{"master", "worker"} {
+					paths, err := filepath.Glob(filepath.Join(destDir, "machine-configs", "rendered-"+role+"-*.yaml"))
+					require.NoError(t, err)
+					require.Len(t, paths, 1)
+					data, err := os.ReadFile(paths[0])
+					require.NoError(t, err)
+					mc, err := mcoResourceRead.ReadMachineConfigV1(data)
+					require.NoError(t, err)
+					ign, err := ctrlcommon.ParseAndConvertConfig(mc.Spec.Config.Raw)
+					require.NoError(t, err)
+					contents, err := ctrlcommon.GetIgnitionFileDataByPath(&ign, "/etc/kubernetes/kubelet.conf")
+					require.NoError(t, err)
+					var config kubeletconfigv1beta1.KubeletConfiguration
+					require.NoError(t, yaml.Unmarshal(contents, &config))
+					want := test.wantMaster
+					if role == "worker" {
+						want = test.wantWorker
+						if test.override != nil {
+							require.EqualValues(t, 123, config.MaxPods, "pruning groups must preserve the rest of the KubeletConfig")
+						}
+					}
+					require.Equal(t, want, config.TLSCurvePreferences, "pool %s", role)
+					if want == nil {
+						require.NotContains(t, string(contents), "tlsCurvePreferences", "pool %s", role)
+					}
+				}
+			})
+		}
+	}
+}
+
+// customProfileWithGroups builds a Custom TLS profile for pruning tests.
+func customProfileWithGroups(groups ...apicfgv1.TLSGroup) *apicfgv1.TLSSecurityProfile {
+	return &apicfgv1.TLSSecurityProfile{
+		Type: apicfgv1.TLSProfileCustomType,
+		Custom: &apicfgv1.CustomTLSProfile{
+			TLSProfileSpec: apicfgv1.TLSProfileSpec{
+				Ciphers:       []string{"ECDHE-RSA-AES128-GCM-SHA256"},
+				MinTLSVersion: apicfgv1.VersionTLS12,
+				Groups:        groups,
+			},
+		},
+	}
+}
+
+// Bootstrap pruning must match API-server pruning without mutating the input.
+func TestPruneGatedTLSGroups(t *testing.T) {
+	t.Run("groups are cleared without disturbing the rest of the profile", func(t *testing.T) {
+		apiServer := &apicfgv1.APIServer{
+			ObjectMeta: metav1.ObjectMeta{Name: ctrlcommon.APIServerInstanceName},
+			Spec: apicfgv1.APIServerSpec{
+				TLSSecurityProfile: customProfileWithGroups(apicfgv1.TLSGroupX25519MLKEM768, apicfgv1.TLSGroupSecP256r1),
+			},
+		}
+
+		pruned := pruneGatedTLSGroups(apiServer)
+
+		require.Empty(t, pruned.Spec.TLSSecurityProfile.Custom.Groups)
+		require.Equal(t, []string{"ECDHE-RSA-AES128-GCM-SHA256"}, pruned.Spec.TLSSecurityProfile.Custom.Ciphers,
+			"pruning groups must not touch the ciphers")
+		require.Equal(t, apicfgv1.VersionTLS12, pruned.Spec.TLSSecurityProfile.Custom.MinTLSVersion)
+
+		// Preserve the original manifest.
+		require.Len(t, apiServer.Spec.TLSSecurityProfile.Custom.Groups, 2,
+			"the input APIServer must not be mutated")
+	})
+
+	t.Run("objects with nothing to prune are returned untouched", func(t *testing.T) {
+		require.Nil(t, pruneGatedTLSGroups(nil))
+
+		noProfile := &apicfgv1.APIServer{ObjectMeta: metav1.ObjectMeta{Name: ctrlcommon.APIServerInstanceName}}
+		require.Same(t, noProfile, pruneGatedTLSGroups(noProfile))
+
+		noGroups := &apicfgv1.APIServer{
+			ObjectMeta: metav1.ObjectMeta{Name: ctrlcommon.APIServerInstanceName},
+			Spec:       apicfgv1.APIServerSpec{TLSSecurityProfile: customProfileWithGroups()},
+		}
+		require.Same(t, noGroups, pruneGatedTLSGroups(noGroups))
+	})
+}
+
+// Check the same pruning behavior for KubeletConfig manifests.
+func TestPruneGatedKubeletConfigTLSGroups(t *testing.T) {
+	t.Run("groups are cleared without disturbing the rest of the profile", func(t *testing.T) {
+		kc := &mcfgv1.KubeletConfig{
+			ObjectMeta: metav1.ObjectMeta{Name: "curves"},
+			Spec: mcfgv1.KubeletConfigSpec{
+				TLSSecurityProfile: customProfileWithGroups(apicfgv1.TLSGroupX25519),
+			},
+		}
+
+		pruned := pruneGatedKubeletConfigTLSGroups(kc)
+
+		require.Empty(t, pruned.Spec.TLSSecurityProfile.Custom.Groups)
+		require.Equal(t, []string{"ECDHE-RSA-AES128-GCM-SHA256"}, pruned.Spec.TLSSecurityProfile.Custom.Ciphers)
+		require.Len(t, kc.Spec.TLSSecurityProfile.Custom.Groups, 1,
+			"the input KubeletConfig must not be mutated")
+	})
+
+	t.Run("objects with nothing to prune are returned untouched", func(t *testing.T) {
+		require.Nil(t, pruneGatedKubeletConfigTLSGroups(nil))
+
+		noProfile := &mcfgv1.KubeletConfig{ObjectMeta: metav1.ObjectMeta{Name: "plain"}}
+		require.Same(t, noProfile, pruneGatedKubeletConfigTLSGroups(noProfile))
+
+		noGroups := &mcfgv1.KubeletConfig{
+			ObjectMeta: metav1.ObjectMeta{Name: "no-groups"},
+			Spec:       mcfgv1.KubeletConfigSpec{TLSSecurityProfile: customProfileWithGroups()},
+		}
+		require.Same(t, noGroups, pruneGatedKubeletConfigTLSGroups(noGroups))
+	})
+}
+
 func TestValidatePreBuiltImage(t *testing.T) {
 	tests := []struct {
 		name          string
@@ -432,4 +630,127 @@ func TestValidatePreBuiltImage(t *testing.T) {
 			}
 		})
 	}
+}
+
+// BGP VIP peers fixtures: the bootstrap MCC must render the pre-change
+// frr-peers.json bytes from a reference-only ControllerConfig transport.
+const (
+	bootstrapPeersTransport = `{"localASN":64512,"defaultPeers":[{"peerAddress":"192.168.111.1","peerASN":64513,"passwordSecret":{"name":"bgp-peer-pw","namespace":"openshift-config"}}],"apiVIPs":["192.168.111.5"],"ingressVIPs":["192.168.111.4"],"hostOverrides":{"master-0":[{"peerAddress":"192.168.111.2","peerASN":64514,"passwordSecret":{"name":"bgp-peer-pw","namespace":"openshift-config"}}]}}`
+	bootstrapPeersFile      = `{"localASN":64512,"defaultPeers":[{"peerAddress":"192.168.111.1","peerASN":64513,"password":"s3cret"}],"apiVIPs":["192.168.111.5"],"ingressVIPs":["192.168.111.4"],"hostOverrides":{"master-0":[{"peerAddress":"192.168.111.2","peerASN":64514,"password":"s3cret"}]}}`
+	bootstrapFRRPeersPath   = "/etc/kubernetes/static-pod-resources/frr-k8s/frr-peers.json"
+)
+
+// makeBGPBootstrapControllerConfig switches the bootstrap test ControllerConfig
+// to BareMetal with BGP-based VIP management and the reference-only transport.
+func makeBGPBootstrapControllerConfig(t *testing.T, srcDir string) {
+	t.Helper()
+	path := filepath.Join(srcDir, "machineconfigcontroller-controllerconfig.yaml")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	cc := &mcfgv1.ControllerConfig{}
+	require.NoError(t, yaml.Unmarshal(data, cc))
+	cc.Spec.Infra.Status.PlatformStatus = &apicfgv1.PlatformStatus{
+		Type: apicfgv1.BareMetalPlatformType,
+		BareMetal: &apicfgv1.BareMetalPlatformStatus{
+			VIPManagement:        apicfgv1.VIPManagementTypeBGP,
+			APIServerInternalIPs: []string{"192.168.111.5"},
+			IngressIPs:           []string{"192.168.111.4"},
+		},
+	}
+	if cc.Spec.DNS == nil {
+		cc.Spec.DNS = &apicfgv1.DNS{Spec: apicfgv1.DNSSpec{BaseDomain: "domain.example.com"}}
+	}
+	cc.Spec.BGPVIPPeersJSON = bootstrapPeersTransport
+	out, err := yaml.Marshal(cc)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, out, 0o644))
+}
+
+// renderedMasterFile returns the decoded contents of path in the single
+// rendered master config written by the bootstrap run, asserting its 0600
+// mode.
+func renderedMasterFile(t *testing.T, destDir, path string) (string, bool) {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join(destDir, "machine-configs", "rendered-master-*.yaml"))
+	require.NoError(t, err)
+	require.Len(t, paths, 1)
+	mcBytes, err := os.ReadFile(paths[0])
+	require.NoError(t, err)
+	mc, err := mcoResourceRead.ReadMachineConfigV1(mcBytes)
+	require.NoError(t, err)
+	ignCfg, err := ctrlcommon.ParseAndConvertConfig(mc.Spec.Config.Raw)
+	require.NoError(t, err)
+	for i := range ignCfg.Storage.Files {
+		f := &ignCfg.Storage.Files[i]
+		if f.Path == path {
+			require.NotNil(t, f.Mode)
+			assert.Equal(t, 0o600, *f.Mode)
+			contents, err := ctrlcommon.DecodeIgnitionFileContents(f.Contents.Source, f.Contents.Compression)
+			require.NoError(t, err)
+			return string(contents), true
+		}
+	}
+	return "", false
+}
+
+// TestBootstrapRunBGPVIPPasswordSecret locks the bootstrap MCC resolution of
+// BGP VIP peer passwordSecret references from the installer's openshift-config
+// Secret manifests (data or stringData), the byte-identical peers file in the
+// rendered master config, and a ControllerConfig output free of plaintext.
+func TestBootstrapRunBGPVIPPasswordSecret(t *testing.T) {
+	secretData := "apiVersion: v1\nkind: Secret\nmetadata:\n  name: bgp-peer-pw\n  namespace: openshift-config\ntype: kubernetes.io/basic-auth\ndata:\n  password: czNjcmV0\n"
+	secretStringData := "apiVersion: v1\nkind: Secret\nmetadata:\n  name: bgp-peer-pw\n  namespace: openshift-config\ntype: kubernetes.io/basic-auth\nstringData:\n  password: s3cret\n"
+	decoy := "apiVersion: v1\nkind: Secret\nmetadata:\n  name: bgp-peer-pw\n  namespace: openshift-machine-config-operator\ntype: kubernetes.io/basic-auth\nstringData:\n  password: SYNTHETIC-LEAK-MARKER\n"
+
+	cases := []struct {
+		name      string
+		manifests map[string]string
+	}{
+		{name: "Secret manifest with data", manifests: map[string]string{"bgp-vip-peer-secret.yaml": secretData}},
+		{name: "Secret manifest with stringData", manifests: map[string]string{"bgp-vip-peer-secret.yaml": secretStringData}},
+		{name: "same-named Secret in another namespace is ignored", manifests: map[string]string{"a-decoy.yaml": decoy, "z-bgp-vip-peer-secret.yaml": secretData}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			bootstrap, _, srcDir, destDir := setupForBootstrapTest(t)
+			makeBGPBootstrapControllerConfig(t, srcDir)
+			for name, content := range tc.manifests {
+				require.NoError(t, os.WriteFile(filepath.Join(srcDir, name), []byte(content), 0o644))
+			}
+			require.NoError(t, bootstrap.Run(destDir))
+
+			peers, found := renderedMasterFile(t, destDir, bootstrapFRRPeersPath)
+			require.True(t, found, "the rendered master config must carry frr-peers.json")
+			assert.Equal(t, bootstrapPeersFile, peers)
+
+			cconfigBytes, err := os.ReadFile(filepath.Join(destDir, "controller-config", "machine-config-controller.yaml"))
+			require.NoError(t, err)
+			assert.NotContains(t, string(cconfigBytes), "s3cret", "the bootstrap ControllerConfig output must not carry the password")
+			assert.Contains(t, string(cconfigBytes), "passwordSecret")
+		})
+	}
+
+	t.Run("missing Secret manifest fails without leaking", func(t *testing.T) {
+		bootstrap, _, srcDir, destDir := setupForBootstrapTest(t)
+		makeBGPBootstrapControllerConfig(t, srcDir)
+		require.NoError(t, os.WriteFile(filepath.Join(srcDir, "a-decoy.yaml"), []byte(decoy), 0o644))
+		err := bootstrap.Run(destDir)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "openshift-config/bgp-peer-pw")
+		assert.NotContains(t, err.Error(), "SYNTHETIC-LEAK-MARKER")
+	})
+}
+
+// TestBootstrapRunBGPVIPUnsafePasswordDoesNotLeak: a password that would
+// break the rendered peers file fails the bootstrap render, and the error
+// does not carry the password.
+func TestBootstrapRunBGPVIPUnsafePasswordDoesNotLeak(t *testing.T) {
+	// base64 of "SYNTHETIC LEAK-\u0085-MARKER"
+	secret := "apiVersion: v1\nkind: Secret\nmetadata:\n  name: bgp-peer-pw\n  namespace: openshift-config\ntype: kubernetes.io/basic-auth\ndata:\n  password: U1lOVEhFVElDIExFQUstwoUtTUFSS0VS\n"
+	bootstrap, _, srcDir, destDir := setupForBootstrapTest(t)
+	makeBGPBootstrapControllerConfig(t, srcDir)
+	require.NoError(t, os.WriteFile(filepath.Join(srcDir, "bgp-vip-peer-secret.yaml"), []byte(secret), 0o644))
+	err := bootstrap.Run(destDir)
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "SYNTHETIC LEAK")
 }

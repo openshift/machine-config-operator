@@ -22,7 +22,7 @@ import (
 	"github.com/clarketm/json"
 	"github.com/coreos/go-semver/semver"
 	systemddbus "github.com/coreos/go-systemd/v22/dbus"
-	ign3types "github.com/coreos/ignition/v2/config/v3_5/types"
+	ign3types "github.com/coreos/ignition/v2/config/v3_6/types"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -229,7 +229,7 @@ func (dn *Daemon) performPostConfigChangeNodeDisruptionAction(postConfigChangeAc
 					cmd.Stderr = &stderr
 					if err := cmd.Run(); err != nil {
 						if dn.nodeWriter != nil {
-							dn.nodeWriter.Eventf(corev1.EventTypeWarning, "FailedServiceRestart", "%s",  fmt.Sprintf("Restarting %s service failed. Error: %v", serviceName, err))
+							dn.nodeWriter.Eventf(corev1.EventTypeWarning, "FailedServiceRestart", "%s", fmt.Sprintf("Restarting %s service failed. Error: %v", serviceName, err))
 						}
 						return fmt.Errorf("error running %s: %s: %w", constants.UpdateCATrustCommand, stderr.String(), err)
 					}
@@ -558,7 +558,7 @@ func (dn *CoreOSDaemon) applyOSChanges(mcDiff machineConfigDiff, oldConfig, newC
 				// informative in such cases
 				reason = fmt.Sprintf("Updating to a target config with %s kernel", helpers.CanonicalizeKernelType(newConfig.Spec.KernelType))
 			}
-			dn.nodeWriter.Eventf(corev1.EventTypeNormal, "OSUpdateStarted","%s", reason)
+			dn.nodeWriter.Eventf(corev1.EventTypeNormal, "OSUpdateStarted", "%s", reason)
 		}
 
 		if err := dn.applyLayeredOSChanges(mcDiff, oldConfig, newConfig); err != nil {
@@ -748,7 +748,6 @@ func calculatePostConfigChangeAction(diff *machineConfigDiff, diffFileSet []stri
 
 // calculatePostConfigChangeNodeDisruptionAction takes action based on the cluster's Node disruption policies.
 func (dn *Daemon) calculatePostConfigChangeNodeDisruptionAction(diff *machineConfigDiff, diffFileSet, diffUnitSet []string) ([]opv1.NodeDisruptionPolicyStatusAction, error) {
-
 	var mcop *opv1.MachineConfiguration
 	var pollErr error
 	// Wait for mcop.Status.NodeDisruptionPolicyStatus to populate, otherwise error out. This shouldn't take very long
@@ -819,7 +818,35 @@ func (dn *Daemon) calculatePostConfigChangeNodeDisruptionAction(diff *machineCon
 	}
 
 	return nodeDisruptionActions, nil
+}
 
+// stripIrreconcilableStorageSections returns a deep copy of the MachineConfig
+// with install-time-only Ignition storage sections removed. These sections
+// (disks, filesystems, raid, directories, links) are applied by Ignition at
+// provisioning time and are never applied by the MCD at runtime. Stripping them
+// prevents the reconcilable check from failing when comparing against an empty
+// baseline MC during the OCL revert firstboot.
+func stripIrreconcilableStorageSections(mc *mcfgv1.MachineConfig) (*mcfgv1.MachineConfig, error) {
+	stripped := mc.DeepCopy()
+
+	ignCfg, err := ctrlcommon.ParseAndConvertConfig(stripped.Spec.Config.Raw)
+	if err != nil {
+		return nil, fmt.Errorf("parsing Ignition config: %w", err)
+	}
+
+	ignCfg.Storage.Disks = nil
+	ignCfg.Storage.Filesystems = nil
+	ignCfg.Storage.Raid = nil
+	ignCfg.Storage.Directories = nil
+	ignCfg.Storage.Links = nil
+
+	rawIgn, err := json.Marshal(ignCfg)
+	if err != nil {
+		return nil, fmt.Errorf("marshalling stripped Ignition config: %w", err)
+	}
+	stripped.Spec.Config.Raw = rawIgn
+
+	return stripped, nil
 }
 
 // Finalizes the revert process by enabling a special systemd unit prior to
@@ -842,16 +869,27 @@ func (dn *Daemon) finalizeRevertToNonLayering(newConfig *mcfgv1.MachineConfig) (
 	// First, we write the new MachineConfig to a file. This is both the signal
 	// that the revert systemd unit should fire as well as the desired source of
 	// truth.
-	outBytes, err := json.Marshal(newConfig)
+	//
+	// Strip install-time-only storage sections (disks, filesystems, raid,
+	// directories, links) that the MCD never applies at runtime. Keeping them
+	// causes the reconcilable check in RunFirstbootCompleteMachineconfig to fail
+	// when comparing against the empty baseline MC — the same reason
+	// appendEncapsulated strips the Ignition config on normal firstboot.
+	mc, err := stripIrreconcilableStorageSections(newConfig)
 	if err != nil {
-		return fmt.Errorf("could not marshal MachineConfig %q to JSON: %w", newConfig.Name, err)
+		return fmt.Errorf("could not strip irreconcilable storage sections from MachineConfig %q: %w", newConfig.Name, err)
+	}
+
+	outBytes, err := json.Marshal(mc)
+	if err != nil {
+		return fmt.Errorf("could not marshal MachineConfig %q to JSON: %w", mc.Name, err)
 	}
 
 	if err := writeFileAtomicallyWithDefaults(runtimeassets.RevertServiceMachineConfigFile, outBytes); err != nil {
-		return fmt.Errorf("could not write MachineConfig %q to %q: %w", newConfig.Name, runtimeassets.RevertServiceMachineConfigFile, err)
+		return fmt.Errorf("could not write MachineConfig %q to %q: %w", mc.Name, runtimeassets.RevertServiceMachineConfigFile, err)
 	}
 
-	klog.Infof("Wrote MachineConfig %q to %q", newConfig.Name, runtimeassets.RevertServiceMachineConfigFile)
+	klog.Infof("Wrote MachineConfig %q to %q", mc.Name, runtimeassets.RevertServiceMachineConfigFile)
 
 	defer func() {
 		if retErr != nil {
@@ -868,7 +906,7 @@ func (dn *Daemon) finalizeRevertToNonLayering(newConfig *mcfgv1.MachineConfig) (
 	// it to disk. The reason for doing it this way is because it will persist
 	// after the reboot since it was not written or mutated by the rpm-ostree
 	// process.
-	if err := dn.enableRevertSystemdUnit(newConfig); err != nil {
+	if err := dn.enableRevertSystemdUnit(mc); err != nil {
 		return err
 	}
 
@@ -1775,7 +1813,6 @@ func (dn *Daemon) getCurrentlyInstalledPackages() (sets.Set[string], error) {
 // generateExtensionsArgs generates extension arguments for rpm-ostree, based on the target config
 // and currently installed extension packages.
 func generateExtensionsArgs(installedSet sets.Set[string], newConfig *mcfgv1.MachineConfig) []string {
-
 	// Get packages that should be installed based on new config
 	supportedExtensions := ctrlcommon.SupportedExtensions()
 	requiredSet := sets.New[string]()
@@ -2511,7 +2548,6 @@ func (dn *Daemon) listSystemdUnits() (result map[string]systemddbus.UnitFile, er
 		result[unitName] = unitFile
 	}
 	return result, nil
-
 }
 
 // writeFiles writes the given files to disk.
@@ -2602,7 +2638,6 @@ func getUserPasswordHash(user string) (string, error) {
 		return shadowSlice[1], nil
 	}
 	return "", nil
-
 }
 
 // SetPasswordHash updates the password for each user in newUsers, skipping
@@ -2807,6 +2842,193 @@ func (dn *Daemon) InplaceUpdateViaNewContainer(target string) error {
 	return nil
 }
 
+// InplaceUpdateViaLayeredContainer imports the complete target image into the
+// host OSTree repository before rebasing to the imported commit.  The import is
+// performed with the target image's ostree binary because older host skopeo
+// versions cannot handle the target image's multi-arch signatures.
+//
+// The host's container storage is mounted into that container so the import
+// does not pull the image a second time.  Rebasing to the imported commit also
+// avoids creating an additional encapsulated container image.
+func (dn *Daemon) InplaceUpdateViaLayeredContainer(target string) (retErr error) {
+	enforceFile := "/sys/fs/selinux/enforce"
+	enforcingBuf, err := os.ReadFile(enforceFile)
+	var enforcing bool
+	if err != nil {
+		if os.IsNotExist(err) {
+			enforcing = false
+		} else {
+			return fmt.Errorf("failed to read %s: %w", enforceFile, err)
+		}
+	} else {
+		v, parseErr := strconv.Atoi(strings.TrimSpace(string(enforcingBuf)))
+		if parseErr != nil {
+			return fmt.Errorf("failed to parse selinux enforcing %v: %w", enforcingBuf, parseErr)
+		}
+		enforcing = v == 1
+	}
+
+	if enforcing {
+		if err := runCmdSync("setenforce", "0"); err != nil {
+			return fmt.Errorf("failed to disable SELinux enforcement: %w", err)
+		}
+		defer func() {
+			if err := runCmdSync("setenforce", "1"); err != nil {
+				restoreErr := fmt.Errorf("failed to restore SELinux enforcement: %w", err)
+				klog.Errorf("%v", restoreErr)
+				retErr = errors.Join(retErr, restoreErr)
+			}
+		}()
+	}
+
+	tmpDir := filepath.Join("/run", "mco-layered-deploy-"+string(uuid.NewUUID()))
+	if err := os.MkdirAll(tmpDir, defaultDirectoryPermissions); err != nil {
+		return fmt.Errorf("failed to create layered deployment temporary directory: %w", err)
+	}
+	defer func() {
+		if err := os.RemoveAll(tmpDir); err != nil {
+			klog.Warningf("failed to remove layered deployment temporary directory %q: %v", tmpDir, err)
+		}
+	}()
+
+	digestPath := filepath.Join("/run", "mco-layered-deploy-"+string(uuid.NewUUID())+".digest")
+	defer func() {
+		if err := os.Remove(digestPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			klog.Warningf("failed to remove imported OSTree digest file %q: %v", digestPath, err)
+		}
+	}()
+
+	systemdPodmanArgs := []string{"--unit", "machine-config-daemon-update-rpmostree-layered", "-p", "EnvironmentFile=-/etc/mco/proxy.env", "--collect", "--wait", "--", "podman"}
+	pullArgs := append([]string{}, systemdPodmanArgs...)
+	pullArgs = append(pullArgs, "pull", "--authfile", "/var/lib/kubelet/config.json")
+	if !podmanSupportsSigstore() {
+		pullArgs = append(pullArgs, "--signature-policy", "/etc/machine-config-daemon/policy-for-old-podman.json")
+	}
+	pullArgs = append(pullArgs, target)
+	if err := runCmdSync("systemd-run", pullArgs...); err != nil {
+		return err
+	}
+
+	policyPath, err := dn.createLayeredImportPolicy(target, tmpDir)
+	if err != nil {
+		return err
+	}
+
+	prepareScript := `set -eu
+target="$1"
+digest="$2"
+repo=/run/host/sysroot/ostree/repo
+mount -o remount,rw /run/host/sysroot
+ostree container image pull --ostree-digestfile="$digest" "$repo" "ostree-unverified-image:containers-storage:$target"
+`
+	prepareArgs := append([]string{}, systemdPodmanArgs...)
+	prepareArgs = append(prepareArgs,
+		"run", "--env-file", "/etc/mco/proxy.env", "--privileged", "--pid=host", "--net=host", "--rm",
+		"-v", "/:/run/host", "-v", "/var/lib/containers:/var/lib/containers", "-v", tmpDir+":/var/tmp", "-v", "/etc/containers:/etc/containers:ro",
+	)
+	// Mount the file after its parent directory so the temporary policy is
+	// visible only inside the import container, without changing the host policy.
+	prepareArgs = append(prepareArgs, layeredImportPolicyMountArgs(policyPath)...)
+	prepareArgs = append(prepareArgs, target, "sh", "-ec", prepareScript, "mco-layered-import", target, "/run/host"+digestPath)
+	if err := runCmdSync("systemd-run", prepareArgs...); err != nil {
+		return fmt.Errorf("failed to import complete layered image: %w", err)
+	}
+
+	refBytes, err := os.ReadFile(digestPath)
+	if err != nil {
+		return fmt.Errorf("failed to read imported OSTree commit: %w", err)
+	}
+	ref := strings.TrimSpace(string(refBytes))
+	if ref == "" {
+		return fmt.Errorf("imported layered image did not produce an OSTree commit")
+	}
+
+	if err := runRpmOstree(
+		"rebase", ref,
+		"--custom-origin-url", "pivot://"+target,
+		"--custom-origin-description", "Image imported via ostree container image pull",
+	); err != nil {
+		return fmt.Errorf("failed to rebase to imported layered image: %w", err)
+	}
+
+	_, staged, err := dn.NodeUpdaterClient.GetBootedAndStagedDeployment()
+	if err != nil {
+		return fmt.Errorf("failed to recheck layered deployment origin: %w", err)
+	}
+	if staged == nil || len(staged.CustomOrigin) == 0 || staged.CustomOrigin[0] != "pivot://"+target {
+		return fmt.Errorf("layered deployment did not retain target image origin")
+	}
+	return nil
+}
+
+// createLayeredImportPolicy returns a temporary policy file for the layered
+// import container when the host policy is restrictive for containers-storage.
+// An empty path means the existing policy already allows the import and should
+// be mounted unchanged.
+func (dn *Daemon) createLayeredImportPolicy(target, tmpDir string) (string, error) {
+	policyOriginalContent, err := os.ReadFile(imagePolicyFilePath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			klog.Warningf("No policy file found at %s. Skipping temporary layered import policy generation.", imagePolicyFilePath)
+			return "", nil
+		}
+		return "", fmt.Errorf("failed to read image policy %q for layered import: %w", imagePolicyFilePath, err)
+	}
+	return dn.createLayeredImportPolicyFromContent(target, tmpDir, policyOriginalContent)
+}
+
+func (dn *Daemon) createLayeredImportPolicyFromContent(target, tmpDir string, policyOriginalContent []byte) (string, error) {
+	policy, err := parseContainerStoragePolicy(policyOriginalContent)
+	if err != nil {
+		klog.Warningf("Failed to parse image policy %q for layered import. Skipping temporary policy patch: %v", imagePolicyFilePath, err)
+		return "", nil
+	}
+	if !containerStoragePolicyRequiresPatch(policy) {
+		klog.Infof("Image policy allows containers-storage by default; using the host policy for layered import")
+		return "", nil
+	}
+
+	if dn.podmanInterface == nil {
+		return "", fmt.Errorf("podman interface is required to create a containers-storage policy for layered import")
+	}
+	if dn.NodeUpdaterClient == nil {
+		return "", fmt.Errorf("node updater client is required to create a containers-storage policy for layered import")
+	}
+
+	podmanImageInfo, err := dn.podmanInterface.GetPodmanImageInfoByReference(target)
+	if err != nil {
+		return "", fmt.Errorf("failed to inspect pulled OS image %q for layered import policy: %w", target, err)
+	}
+	if podmanImageInfo == nil {
+		return "", fmt.Errorf("pulled OS image %q is not present in local container storage", target)
+	}
+
+	// The importer uses target in its containers-storage reference. Use that
+	// same reference in the policy key: tag references do not match RepoDigests.
+	policyKey, err := dn.NodeUpdaterClient.generateTransportPolicyKeyForReference(target, podmanImageInfo)
+	if err != nil {
+		return "", fmt.Errorf("failed to generate containers-storage policy key for layered import: %w", err)
+	}
+	policyContent, err := addContainerStoragePolicyException(policy, policyKey)
+	if err != nil {
+		return "", fmt.Errorf("failed to add containers-storage policy for layered import: %w", err)
+	}
+
+	policyPath := filepath.Join(tmpDir, "policy.json")
+	if err := writeFileAtomicallyWithDefaults(policyPath, policyContent); err != nil {
+		return "", fmt.Errorf("failed to write temporary layered import policy %q: %w", policyPath, err)
+	}
+	klog.Infof("Temporary containers-storage policy added for layered import image %s", policyKey)
+	return policyPath, nil
+}
+
+func layeredImportPolicyMountArgs(policyPath string) []string {
+	if policyPath == "" {
+		return nil
+	}
+	return []string{"-v", policyPath + ":" + imagePolicyFilePath + ":ro"}
+}
+
 // queueRevertKernelSwap undoes the layering of the RT kernel or kernel-64k hugepages
 func (dn *Daemon) queueRevertKernelSwap() error {
 	booted, _, err := dn.NodeUpdaterClient.GetBootedAndStagedDeployment()
@@ -2870,11 +3092,19 @@ func (dn *Daemon) updateLayeredOS(config *mcfgv1.MachineConfig) error {
 	if err != nil {
 		return err
 	}
+
 	// If the host isn't new enough to understand the new container model natively, run as a privileged container.
 	// See https://github.com/coreos/rpm-ostree/pull/3961 and https://issues.redhat.com/browse/MCO-356
-	if !newEnough {
-		logSystem("rpm-ostree is not new enough for layering; forcing an update via container")
-		return dn.InplaceUpdateViaNewContainer(newURL)
+	//
+	// If skopeo is < 1.22.2 on a multi-arch image, run as a privileged container which has updated skopeo.
+	// See https://redhat.atlassian.net/browse/OCPBUGS-83826 and https://redhat.atlassian.net/browse/OCPBUGS-81187
+	//
+	// If rpm-ostree is < 2023.5, it has a skopeo-proxy sandboxing bug when rebasing
+	// from containers-storage or registry sources; run as a privileged container instead.
+	// See https://redhat.atlassian.net/browse/OCPBUGS-86768 (temporary until 4.13/4.14 boot images are unsupported).
+	if !newEnough || !skopeoSupportsMultiArchSigstore(newURL) || !dn.NodeUpdaterClient.SupportsContainerStorageRebase() {
+		logSystem("rpm-ostree or skopeo is not new enough for layering; importing the complete image before rebasing")
+		return dn.InplaceUpdateViaLayeredContainer(newURL)
 	}
 
 	// Check to see if the new container image is already present.
@@ -3154,7 +3384,7 @@ func (dn *Daemon) reboot(rationale string) error {
 
 	// We'll only have a recorder if we're cluster driven
 	if dn.nodeWriter != nil {
-		dn.nodeWriter.Eventf(corev1.EventTypeNormal, "Reboot", "%s",  rationale)
+		dn.nodeWriter.Eventf(corev1.EventTypeNormal, "Reboot", "%s", rationale)
 	}
 	logSystem("initiating reboot: %s", rationale)
 
@@ -3203,9 +3433,8 @@ func (dn *CoreOSDaemon) applyLayeredOSChanges(mcDiff machineConfigDiff, oldConfi
 	// repo isn't there rpm-ostree will fail if there are layered packages.
 	// See https://redhat.atlassian.net/browse/OCPBUGS-2269
 	haveExtensions := len(oldConfig.Spec.Extensions) != 0 || len(newConfig.Spec.Extensions) != 0
-	haveKernelType :=
-		helpers.CanonicalizeKernelType(oldConfig.Spec.KernelType) != ctrlcommon.KernelTypeDefault ||
-			helpers.CanonicalizeKernelType(newConfig.Spec.KernelType) != ctrlcommon.KernelTypeDefault
+	haveKernelType := helpers.CanonicalizeKernelType(oldConfig.Spec.KernelType) != ctrlcommon.KernelTypeDefault ||
+		helpers.CanonicalizeKernelType(newConfig.Spec.KernelType) != ctrlcommon.KernelTypeDefault
 
 	var osExtensionsContentDir string
 	var err error
@@ -3317,6 +3546,39 @@ func (dn *CoreOSDaemon) applyLayeredOSChanges(mcDiff machineConfigDiff, oldConfi
 			if err := dn.queueRevertKernelSwap(); err != nil {
 				mcdPivotErr.Inc()
 				return err
+			}
+		}
+	}
+
+	// When reverting from OCL, we need to remove package requests before rebasing to stock RHCOS.
+	// These requests were carried over from when packages were layered before OCL, but they
+	// became inactive when the OCL image included them in the base. Now that we're reverting to
+	// stock RHCOS (which doesn't have these packages), the requests would try to layer the
+	// packages again, requiring RHEL repos which aren't available during rebase.
+	// We remove them here so the rebase succeeds, then re-apply them as extensions afterward.
+	if mcDiff.revertFromOCL {
+		status, err := dn.NodeUpdaterClient.Peel().QueryStatus()
+		if err != nil {
+			return fmt.Errorf("failed to query rpm-ostree status during OCL revert: %w", err)
+		}
+
+		bootedDeployment, err := status.GetBootedDeployment()
+		if err != nil {
+			return fmt.Errorf("failed to get booted deployment during OCL revert: %w", err)
+		}
+
+		// RequestedPackages are extension packages that were layered before OCL.
+		// On the OCL image, they're inactive (already in base), but we still need to remove
+		// them from the origin so the rebase to stock RHCOS doesn't try to layer them.
+		if len(bootedDeployment.RequestedPackages) > 0 {
+			klog.Infof("Removing %d package requests before OCL revert: %v", len(bootedDeployment.RequestedPackages), bootedDeployment.RequestedPackages)
+
+			// Remove layered packages from rpm-ostree origin using rpm-ostree uninstall
+			args := []string{"uninstall"}
+			args = append(args, bootedDeployment.RequestedPackages...)
+
+			if err := runRpmOstree(args...); err != nil {
+				return fmt.Errorf("failed to remove requested packages during OCL revert: %w", err)
 			}
 		}
 	}
@@ -3438,22 +3700,6 @@ func (dn *Daemon) disableRevertSystemdUnit() error {
 	}
 
 	return nil
-}
-
-// If the provided image is empty, then the OSImageURL value on the
-// MachineConfig should take precedence. Otherwise, if the provided image is
-// set, then it should take precedence over the OSImageURL value. This is only
-// used for OCL OS updates and should not be used for anything else.
-func canonicalizeMachineConfigImage(img string, mc *mcfgv1.MachineConfig) *mcfgv1.MachineConfig {
-	copied := mc.DeepCopy()
-
-	if img == "" {
-		return copied
-	}
-
-	copied.Spec.OSImageURL = img
-
-	return copied
 }
 
 // reportMachineNodeDegradeStatus Given the final error, and the used pool, of a node update the

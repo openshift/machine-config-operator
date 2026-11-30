@@ -16,7 +16,7 @@ import (
 
 	"github.com/containers/image/v5/docker"
 	"github.com/containers/image/v5/types"
-	ign3types "github.com/coreos/ignition/v2/config/v3_5/types"
+	ign3types "github.com/coreos/ignition/v2/config/v3_6/types"
 	"github.com/distribution/reference"
 	imagev1 "github.com/openshift/api/image/v1"
 	mcfgv1 "github.com/openshift/api/machineconfiguration/v1"
@@ -926,6 +926,30 @@ func NewMachineConfig(name, pool string) *mcfgv1.MachineConfig {
 func NewMachineConfigTriggersImageRebuild(name, pool string, exts []string) *mcfgv1.MachineConfig {
 	mc := NewMachineConfig(name, pool)
 	mc.Spec.Extensions = append(mc.Spec.Extensions, exts...)
+	return mc
+}
+
+// NewMachineConfigWithStorageSections returns a MC that includes storage.disks
+// and storage.filesystems sections. These are install-time-only sections that
+// the MCD cannot reconcile at runtime. This is useful for testing the OCL
+// revert path with irreconcilable storage sections present in the rendered config.
+func NewMachineConfigWithStorageSections(name, pool string) *mcfgv1.MachineConfig {
+	mc := NewMachineConfig(name, pool)
+
+	ignCfg, err := ctrlcommon.ParseAndConvertConfig(mc.Spec.Config.Raw)
+	if err != nil {
+		panic(fmt.Sprintf("failed to parse Ignition config: %v", err))
+	}
+
+	ignCfg.Storage.Disks = []ign3types.Disk{
+		{Device: "/dev/test-ocl-revert"},
+	}
+	format := "xfs"
+	ignCfg.Storage.Filesystems = []ign3types.Filesystem{
+		{Device: "/dev/test-ocl-revert-part1", Path: helpers.StrToPtr("/var/lib/test-ocl-revert"), Format: &format},
+	}
+
+	mc.Spec.Config.Raw = helpers.MarshalOrDie(ignCfg)
 	return mc
 }
 

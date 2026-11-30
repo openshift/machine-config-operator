@@ -20,7 +20,7 @@ import (
 	"github.com/containers/image/v5/docker/reference"
 	"github.com/containers/image/v5/pkg/sysregistriesv2"
 	"github.com/containers/image/v5/types"
-	ign3types "github.com/coreos/ignition/v2/config/v3_5/types"
+	ign3types "github.com/coreos/ignition/v2/config/v3_6/types"
 	"github.com/golang/groupcache/lru"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -51,7 +51,6 @@ import (
 
 const (
 	// cri gRPC connection parameters taken from kubelet
-	criPrefetchInterval             = 30 * time.Second
 	defaultPrefetchWorkers          = 5
 	defaultControlPlaneWorkers      = 1
 	defaultPrefetchThrottleDuration = 1 * time.Second
@@ -66,9 +65,6 @@ const (
 
 	// controller configuration
 	maxRetriesController = 15
-
-	// mcn looks for conditions with this prefix if seen will degrade the pool
-	degradeMessagePrefix = "Error:"
 )
 
 var (
@@ -302,6 +298,10 @@ func (p *PinnedImageSetManager) syncMachineConfigPool(ctx context.Context, pool 
 	for _, ref := range pool.Spec.PinnedImageSets {
 		imageSet, err := p.imageSetLister.Get(ref.Name)
 		if err != nil {
+			if apierrors.IsNotFound(err) {
+				klog.Warningf("PinnedImageSet %q not found, skipping", ref.Name)
+				continue
+			}
 			return fmt.Errorf("failed to get PinnedImageSet %q: %w", ref.Name, err)
 		}
 		klog.Infof("Reconciling pinned image set: %s: generation: %d", ref.Name, imageSet.GetGeneration())
@@ -906,7 +906,8 @@ func (p *PinnedImageSetManager) deletePinnedImageSet(obj interface{}) {
 // getNodeWithRetry gets the node with retries. This avoids some races when the local node
 // is new but not found during startup.
 func (p *PinnedImageSetManager) getNodeWithRetry(nodeName string) (*corev1.Node,
-	error) {
+	error,
+) {
 	var node *corev1.Node
 	err := wait.ExponentialBackoff(p.backoff, func() (bool, error) {
 		var err error
@@ -1483,7 +1484,6 @@ func (r *registryAuth) getAuthConfigForImage(image string) (*runtimeapi.AuthConf
 	// check for auth of the image's domain
 	if auth := r.getAuth(reference.Domain(parsed)); auth != nil {
 		return auth, nil
-
 	}
 
 	// public image or no auth found

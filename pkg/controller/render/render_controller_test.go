@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/clarketm/json"
-	ign3types "github.com/coreos/ignition/v2/config/v3_5/types"
+	ign3types "github.com/coreos/ignition/v2/config/v3_6/types"
 	apicfgv1 "github.com/openshift/api/config/v1"
 	configv1 "github.com/openshift/api/config/v1"
 	mcopfake "github.com/openshift/client-go/operator/clientset/versioned/fake"
@@ -34,8 +34,8 @@ import (
 	informers "github.com/openshift/client-go/machineconfiguration/informers/externalversions"
 	mcfglistersv1 "github.com/openshift/client-go/machineconfiguration/listers/machineconfiguration/v1"
 	ctrlcommon "github.com/openshift/machine-config-operator/pkg/controller/common"
-	"github.com/openshift/machine-config-operator/pkg/osimagestream"
 	daemonconsts "github.com/openshift/machine-config-operator/pkg/daemon/constants"
+	"github.com/openshift/machine-config-operator/pkg/osimagestream"
 	"github.com/openshift/machine-config-operator/pkg/version"
 	"github.com/openshift/machine-config-operator/test/helpers"
 )
@@ -51,11 +51,12 @@ type fixture struct {
 	client  *fake.Clientset
 	oclient *mcopfake.Clientset
 
-	mcpLister []*mcfgv1.MachineConfigPool
-	mcLister  []*mcfgv1.MachineConfig
-	ccLister  []*mcfgv1.ControllerConfig
-	crcLister []*mcfgv1.ContainerRuntimeConfig
-	mckLister []*mcfgv1.KubeletConfig
+	mcpLister           []*mcfgv1.MachineConfigPool
+	mcLister            []*mcfgv1.MachineConfig
+	ccLister            []*mcfgv1.ControllerConfig
+	crcLister           []*mcfgv1.ContainerRuntimeConfig
+	mckLister           []*mcfgv1.KubeletConfig
+	osImageStreamLister []*mcfgv1.OSImageStream
 
 	actions []core.Action
 
@@ -98,9 +99,15 @@ func (f *fixture) newController() *Controller {
 	c.eventRecorder = ctrlcommon.NamespacedEventRecorder(&record.FakeRecorder{})
 
 	stopCh := make(chan struct{})
-	defer close(stopCh)
 	i.Start(stopCh)
 	i.WaitForCacheSync(stopCh)
+	// WaitForCacheSync only waits for the informer stores to sync; the initial
+	// add notifications are delivered to the event handlers asynchronously.
+	// Stop the informers and wait for their handler goroutines to exit so that
+	// late events cannot race with tests that replace callbacks such as
+	// enqueueMachineConfigPool.
+	close(stopCh)
+	i.Shutdown()
 
 	for _, c := range f.ccLister {
 		i.Machineconfiguration().V1().ControllerConfigs().Informer().GetIndexer().Add(c)
@@ -124,15 +131,15 @@ func (f *fixture) newController() *Controller {
 		i.Machineconfiguration().V1().KubeletConfigs().Informer().GetIndexer().Add(m)
 	}
 
+	for _, ois := range f.osImageStreamLister {
+		i.Machineconfiguration().V1().OSImageStreams().Informer().GetIndexer().Add(ois)
+	}
+
 	return c
 }
 
 func (f *fixture) run(mcpname string) {
 	f.runController(mcpname, false)
-}
-
-func (f *fixture) runExpectError(mcpname string) {
-	f.runController(mcpname, true)
 }
 
 func (f *fixture) runController(mcpname string, expectError bool) {
@@ -238,24 +245,12 @@ func (f *fixture) expectCreateMachineConfigAction(config *mcfgv1.MachineConfig) 
 	f.actions = append(f.actions, core.NewRootCreateAction(schema.GroupVersionResource{Resource: "machineconfigs"}, config))
 }
 
-func (f *fixture) expectPatchMachineConfigAction(config *mcfgv1.MachineConfig, patch []byte) {
-	f.actions = append(f.actions, core.NewRootPatchAction(schema.GroupVersionResource{Resource: "machineconfigs"}, config.Name, types.MergePatchType, patch))
-}
-
 func (f *fixture) expectUpdateMachineConfigAction(config *mcfgv1.MachineConfig) {
 	f.actions = append(f.actions, core.NewRootUpdateAction(schema.GroupVersionResource{Resource: "machineconfigs"}, config))
 }
 
 func (f *fixture) expectUpdateMachineConfigPool(pool *mcfgv1.MachineConfigPool) {
 	f.actions = append(f.actions, core.NewRootUpdateAction(schema.GroupVersionResource{Resource: "machineconfigpools"}, pool))
-}
-
-func (f *fixture) expectUpdateMachineConfigPoolSpec(pool *mcfgv1.MachineConfigPool) {
-	f.actions = append(f.actions, core.NewRootUpdateSubresourceAction(schema.GroupVersionResource{Resource: "machineconfigpools"}, "spec", pool))
-}
-
-func (f *fixture) expectUpdateMachineConfigPoolStatus(pool *mcfgv1.MachineConfigPool) {
-	f.actions = append(f.actions, core.NewRootUpdateSubresourceAction(schema.GroupVersionResource{Resource: "machineconfigpools"}, "status", pool))
 }
 
 func newControllerConfig(name string) *mcfgv1.ControllerConfig {
@@ -344,15 +339,15 @@ func TestIgnValidationGenerateRenderedMachineConfig(t *testing.T) {
 	cc := newControllerConfig(ctrlcommon.ControllerConfigName)
 
 	_, err := generateRenderedMachineConfig(mcp, mcs, cc, nil)
-	require.Nil(t, err)
+	require.NoError(t, err)
 
 	// verify that an invalid ignition config (here a config with content and an empty version,
 	// will fail validation
 	ignCfg, err := ctrlcommon.ParseAndConvertConfig(mcs[1].Spec.Config.Raw)
-	require.Nil(t, err)
+	require.NoError(t, err)
 	ignCfg.Ignition.Version = ""
 	rawIgnCfg, err := json.Marshal(ignCfg)
-	require.Nil(t, err)
+	require.NoError(t, err)
 	mcs[1].Spec.Config.Raw = rawIgnCfg
 
 	_, err = generateRenderedMachineConfig(mcp, mcs, cc, nil)
@@ -361,12 +356,11 @@ func TestIgnValidationGenerateRenderedMachineConfig(t *testing.T) {
 	// verify that a machine config with no ignition content will not fail validation
 	emptyIgnCfg := ctrlcommon.NewIgnConfig()
 	rawEmptyIgnCfg, err := json.Marshal(emptyIgnCfg)
-	require.Nil(t, err)
+	require.NoError(t, err)
 	mcs[1].Spec.Config.Raw = rawEmptyIgnCfg
 	mcs[1].Spec.KernelArguments = append(mcs[1].Spec.KernelArguments, "test1")
 	_, err = generateRenderedMachineConfig(mcp, mcs, cc, nil)
-	require.Nil(t, err)
-
+	require.NoError(t, err)
 }
 
 func TestUpdatesGeneratedMachineConfig(t *testing.T) {
@@ -479,7 +473,7 @@ func TestVersionSkew(t *testing.T) {
 	// Now the same thing without overriding the version
 	cc = newControllerConfig(ctrlcommon.ControllerConfigName)
 	gmc, err := generateRenderedMachineConfig(mcp, mcs, cc, nil)
-	require.Nil(t, err)
+	require.NoError(t, err)
 	require.NotNil(t, gmc)
 }
 
@@ -499,7 +493,7 @@ func TestGenerateRenderedConfigOnLatestControllerVersionOnly(t *testing.T) {
 		helpers.NewMachineConfigWithAnnotation("99-user-conf", map[string]string{"node-role/master": ""}, map[string]string{ctrlcommon.GeneratedByControllerVersionAnnotationKey: ""}, "user-data", []ign3types.File{}),
 	}
 	_, err = generateRenderedMachineConfig(mcp, mcs, cc, nil)
-	require.Nil(t, err)
+	require.NoError(t, err)
 }
 
 func TestDoNothing(t *testing.T) {
@@ -1030,7 +1024,7 @@ func TestValidateNoRuncOnRHEL10(t *testing.T) {
 		{
 			name: "runc on RHEL 10 should error",
 			mc: helpers.NewMachineConfig("rendered-worker", nil, "", []ign3types.File{
-				helpers.CreateEncodedIgn3File("/etc/crio/crio.conf.d/00-default", makeCRIODropIn("runc"), 0644),
+				helpers.CreateEncodedIgn3File("/etc/crio/crio.conf.d/00-default", makeCRIODropIn("runc"), 0o644),
 			}),
 			osImageStreamSet: &mcfgv1.OSImageStreamSet{Name: "rhel-10"},
 			expectError:      true,
@@ -1038,7 +1032,7 @@ func TestValidateNoRuncOnRHEL10(t *testing.T) {
 		{
 			name: "crun on RHEL 10 should succeed",
 			mc: helpers.NewMachineConfig("rendered-worker", nil, "", []ign3types.File{
-				helpers.CreateEncodedIgn3File("/etc/crio/crio.conf.d/00-default", makeCRIODropIn("crun"), 0644),
+				helpers.CreateEncodedIgn3File("/etc/crio/crio.conf.d/00-default", makeCRIODropIn("crun"), 0o644),
 			}),
 			osImageStreamSet: &mcfgv1.OSImageStreamSet{Name: "rhel-10"},
 			expectError:      false,
@@ -1046,7 +1040,7 @@ func TestValidateNoRuncOnRHEL10(t *testing.T) {
 		{
 			name: "runc on RHEL 9 should succeed",
 			mc: helpers.NewMachineConfig("rendered-worker", nil, "", []ign3types.File{
-				helpers.CreateEncodedIgn3File("/etc/crio/crio.conf.d/00-default", makeCRIODropIn("runc"), 0644),
+				helpers.CreateEncodedIgn3File("/etc/crio/crio.conf.d/00-default", makeCRIODropIn("runc"), 0o644),
 			}),
 			osImageStreamSet: &mcfgv1.OSImageStreamSet{Name: "rhel-9"},
 			expectError:      false,
@@ -1054,7 +1048,7 @@ func TestValidateNoRuncOnRHEL10(t *testing.T) {
 		{
 			name: "runc with nil OSImageStreamSet should succeed",
 			mc: helpers.NewMachineConfig("rendered-worker", nil, "", []ign3types.File{
-				helpers.CreateEncodedIgn3File("/etc/crio/crio.conf.d/00-default", makeCRIODropIn("runc"), 0644),
+				helpers.CreateEncodedIgn3File("/etc/crio/crio.conf.d/00-default", makeCRIODropIn("runc"), 0o644),
 			}),
 			osImageStreamSet: nil,
 			expectError:      false,
@@ -1062,7 +1056,7 @@ func TestValidateNoRuncOnRHEL10(t *testing.T) {
 		{
 			name: "runc on CentOS 10 should error",
 			mc: helpers.NewMachineConfig("rendered-worker", nil, "", []ign3types.File{
-				helpers.CreateEncodedIgn3File("/etc/crio/crio.conf.d/00-default", makeCRIODropIn("runc"), 0644),
+				helpers.CreateEncodedIgn3File("/etc/crio/crio.conf.d/00-default", makeCRIODropIn("runc"), 0o644),
 			}),
 			osImageStreamSet: &mcfgv1.OSImageStreamSet{Name: "centos-10"},
 			expectError:      true,
@@ -1076,8 +1070,8 @@ func TestValidateNoRuncOnRHEL10(t *testing.T) {
 		{
 			name: "runc overridden by crun on RHEL 10 should succeed",
 			mc: helpers.NewMachineConfig("rendered-worker", nil, "", []ign3types.File{
-				helpers.CreateEncodedIgn3File("/etc/crio/crio.conf.d/00-default", makeCRIODropIn("runc"), 0644),
-				helpers.CreateEncodedIgn3File("/etc/crio/crio.conf.d/01-ctrcfg", makeCRIODropIn("crun"), 0644),
+				helpers.CreateEncodedIgn3File("/etc/crio/crio.conf.d/00-default", makeCRIODropIn("runc"), 0o644),
+				helpers.CreateEncodedIgn3File("/etc/crio/crio.conf.d/01-ctrcfg", makeCRIODropIn("crun"), 0o644),
 			}),
 			osImageStreamSet: &mcfgv1.OSImageStreamSet{Name: "rhel-10"},
 			expectError:      false,
@@ -1113,7 +1107,7 @@ func TestValidateNoRuncOnRHEL10FromOSImageURL(t *testing.T) {
 
 	runcMC := func(osImageURL string) *mcfgv1.MachineConfig {
 		mc := helpers.NewMachineConfig("rendered-worker", nil, "", []ign3types.File{
-			helpers.CreateEncodedIgn3File("/etc/crio/crio.conf.d/00-default", makeCRIODropIn("runc"), 0644),
+			helpers.CreateEncodedIgn3File("/etc/crio/crio.conf.d/00-default", makeCRIODropIn("runc"), 0o644),
 		})
 		mc.Spec.OSImageURL = osImageURL
 		return mc
@@ -1121,7 +1115,7 @@ func TestValidateNoRuncOnRHEL10FromOSImageURL(t *testing.T) {
 
 	crunMC := func(osImageURL string) *mcfgv1.MachineConfig {
 		mc := helpers.NewMachineConfig("rendered-worker", nil, "", []ign3types.File{
-			helpers.CreateEncodedIgn3File("/etc/crio/crio.conf.d/00-default", makeCRIODropIn("crun"), 0644),
+			helpers.CreateEncodedIgn3File("/etc/crio/crio.conf.d/00-default", makeCRIODropIn("crun"), 0o644),
 		})
 		mc.Spec.OSImageURL = osImageURL
 		return mc
@@ -1185,8 +1179,8 @@ func TestValidateNoRuncOnRHEL10FromOSImageURL(t *testing.T) {
 			name: "runc overridden by crun on RHEL 10 image should succeed",
 			mc: func() *mcfgv1.MachineConfig {
 				mc := helpers.NewMachineConfig("rendered-worker", nil, "", []ign3types.File{
-					helpers.CreateEncodedIgn3File("/etc/crio/crio.conf.d/00-default", makeCRIODropIn("runc"), 0644),
-					helpers.CreateEncodedIgn3File("/etc/crio/crio.conf.d/01-ctrcfg", makeCRIODropIn("crun"), 0644),
+					helpers.CreateEncodedIgn3File("/etc/crio/crio.conf.d/00-default", makeCRIODropIn("runc"), 0o644),
+					helpers.CreateEncodedIgn3File("/etc/crio/crio.conf.d/01-ctrcfg", makeCRIODropIn("crun"), 0o644),
 				})
 				mc.Spec.OSImageURL = "quay.io/openshift/rhcos@sha256:abc"
 				return mc
@@ -1227,7 +1221,7 @@ func TestRunBootstrapBlocksRuncOnRHEL10(t *testing.T) {
 		"",
 		[]ign3types.File{
 			helpers.CreateEncodedIgn3File("/etc/crio/crio.conf.d/99-runc",
-				makeCRIODropIn("runc"), 0644),
+				makeCRIODropIn("runc"), 0o644),
 		})
 
 	cc := newControllerConfig(ctrlcommon.ControllerConfigName)
@@ -1256,4 +1250,162 @@ func TestRunBootstrapBlocksRuncOnRHEL10(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "runc")
 	assert.Contains(t, err.Error(), "not available")
+}
+
+func TestValidateNoOSStreamDowngrade(t *testing.T) {
+	tests := []struct {
+		name            string
+		pool            *mcfgv1.MachineConfigPool
+		workerPool      *mcfgv1.MachineConfigPool
+		osImageStream   *mcfgv1.OSImageStream
+		wantErr         bool
+		wantErrContains string
+	}{
+		{
+			name: "downgrade rhel-10 to rhel-9 returns error",
+			pool: func() *mcfgv1.MachineConfigPool {
+				p := helpers.NewMachineConfigPool("worker", helpers.WorkerSelector, nil, "")
+				p.Spec.OSImageStream.Name = "rhel-9"
+				p.Status.OSImageStream.Name = "rhel-10"
+				return p
+			}(),
+			wantErr:         true,
+			wantErrContains: "cannot be downgraded",
+		},
+		{
+			name: "upgrade rhel-9 to rhel-10 is allowed",
+			pool: func() *mcfgv1.MachineConfigPool {
+				p := helpers.NewMachineConfigPool("worker", helpers.WorkerSelector, nil, "")
+				p.Spec.OSImageStream.Name = "rhel-10"
+				p.Status.OSImageStream.Name = "rhel-9"
+				return p
+			}(),
+			wantErr: false,
+		},
+		{
+			name: "same stream is allowed",
+			pool: func() *mcfgv1.MachineConfigPool {
+				p := helpers.NewMachineConfigPool("worker", helpers.WorkerSelector, nil, "")
+				p.Spec.OSImageStream.Name = "rhel-10"
+				p.Status.OSImageStream.Name = "rhel-10"
+				return p
+			}(),
+			wantErr: false,
+		},
+		{
+			name: "custom pool uses worker status when own status is empty",
+			pool: func() *mcfgv1.MachineConfigPool {
+				p := helpers.NewMachineConfigPool("infra", helpers.InfraSelector, nil, "")
+				p.Spec.OSImageStream.Name = "rhel-9"
+				return p
+			}(),
+			workerPool: func() *mcfgv1.MachineConfigPool {
+				p := helpers.NewMachineConfigPool("worker", helpers.WorkerSelector, nil, "")
+				p.Status.OSImageStream.Name = "rhel-10"
+				return p
+			}(),
+			wantErr:         true,
+			wantErrContains: "cannot be downgraded",
+		},
+		{
+			name: "custom pool uses worker spec when worker status is empty (mid-update)",
+			pool: func() *mcfgv1.MachineConfigPool {
+				p := helpers.NewMachineConfigPool("infra", helpers.InfraSelector, nil, "")
+				p.Spec.OSImageStream.Name = "rhel-9"
+				return p
+			}(),
+			workerPool: func() *mcfgv1.MachineConfigPool {
+				p := helpers.NewMachineConfigPool("worker", helpers.WorkerSelector, nil, "")
+				p.Spec.OSImageStream.Name = "rhel-10"
+				// status is empty — simulates worker mid-update where status is cleared
+				return p
+			}(),
+			wantErr:         true,
+			wantErrContains: "cannot be downgraded",
+		},
+		{
+			name: "custom pool uses cluster defaultStream when worker has no spec and no status (mid-update)",
+			pool: func() *mcfgv1.MachineConfigPool {
+				p := helpers.NewMachineConfigPool("infra", helpers.InfraSelector, nil, "")
+				p.Spec.OSImageStream.Name = "rhel-9"
+				return p
+			}(),
+			workerPool: helpers.NewMachineConfigPool("worker", helpers.WorkerSelector, nil, ""),
+			// worker has no explicit spec and no status — inherits cluster default
+			osImageStream: &mcfgv1.OSImageStream{
+				ObjectMeta: metav1.ObjectMeta{Name: ctrlcommon.ClusterInstanceNameOSImageStream},
+				Status: mcfgv1.OSImageStreamStatus{
+					DefaultStream: "rhel-10",
+				},
+			},
+			wantErr:         true,
+			wantErrContains: "cannot be downgraded",
+		},
+		{
+			name: "centos-10 to rhel-9 is blocked",
+			pool: func() *mcfgv1.MachineConfigPool {
+				p := helpers.NewMachineConfigPool("worker", helpers.WorkerSelector, nil, "")
+				p.Spec.OSImageStream.Name = "rhel-9"
+				p.Status.OSImageStream.Name = "centos-10"
+				return p
+			}(),
+			wantErr:         true,
+			wantErrContains: "cannot be downgraded",
+		},
+		{
+			name: "removing explicit rhel-10 spec on cluster defaulting to rhel-9 is blocked",
+			pool: func() *mcfgv1.MachineConfigPool {
+				p := helpers.NewMachineConfigPool("worker", helpers.WorkerSelector, nil, "")
+				// spec.osImageStream.name removed — getOSImageStreamNameForPool returns ""
+				p.Status.OSImageStream.Name = "rhel-10"
+				return p
+			}(),
+			osImageStream: &mcfgv1.OSImageStream{
+				ObjectMeta: metav1.ObjectMeta{Name: ctrlcommon.ClusterInstanceNameOSImageStream},
+				Status: mcfgv1.OSImageStreamStatus{
+					DefaultStream: "rhel-9",
+				},
+			},
+			wantErr:         true,
+			wantErrContains: "cannot be downgraded",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(t)
+
+			f.fgHandler = ctrlcommon.NewFeatureGatesHardcodedHandler(
+				[]apicfgv1.FeatureGateName{features.FeatureGateOSStreams},
+				[]apicfgv1.FeatureGateName{},
+			)
+
+			if tt.workerPool != nil {
+				f.mcpLister = append(f.mcpLister, tt.workerPool)
+				f.objects = append(f.objects, tt.workerPool)
+			}
+
+			osis := tt.osImageStream
+			if osis == nil {
+				osis = &mcfgv1.OSImageStream{
+					ObjectMeta: metav1.ObjectMeta{Name: ctrlcommon.ClusterInstanceNameOSImageStream},
+					Status:     mcfgv1.OSImageStreamStatus{DefaultStream: "rhel-10"},
+				}
+			}
+			f.osImageStreamLister = append(f.osImageStreamLister, osis)
+			f.objects = append(f.objects, osis)
+
+			c := f.newController()
+
+			err := c.validateNoOSStreamDowngrade(tt.pool)
+			if tt.wantErr {
+				require.Error(t, err)
+				if tt.wantErrContains != "" {
+					assert.Contains(t, err.Error(), tt.wantErrContains)
+				}
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
 }

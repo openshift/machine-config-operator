@@ -11,7 +11,7 @@ import (
 
 	"github.com/clarketm/json"
 	signature "github.com/containers/image/v5/signature"
-	ign3types "github.com/coreos/ignition/v2/config/v3_5/types"
+	ign3types "github.com/coreos/ignition/v2/config/v3_6/types"
 	apicfgv1 "github.com/openshift/api/config/v1"
 	features "github.com/openshift/api/features"
 	apioperatorsv1alpha1 "github.com/openshift/api/operator/v1alpha1"
@@ -67,10 +67,8 @@ const (
 	genericCredProviderConfigPath = "/etc/kubernetes/credential-providers/generic-credential-provider.yaml"
 )
 
-var (
-	// controllerKind contains the schema.GroupVersionKind for this controller type.
-	controllerKind = mcfgv1.SchemeGroupVersion.WithKind("ContainerRuntimeConfig")
-)
+// controllerKind contains the schema.GroupVersionKind for this controller type.
+var controllerKind = mcfgv1.SchemeGroupVersion.WithKind("ContainerRuntimeConfig")
 
 var updateBackoff = wait.Backoff{
 	Steps:    5,
@@ -239,13 +237,13 @@ func (ctrl *Controller) Run(ctx context.Context, workers int) {
 	defer ctrl.queue.ShutDown()
 	defer ctrl.imgQueue.ShutDown()
 	defer ctrl.criocpQueue.ShutDown()
-	listerCaches := []cache.InformerSynced{ctrl.mcpListerSynced, ctrl.mccrListerSynced, ctrl.ccListerSynced,
-		ctrl.imgListerSynced, ctrl.icspListerSynced, ctrl.idmsListerSynced, ctrl.itmsListerSynced, ctrl.clusterVersionListerSynced}
-
-	if ctrl.sigstoreAPIEnabled() {
-		ctrl.addImagePolicyObservers()
-		klog.Info("addded image policy observers with sigstore featuregate enabled")
+	listerCaches := []cache.InformerSynced{
+		ctrl.mcpListerSynced, ctrl.mccrListerSynced, ctrl.ccListerSynced,
+		ctrl.imgListerSynced, ctrl.icspListerSynced, ctrl.idmsListerSynced, ctrl.itmsListerSynced, ctrl.clusterVersionListerSynced,
 	}
+
+	ctrl.addImagePolicyObservers()
+	klog.Info("added image policy observers")
 
 	if ctrl.criocpEnabled() {
 		ctrl.addCRIOCPObservers()
@@ -408,10 +406,6 @@ func (ctrl *Controller) imagePolicyDeleted(_ interface{}) {
 	ctrl.imgQueue.Add("openshift-config")
 }
 
-func (ctrl *Controller) sigstoreAPIEnabled() bool {
-	return ctrl.fgHandler.Enabled(features.FeatureGateSigstoreImageVerification)
-}
-
 func (ctrl *Controller) additionalStorageConfigEnabled() bool {
 	return ctrl.fgHandler.Enabled(features.FeatureGateAdditionalStorageConfig)
 }
@@ -476,15 +470,6 @@ func (ctrl *Controller) enqueue(cfg *mcfgv1.ContainerRuntimeConfig) {
 		return
 	}
 	ctrl.queue.Add(key)
-}
-
-func (ctrl *Controller) enqueueRateLimited(cfg *mcfgv1.ContainerRuntimeConfig) {
-	key, err := cache.DeletionHandlingMetaNamespaceKeyFunc(cfg)
-	if err != nil {
-		utilruntime.HandleError(fmt.Errorf("couldn't get key for object %#v: %w", cfg, err))
-		return
-	}
-	ctrl.queue.AddRateLimited(key)
 }
 
 // worker runs a worker thread that just dequeues items, processes them, and marks them done.
@@ -563,10 +548,11 @@ func (ctrl *Controller) handleQueueErr(queue workqueue.TypedRateLimitingInterfac
 }
 
 // generateOriginalContainerRuntimeConfigs returns rendered default storage, registries and policy config files
-func generateOriginalContainerRuntimeConfigs(templateDir string, cc *mcfgv1.ControllerConfig, role string) (*ign3types.File, *ign3types.File, *ign3types.File, error) {
+func generateOriginalContainerRuntimeConfigs(templateDir string, cc *mcfgv1.ControllerConfig, role string, fgHandler ctrlcommon.FeatureGatesHandler) (*ign3types.File, *ign3types.File, *ign3types.File, error) {
 	// Render the default templates
 	rc := &mtmpl.RenderConfig{
 		ControllerConfigSpec: &cc.Spec,
+		FeatureGates:         fgHandler,
 	}
 	generatedConfigs, err := mtmpl.GenerateMachineConfigsForRole(rc, role, templateDir)
 	if err != nil {
@@ -609,11 +595,11 @@ func generateOriginalContainerRuntimeConfigs(templateDir string, cc *mcfgv1.Cont
 	return gmcStorageConfig, gmcRegistriesConfig, gmcPolicyJSON, nil
 }
 
-func generateOriginalCredentialProviderConfig(templateDir string, cc *mcfgv1.ControllerConfig, role string) (*ign3types.File, string, error) {
-
+func generateOriginalCredentialProviderConfig(templateDir string, cc *mcfgv1.ControllerConfig, role string, fgHandler ctrlcommon.FeatureGatesHandler) (*ign3types.File, string, error) {
 	// Render the default templates
 	rc := &mtmpl.RenderConfig{
 		ControllerConfigSpec: &cc.Spec,
+		FeatureGates:         fgHandler,
 	}
 	generatedConfigs, err := mtmpl.GenerateMachineConfigsForRole(rc, role, templateDir)
 	if err != nil {
@@ -658,7 +644,7 @@ func generateOriginalCredentialProviderConfig(templateDir string, cc *mcfgv1.Con
 
 func (ctrl *Controller) syncStatusOnly(cfg *mcfgv1.ContainerRuntimeConfig, err error, args ...interface{}) error {
 	statusUpdateErr := retry.RetryOnConflict(updateBackoff, func() error {
-		newcfg, getErr := ctrl.mccrLister.Get(cfg.Name)
+		newcfg, getErr := ctrl.client.MachineconfigurationV1().ContainerRuntimeConfigs().Get(context.TODO(), cfg.Name, metav1.GetOptions{})
 		if getErr != nil {
 			return getErr
 		}
@@ -676,14 +662,25 @@ func (ctrl *Controller) syncStatusOnly(cfg *mcfgv1.ContainerRuntimeConfig, err e
 		} else if newcfg.Status.Conditions[len(newcfg.Status.Conditions)-1].Message == newStatusCondition.Message {
 			newcfg.Status.Conditions[len(newcfg.Status.Conditions)-1] = newStatusCondition
 		}
+		// Keep at most three conditions to avoid an unbounded list. Copy into a
+		// freshly allocated slice rather than reslicing in place, so the discarded
+		// conditions' backing array can be garbage collected instead of lingering
+		// in memory (e.g. in the informer cache).
+		const statusLimit = 3
+		if len(newcfg.Status.Conditions) > statusLimit {
+			trimmed := make([]mcfgv1.ContainerRuntimeConfigCondition, statusLimit)
+			copy(trimmed, newcfg.Status.Conditions[len(newcfg.Status.Conditions)-statusLimit:])
+			newcfg.Status.Conditions = trimmed
+		}
 		_, updateErr := ctrl.client.MachineconfigurationV1().ContainerRuntimeConfigs().UpdateStatus(context.TODO(), newcfg, metav1.UpdateOptions{})
 		return updateErr
 	})
-	// If an error occurred in updating the status just log it
 	if statusUpdateErr != nil {
 		klog.Warningf("error updating container runtime config status: %v", statusUpdateErr)
+		if err == nil {
+			return statusUpdateErr
+		}
 	}
-	// Want to return the actual error received from the sync function
 	return err
 }
 
@@ -765,6 +762,7 @@ func (ctrl *Controller) syncContainerRuntimeConfig(key string) error {
 		return ctrl.syncStatusOnly(cfg, err)
 	}
 
+	gomaxprocsInjectionEnabled := ctrl.fgHandler.Enabled(features.FeatureGateGomaxprocsInjection)
 	for _, pool := range mcpPools {
 		role := pool.Name
 		// Get MachineConfig
@@ -782,11 +780,11 @@ func (ctrl *Controller) syncContainerRuntimeConfig(key string) error {
 			// But we still need to compare the generated controller version because during an upgrade we need a new one
 			mcCtrlVersion := mc.Annotations[ctrlcommon.GeneratedByControllerVersionAnnotationKey]
 			if mcCtrlVersion == version.Hash {
-				return nil
+				continue
 			}
 		}
 		// Generate the original ContainerRuntimeConfig
-		originalStorageIgn, _, _, err := generateOriginalContainerRuntimeConfigs(ctrl.templatesDir, controllerConfig, role)
+		originalStorageIgn, _, _, err := generateOriginalContainerRuntimeConfigs(ctrl.templatesDir, controllerConfig, role, ctrl.fgHandler)
 		if err != nil {
 			return ctrl.syncStatusOnly(cfg, err, "could not generate origin ContainerRuntime Configs: %v", err)
 		}
@@ -808,8 +806,8 @@ func (ctrl *Controller) syncContainerRuntimeConfig(key string) error {
 		}
 
 		// Create the cri-o drop-in files
-		if needsCRIODropinUpdate(ctrcfg, additionalStorageEnabled) {
-			crioFileConfigs := createCRIODropinFiles(cfg, additionalStorageEnabled)
+		if needsCRIODropinUpdate(ctrcfg, additionalStorageEnabled, gomaxprocsInjectionEnabled) {
+			crioFileConfigs := createCRIODropinFiles(cfg, additionalStorageEnabled, gomaxprocsInjectionEnabled)
 			configFileList = append(configFileList, crioFileConfigs...)
 		}
 
@@ -902,7 +900,6 @@ func (ctrl *Controller) cleanUpDuplicatedMC() error {
 			if err := ctrl.client.MachineconfigurationV1().MachineConfigs().Delete(context.TODO(), mc.Name, metav1.DeleteOptions{}); err != nil && !errors.IsNotFound(err) {
 				return fmt.Errorf("error deleting degraded containerruntime machine config %s: %w", mc.Name, err)
 			}
-
 		}
 	}
 	return nil
@@ -988,7 +985,7 @@ func (ctrl *Controller) syncImageConfig(key string) error {
 		scopeNamespacePolicies                        map[string]map[string]signature.PolicyRequirements
 	)
 
-	if ctrl.sigstoreAPIEnabled() && ctrl.addedPolicyObservers {
+	if ctrl.addedPolicyObservers {
 		// Find all ClusterImagePolicy objects
 		clusterImagePolicies, err = ctrl.clusterImagePolicyLister.List(labels.Everything())
 		if err != nil && errors.IsNotFound(err) {
@@ -1050,7 +1047,7 @@ func (ctrl *Controller) syncImageConfig(key string) error {
 		if err := retry.RetryOnConflict(updateBackoff, func() error {
 			registriesIgn, err := registriesConfigIgnition(ctrl.templatesDir, controllerConfig, role, releaseImage,
 				imgcfg.Spec.RegistrySources.InsecureRegistries, registriesBlocked, policyBlocked, allowedRegs,
-				imgcfg.Spec.RegistrySources.ContainerRuntimeSearchRegistries, icspRules, idmsRules, itmsRules, clusterScopePolicies, scopeNamespacePolicies)
+				imgcfg.Spec.RegistrySources.ContainerRuntimeSearchRegistries, icspRules, idmsRules, itmsRules, clusterScopePolicies, scopeNamespacePolicies, ctrl.fgHandler)
 			if err != nil {
 				return err
 			}
@@ -1122,8 +1119,7 @@ func (ctrl *Controller) syncCRIOCredentialProviderConfig(key string) error {
 		}
 
 		if err := retry.RetryOnConflict(updateBackoff, func() error {
-
-			credentialProviderConfigIgn, overlappedEntries, err := crioCredentialProviderConfigIgnition(ctrl.templatesDir, controllerConfig, pool.Name, crioCredentialProviderConfig)
+			credentialProviderConfigIgn, overlappedEntries, err := crioCredentialProviderConfigIgnition(ctrl.templatesDir, controllerConfig, pool.Name, crioCredentialProviderConfig, ctrl.fgHandler)
 			if err != nil {
 				ctrl.syncCRIOCredentialProviderConfigStatusOnly(err, apicfgv1.ConditionTypeMachineConfigRendered, apicfgv1.ReasonMachineConfigRenderingFailed, "could not generate CRIOCredentialProvider Ignition config: %v", err)
 				return err
@@ -1150,13 +1146,15 @@ func (ctrl *Controller) syncCRIOCredentialProviderConfig(key string) error {
 			klog.Infof("Applied CRIOCredentialProviderConfig cluster on MachineConfigPool %v", pool.Name)
 			ctrlcommon.UpdateStateMetric(ctrlcommon.MCCSubControllerState, "machine-config-controller-container-runtime-config", "Sync CRIO Credential Provider Config", pool.Name)
 		}
-		ctrl.syncCRIOCredentialProviderConfigStatusOnly(nil, apicfgv1.ConditionTypeMachineConfigRendered, apicfgv1.ReasonMachineConfigRenderingSucceeded)
+		if statusErr := ctrl.syncCRIOCredentialProviderConfigStatusOnly(nil, apicfgv1.ConditionTypeMachineConfigRendered, apicfgv1.ReasonMachineConfigRenderingSucceeded); statusErr != nil {
+			return statusErr
+		}
 	}
 
 	return nil
 }
 
-func (ctrl *Controller) syncCRIOCredentialProviderConfigStatusOnly(err error, conditionType, reason string, args ...interface{}) {
+func (ctrl *Controller) syncCRIOCredentialProviderConfigStatusOnly(err error, conditionType, reason string, args ...interface{}) error {
 	statusUpdateErr := retry.RetryOnConflict(updateBackoff, func() error {
 		newCfg, getErr := ctrl.criocpLister.Get("cluster")
 		if getErr != nil {
@@ -1175,10 +1173,13 @@ func (ctrl *Controller) syncCRIOCredentialProviderConfigStatusOnly(err error, co
 		_, updateErr := ctrl.configClient.ConfigV1().CRIOCredentialProviderConfigs().UpdateStatus(context.TODO(), newCfg, metav1.UpdateOptions{})
 		return updateErr
 	})
-	// If an error occurred in updating the status just log it
 	if statusUpdateErr != nil {
 		klog.Warningf("error updating CRIOCredentialProviderConfig status: %v", statusUpdateErr)
+		if err == nil {
+			return statusUpdateErr
+		}
 	}
+	return nil
 }
 
 func (ctrl *Controller) syncIgnitionConfig(managedKey string, ignFile *ign3types.Config, pool *mcfgv1.MachineConfigPool, ownerRef metav1.OwnerReference) (bool, error) {
@@ -1224,8 +1225,9 @@ func (ctrl *Controller) syncIgnitionConfig(managedKey string, ignFile *ign3types
 func registriesConfigIgnition(templateDir string, controllerConfig *mcfgv1.ControllerConfig, role, releaseImage string,
 	insecureRegs, registriesBlocked, policyBlocked, allowedRegs, searchRegs []string,
 	icspRules []*apioperatorsv1alpha1.ImageContentSourcePolicy, idmsRules []*apicfgv1.ImageDigestMirrorSet, itmsRules []*apicfgv1.ImageTagMirrorSet,
-	clusterScopePolicies map[string]signature.PolicyRequirements, scopeNamespacePolicies map[string]map[string]signature.PolicyRequirements) (*ign3types.Config, error) {
-
+	clusterScopePolicies map[string]signature.PolicyRequirements, scopeNamespacePolicies map[string]map[string]signature.PolicyRequirements,
+	fgHandler ctrlcommon.FeatureGatesHandler,
+) (*ign3types.Config, error) {
 	var (
 		registriesTOML               []byte
 		policyJSON                   []byte
@@ -1235,7 +1237,7 @@ func registriesConfigIgnition(templateDir string, controllerConfig *mcfgv1.Contr
 	)
 
 	// Generate the original registries config
-	_, originalRegistriesIgn, originalPolicyIgn, err := generateOriginalContainerRuntimeConfigs(templateDir, controllerConfig, role)
+	_, originalRegistriesIgn, originalPolicyIgn, err := generateOriginalContainerRuntimeConfigs(templateDir, controllerConfig, role, fgHandler)
 	if err != nil {
 		return nil, fmt.Errorf("could not generate original ContainerRuntime Configs: %w", err)
 	}
@@ -1368,19 +1370,16 @@ func (ctrl *Controller) syncImagePolicyStatusOnly(namespace, imagepolicy, condit
 // except that mcfgv1.Image is not available.
 func RunImageBootstrap(templateDir string, controllerConfig *mcfgv1.ControllerConfig, mcpPools []*mcfgv1.MachineConfigPool, icspRules []*apioperatorsv1alpha1.ImageContentSourcePolicy,
 	idmsRules []*apicfgv1.ImageDigestMirrorSet, itmsRules []*apicfgv1.ImageTagMirrorSet, imgCfg *apicfgv1.Image, clusterImagePolicies []*apicfgv1.ClusterImagePolicy, imagePolicies []*apicfgv1.ImagePolicy,
-	fgHandler ctrlcommon.FeatureGatesHandler) ([]*mcfgv1.MachineConfig, error) {
-
+	fgHandler ctrlcommon.FeatureGatesHandler,
+) ([]*mcfgv1.MachineConfig, error) {
 	var (
 		insecureRegs, registriesBlocked, policyBlocked, allowedRegs, searchRegs []string
 		err                                                                     error
 	)
 
-	clusterScopePolicies := map[string]signature.PolicyRequirements{}
-	scopeNamespacePolicies := map[string]map[string]signature.PolicyRequirements{}
-	if fgHandler.Enabled(features.FeatureGateSigstoreImageVerification) {
-		if clusterScopePolicies, scopeNamespacePolicies, err = getValidScopePolicies(clusterImagePolicies, imagePolicies, nil); err != nil {
-			return nil, err
-		}
+	clusterScopePolicies, scopeNamespacePolicies, err := getValidScopePolicies(clusterImagePolicies, imagePolicies, nil)
+	if err != nil {
+		return nil, err
 	}
 
 	// Read the search, insecure, blocked, and allowed registries from the cluster-wide Image CR if it is not nil
@@ -1404,7 +1403,7 @@ func RunImageBootstrap(templateDir string, controllerConfig *mcfgv1.ControllerCo
 			return nil, err
 		}
 		registriesIgn, err := registriesConfigIgnition(templateDir, controllerConfig, role, controllerConfig.Spec.ReleaseImage,
-			insecureRegs, registriesBlocked, policyBlocked, allowedRegs, searchRegs, icspRules, idmsRules, itmsRules, clusterScopePolicies, scopeNamespacePolicies)
+			insecureRegs, registriesBlocked, policyBlocked, allowedRegs, searchRegs, icspRules, idmsRules, itmsRules, clusterScopePolicies, scopeNamespacePolicies, fgHandler)
 		if err != nil {
 			return nil, err
 		}
@@ -1526,8 +1525,7 @@ func (ctrl *Controller) getPoolsForContainerRuntimeConfig(config *mcfgv1.Contain
 	return pools, nil
 }
 
-func crioCredentialProviderConfigIgnition(templateDir string, controllerConfig *mcfgv1.ControllerConfig, role string, crioCredentialProviderConfig *apicfgv1.CRIOCredentialProviderConfig) (*ign3types.Config, []string, error) {
-
+func crioCredentialProviderConfigIgnition(templateDir string, controllerConfig *mcfgv1.ControllerConfig, role string, crioCredentialProviderConfig *apicfgv1.CRIOCredentialProviderConfig, fgHandler ctrlcommon.FeatureGatesHandler) (*ign3types.Config, []string, error) {
 	var (
 		credProviderConfigYaml           []byte
 		overlappedEntries                []string
@@ -1535,7 +1533,7 @@ func crioCredentialProviderConfigIgnition(templateDir string, controllerConfig *
 		contents                         []byte
 	)
 
-	originalCredProviderConfigIgn, credProviderConfigPath, err := generateOriginalCredentialProviderConfig(templateDir, controllerConfig, role)
+	originalCredProviderConfigIgn, credProviderConfigPath, err := generateOriginalCredentialProviderConfig(templateDir, controllerConfig, role, fgHandler)
 	if err != nil {
 		return nil, nil, fmt.Errorf("could not generate original CRIOCredentialProvider config for role %s: %w", role, err)
 	}

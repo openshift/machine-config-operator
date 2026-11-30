@@ -195,7 +195,7 @@ func (ctrl *Controller) Run(ctx context.Context, workers int) {
 	defer utilruntime.HandleCrash()
 	defer ctrl.queue.ShutDown()
 
-	listerCaches := []cache.InformerSynced{ctrl.mcpListerSynced, ctrl.mcListerSynced, ctrl.ccListerSynced}
+	listerCaches := []cache.InformerSynced{ctrl.mcpListerSynced, ctrl.mcListerSynced, ctrl.ccListerSynced, ctrl.crcListerSynced, ctrl.mckListerSynced}
 
 	if ctrl.secretListerSynced != nil {
 		listerCaches = append(listerCaches,
@@ -226,7 +226,6 @@ func (ctrl *Controller) addMachineConfigPool(obj interface{}) {
 	pool := obj.(*mcfgv1.MachineConfigPool)
 	klog.V(4).Infof("Adding MachineConfigPool %s", pool.Name)
 	ctrl.enqueueMachineConfigPool(pool)
-
 }
 
 func (ctrl *Controller) updateMachineConfigPool(old, cur interface{}) {
@@ -435,26 +434,6 @@ func (ctrl *Controller) getPoolsForMachineConfig(config *mcfgv1.MachineConfig) (
 	return pools, nil
 }
 
-func (ctrl *Controller) enqueue(pool *mcfgv1.MachineConfigPool) {
-	key, err := cache.DeletionHandlingMetaNamespaceKeyFunc(pool)
-	if err != nil {
-		utilruntime.HandleError(fmt.Errorf("couldn't get key for object %#v: %w", pool, err))
-		return
-	}
-
-	ctrl.queue.Add(key)
-}
-
-func (ctrl *Controller) enqueueRateLimited(pool *mcfgv1.MachineConfigPool) {
-	key, err := cache.DeletionHandlingMetaNamespaceKeyFunc(pool)
-	if err != nil {
-		utilruntime.HandleError(fmt.Errorf("couldn't get key for object %#v: %w", pool, err))
-		return
-	}
-
-	ctrl.queue.AddRateLimited(key)
-}
-
 // enqueueAfter will enqueue a pool after the provided amount of time.
 func (ctrl *Controller) enqueueAfter(pool *mcfgv1.MachineConfigPool, after time.Duration) {
 	key, err := cache.DeletionHandlingMetaNamespaceKeyFunc(pool)
@@ -567,7 +546,7 @@ func (ctrl *Controller) syncMachineConfigPool(ctx context.Context, key string) e
 		return err
 	}
 
-	if err := apihelpers.AreMCGeneratingSubControllersCompletedForPool(ctrl.crcLister.List, ctrl.mckLister.List, pool.Labels); err != nil {
+	if err := apihelpers.AreMCGeneratingSubControllersCompletedForPool(ctrl.crcLister, ctrl.mckLister, ctrl.mcLister, pool.Name, pool.Labels); err != nil {
 		return err
 	}
 
@@ -735,6 +714,10 @@ func (ctrl *Controller) syncGeneratedMachineConfig(ctx context.Context, pool *mc
 		return err
 	}
 
+	if err := ctrl.validateNoOSStreamDowngrade(pool); err != nil {
+		return err
+	}
+
 	generated, err := ctrl.getRenderedMachineConfig(pool, configs, cc, osImageStreamSet)
 	if err != nil {
 		return fmt.Errorf("could not generate rendered MachineConfig: %w", err)
@@ -838,7 +821,6 @@ func generateRenderedMachineConfig(pool *mcfgv1.MachineConfigPool, configs []*mc
 	}
 
 	merged, err := ctrlcommon.MergeMachineConfigs(configs, cconfig, osImageStreamSet)
-
 	if err != nil {
 		return nil, err
 	}
@@ -895,7 +877,8 @@ func generateAndValidateRenderedMachineConfig(
 	configs []*mcfgv1.MachineConfig,
 	cconfig *mcfgv1.ControllerConfig,
 	validationOverrides *opv1.IrreconcilableValidationOverrides,
-	osImageStreamSet *mcfgv1.OSImageStreamSet) (*mcfgv1.MachineConfig, error) {
+	osImageStreamSet *mcfgv1.OSImageStreamSet,
+) (*mcfgv1.MachineConfig, error) {
 	source := getMachineConfigRefs(configs)
 	klog.V(4).Infof("Considering %d configs %s for MachineConfig generation", len(source), source)
 
@@ -1077,6 +1060,65 @@ func validateNoRuncOnRHEL10FromOSImageURL(ctx context.Context, pool *mcfgv1.Mach
 			"To unblock, migrate to crun by removing any ContainerRuntimeConfig that sets defaultRuntime to runc, "+
 			"and removing any MachineConfig that sets default_runtime = \"runc\" in CRI-O configuration under /etc/crio/crio.conf.d/",
 		pool.Name)
+}
+
+// validateNoOSStreamDowngrade returns an error if the pool is requesting a stream whose
+// major OS version is lower than the major version the pool is currently running.
+// Downgrading OS streams (e.g. rhel-10 → rhel-9) is unsupported.
+//
+// This is a backstop for the VAP-level downgrade check, which cannot inspect the worker
+// pool's status for custom pools. It also serves as defense-in-depth for downgrades
+// triggered by a change to OSImageStream.spec.defaultStream (the primary gate being the
+// osimagestream VAP).
+//
+// The current stream is resolved via this fallback chain:
+//  1. pool.Status.OSImageStream.Name — set by the node status controller when the pool
+//     is fully settled on a named stream.
+//  2. workerPool.Status.OSImageStream.Name — for custom pools whose own status is empty
+//     (inheriting the worker pool's running stream).
+//  3. workerPool.Spec.OSImageStream.Name — for custom pools when the worker status is
+//     cleared mid-update; the spec reflects the worker's target stream throughout the
+//     update window, closing the gap where status is transiently empty.
+//  4. imageStream.Status.DefaultStream — when the worker also has no explicit spec and
+//     inherits the cluster default; mirrors how requestedStream is resolved.
+//
+// If the current stream still cannot be determined the check is skipped; new-pool
+// creation with a downgrade stream is blocked at admission by the VAP.
+func (ctrl *Controller) validateNoOSStreamDowngrade(pool *mcfgv1.MachineConfigPool) error {
+	if !osimagestream.IsFeatureEnabled(ctrl.fgHandler) || ctrl.osImageStreamLister == nil {
+		return nil
+	}
+
+	imageStream, err := ctrl.osImageStreamLister.Get(ctrlcommon.ClusterInstanceNameOSImageStream)
+	if err != nil {
+		return fmt.Errorf("could not get OSImageStream to validate stream downgrade: %w", err)
+	}
+
+	requestedStream := ctrl.getOSImageStreamNameForPool(pool)
+	if requestedStream == "" {
+		requestedStream = imageStream.Status.DefaultStream
+	}
+
+	currentStream := pool.Status.OSImageStream.Name
+
+	if currentStream == "" && ctrlcommon.IsCustomPool(pool) {
+		if workerPool, err := ctrl.mcpLister.Get(ctrlcommon.MachineConfigPoolWorker); err == nil {
+			currentStream = workerPool.Status.OSImageStream.Name
+			if currentStream == "" {
+				currentStream = ctrl.getOSImageStreamNameForPool(workerPool)
+			}
+			if currentStream == "" {
+				currentStream = imageStream.Status.DefaultStream
+			}
+		}
+	}
+
+	if requestedStream == osimagestream.StreamNameRHEL9 && osimagestream.IsRHEL10Stream(currentStream) {
+		return fmt.Errorf("pool %s: changing OS stream from %q to %q is not supported; RHEL 10 nodes cannot be downgraded to RHEL 9",
+			pool.Name, currentStream, requestedStream)
+	}
+
+	return nil
 }
 
 // getMachineConfigsForPool is called by RunBootstrap and returns configs that match label from configs for a pool.

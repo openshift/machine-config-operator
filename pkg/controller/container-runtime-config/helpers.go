@@ -21,7 +21,7 @@ import (
 	signature "github.com/containers/image/v5/signature"
 	"github.com/containers/image/v5/types"
 	storageconfig "github.com/containers/storage/pkg/config"
-	ign3types "github.com/coreos/ignition/v2/config/v3_5/types"
+	ign3types "github.com/coreos/ignition/v2/config/v3_6/types"
 	"github.com/ghodss/yaml"
 	"github.com/opencontainers/go-digest"
 	apicfgv1 "github.com/openshift/api/config/v1"
@@ -59,6 +59,7 @@ const (
 	// will be dropped in this is exported so that we can use it in the e2e-tests
 	CRIODropInFilePathDefaultRuntime           = "/etc/crio/crio.conf.d/01-ctrcfg-defaultRuntime"
 	crioDropInFilePathAdditionalArtifactStores = "/etc/crio/crio.conf.d/01-ctrcfg-additionalArtifactStores"
+	crioDropInFilePathContainerGomaxprocs      = "/etc/crio/crio.conf.d/01-ctrcfg-containerGomaxprocs"
 	imagepolicyType                            = "sigstoreSigned"
 	sigstoreRegistriesConfigFilePath           = "/etc/containers/registries.d/sigstore-registries.yaml"
 	crioCredentialProviderName                 = "crio-credential-provider"
@@ -144,6 +145,14 @@ type tomlConfigCRIOAdditionalArtifactStores struct {
 	} `toml:"crio"`
 }
 
+type tomlConfigCRIOMinInjectedGomaxprocs struct {
+	Crio struct {
+		Runtime struct {
+			MinInjectedGomaxprocs int `toml:"min_injected_gomaxprocs"`
+		} `toml:"runtime"`
+	} `toml:"crio"`
+}
+
 type dockerConfig struct {
 	UseSigstoreAttachments bool `json:"use-sigstore-attachments,omitempty"`
 }
@@ -168,11 +177,12 @@ func needsStorageUpdate(ctrcfg *mcfgv1.ContainerRuntimeConfiguration, additional
 }
 
 // needsCRIODropinUpdate returns true if the ContainerRuntimeConfig requires CRI-O drop-in file changes.
-func needsCRIODropinUpdate(ctrcfg *mcfgv1.ContainerRuntimeConfiguration, additionalStorageEnabled bool) bool {
+func needsCRIODropinUpdate(ctrcfg *mcfgv1.ContainerRuntimeConfiguration, additionalStorageEnabled, gomaxprocsInjectionEnabled bool) bool {
 	return ctrcfg.LogLevel != "" || ctrcfg.PidsLimit != nil ||
 		(ctrcfg.LogSizeMax != nil && !ctrcfg.LogSizeMax.IsZero()) ||
 		ctrcfg.DefaultRuntime != mcfgv1.ContainerRuntimeDefaultRuntimeEmpty ||
-		(additionalStorageEnabled && len(ctrcfg.AdditionalArtifactStores) > 0)
+		(additionalStorageEnabled && len(ctrcfg.AdditionalArtifactStores) > 0) ||
+		(gomaxprocsInjectionEnabled && ctrcfg.ContainerGomaxprocsBehavior != "")
 }
 
 // createNewIgnition takes a map where the key is the path of the file, and the value is the
@@ -487,7 +497,7 @@ func addTOMLgeneratedConfigFile(configFileList []generatedConfigFile, path strin
 // The additionalStorageEnabled flag controls whether additional artifact store
 // fields are processed. Callers must pass the feature gate state to ensure
 // gated fields are not written when the feature is disabled.
-func createCRIODropinFiles(cfg *mcfgv1.ContainerRuntimeConfig, additionalStorageEnabled bool) []generatedConfigFile {
+func createCRIODropinFiles(cfg *mcfgv1.ContainerRuntimeConfig, additionalStorageEnabled, gomaxprocsInjectionEnabled bool) []generatedConfigFile {
 	var (
 		generatedConfigFileList []generatedConfigFile
 		err                     error
@@ -535,6 +545,19 @@ func createCRIODropinFiles(cfg *mcfgv1.ContainerRuntimeConfig, additionalStorage
 		generatedConfigFileList, err = addTOMLgeneratedConfigFile(generatedConfigFileList, crioDropInFilePathAdditionalArtifactStores, tomlConf)
 		if err != nil {
 			klog.V(2).Infof("error updating user changes for additional-artifact-stores to crio.conf.d: %v", err)
+		}
+	}
+	if gomaxprocsInjectionEnabled && ctrcfg.ContainerGomaxprocsBehavior != "" {
+		tomlConf := tomlConfigCRIOMinInjectedGomaxprocs{}
+		switch ctrcfg.ContainerGomaxprocsBehavior {
+		case mcfgv1.GomaxprocsBehaviorAutosize:
+			tomlConf.Crio.Runtime.MinInjectedGomaxprocs = 1
+		case mcfgv1.GomaxprocsBehaviorDisabled:
+			tomlConf.Crio.Runtime.MinInjectedGomaxprocs = 0
+		}
+		generatedConfigFileList, err = addTOMLgeneratedConfigFile(generatedConfigFileList, crioDropInFilePathContainerGomaxprocs, tomlConf)
+		if err != nil {
+			klog.V(2).Infof("error updating user changes for containerGomaxprocsBehavior to crio.conf.d: %v", err)
 		}
 	}
 	return generatedConfigFileList
@@ -732,26 +755,59 @@ func validateUserContainerRuntimeConfig(cfg *mcfgv1.ContainerRuntimeConfig) erro
 		}
 	}
 
+	// Cross-store-type path uniqueness: the same path must not appear in
+	// multiple store type lists since they have different directory
+	// structure expectations and lockfile locations.
+	layerPaths := make(map[string]bool, len(ctrcfg.AdditionalLayerStores))
+	for _, s := range ctrcfg.AdditionalLayerStores {
+		layerPaths[filepath.Clean(string(s.Path))] = true
+	}
+	imagePaths := make(map[string]bool, len(ctrcfg.AdditionalImageStores))
+	for _, s := range ctrcfg.AdditionalImageStores {
+		cleaned := filepath.Clean(string(s.Path))
+		imagePaths[cleaned] = true
+		if layerPaths[cleaned] {
+			errs = append(errs, fmt.Errorf("path %q is used in both AdditionalLayerStores and AdditionalImageStores", s.Path))
+		}
+	}
+	for _, s := range ctrcfg.AdditionalArtifactStores {
+		cleaned := filepath.Clean(string(s.Path))
+		if layerPaths[cleaned] {
+			errs = append(errs, fmt.Errorf("path %q is used in both AdditionalLayerStores and AdditionalArtifactStores", s.Path))
+		}
+		if imagePaths[cleaned] {
+			errs = append(errs, fmt.Errorf("path %q is used in both AdditionalImageStores and AdditionalArtifactStores", s.Path))
+		}
+	}
+
 	return errors.Join(errs...)
 }
 
 // storePathRegexp matches the CRD CEL rule: ^/[a-zA-Z0-9/._-]+$
 var storePathRegexp = regexp.MustCompile(`^/[a-zA-Z0-9/._-]+$`)
 
-// validateStorePath validates that a storage path is absolute, only contains
-// allowed characters (a-z, A-Z, 0-9, '/', '.', '_', '-'), and does not
-// contain consecutive forward slashes. This mirrors the CRD-level CEL
-// validation so that invalid config is caught early.
+// storePathMaxLength mirrors the CRD MaxLength=256 for StorePath.
+const storePathMaxLength = 256
+
+// validateStorePath mirrors the CRD-level CEL validation for StorePath.
 func validateStorePath(p mcfgv1.StorePath, field string) error {
 	path := string(p)
 	if path == "" {
 		return fmt.Errorf("invalid %s: path must not be empty", field)
+	}
+	if len(path) > storePathMaxLength {
+		return fmt.Errorf("invalid %s path %q: must not exceed %d characters", field, path, storePathMaxLength)
 	}
 	if !storePathRegexp.MatchString(path) {
 		return fmt.Errorf("invalid %s path %q: must be an absolute path containing only alphanumeric characters, '/', '.', '_', and '-'", field, path)
 	}
 	if strings.Contains(path, "//") {
 		return fmt.Errorf("invalid %s path %q: must not contain consecutive forward slashes", field, path)
+	}
+	for _, component := range strings.Split(path, "/") {
+		if component == ".." {
+			return fmt.Errorf("invalid %s path %q: must not contain '..' components", field, path)
+		}
 	}
 	return nil
 }

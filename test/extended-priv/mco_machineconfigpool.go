@@ -41,12 +41,12 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		logger.Infof("OK!\n")
 
 		exutil.By("Check MCP status")
-		o.Consistently(mcp.pollDegradedMachineCount(), "30s", "10s").Should(o.Equal("0"), "There are degraded nodes in pool")
-		o.Eventually(mcp.pollDegradedStatus(), "1m", "20s").Should(o.Equal("False"), "The pool status is 'Degraded'")
-		o.Eventually(mcp.pollUpdatedStatus(), "1m", "20s").Should(o.Equal("True"), "The pool is reporting that it is not updated")
-		o.Eventually(mcp.pollMachineCount(), "1m", "10s").Should(o.Equal("0"), "The pool should report 0 machine count")
-		o.Eventually(mcp.pollReadyMachineCount(), "1m", "10s").Should(o.Equal("0"), "The pool should report 0 machine ready")
-		o.Eventually(wMcp.pollMachineCount(), "1m", "10s").Should(o.Equal(strconv.Itoa(initialNumWorkers)),
+		o.Consistently(mcp.GetDegradedMachineCountStatus, "30s", "10s").Should(o.Equal("0"), "There are degraded nodes in pool")
+		o.Eventually(mcp, "1m", "20s").ShouldNot(BeDegraded(), "The pool status is 'Degraded'")
+		o.Eventually(mcp, "1m", "20s").Should(HaveConditionField("Updated", "status", "True"), "The pool is reporting that it is not updated")
+		o.Eventually(mcp.GetMachineCountStatus, "1m", "10s").Should(o.Equal("0"), "The pool should report 0 machine count")
+		o.Eventually(mcp.GetReadyMachineCountStatus, "1m", "10s").Should(o.Equal("0"), "The pool should report 0 machine ready")
+		o.Eventually(wMcp.GetMachineCountStatus, "1m", "10s").Should(o.Equal(strconv.Itoa(initialNumWorkers)),
 			"The worker pool should report %d machine count", initialNumWorkers)
 
 		logger.Infof("Custom mcp is created successfully!")
@@ -61,12 +61,12 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		logger.Infof("OK!\n")
 
 		exutil.By("Check MCP status")
-		o.Consistently(mcp.pollDegradedMachineCount(), "30s", "10s").Should(o.Equal("0"), "There are degraded nodes in pool")
-		o.Eventually(mcp.pollDegradedStatus(), "1m", "20s").Should(o.Equal("False"), "The pool status is 'Degraded'")
-		o.Eventually(mcp.pollUpdatedStatus(), "1m", "20s").Should(o.Equal("True"), "The pool is reporting that it is not updated")
-		o.Eventually(mcp.pollMachineCount(), "1m", "10s").Should(o.Equal("1"), "The pool should report 1 machine count")
-		o.Eventually(mcp.pollReadyMachineCount(), "1m", "10s").Should(o.Equal("1"), "The pool should report 1 machine ready")
-		o.Eventually(wMcp.pollMachineCount(), "1m", "10s").Should(o.Equal(strconv.Itoa(initialNumWorkers-1)),
+		o.Consistently(mcp.GetDegradedMachineCountStatus, "30s", "10s").Should(o.Equal("0"), "There are degraded nodes in pool")
+		o.Eventually(mcp, "1m", "20s").ShouldNot(BeDegraded(), "The pool status is 'Degraded'")
+		o.Eventually(mcp, "1m", "20s").Should(HaveConditionField("Updated", "status", "True"), "The pool is reporting that it is not updated")
+		o.Eventually(mcp.GetMachineCountStatus, "1m", "10s").Should(o.Equal("1"), "The pool should report 1 machine count")
+		o.Eventually(mcp.GetReadyMachineCountStatus, "1m", "10s").Should(o.Equal("1"), "The pool should report 1 machine ready")
+		o.Eventually(wMcp.GetMachineCountStatus, "1m", "10s").Should(o.Equal(strconv.Itoa(initialNumWorkers-1)),
 			"The worker pool should report %d machine count", initialNumWorkers-1)
 
 		logger.Infof("Custom mcp is created successfully!")
@@ -82,11 +82,11 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		logger.Infof("OK!\n")
 
 		exutil.By("Verify that the information is updated in MCP")
-		o.Eventually(mcp.pollUpdatedStatus(), "5m", "20s").Should(o.Equal("True"), "The pool is reporting that it is not updated")
-		o.Eventually(mcp.pollMachineCount(), "5m", "20s").Should(o.Equal("0"), "The pool should report 0 machine count")
-		o.Eventually(mcp.pollReadyMachineCount(), "5m", "20s").Should(o.Equal("0"), "The pool should report 0 machine ready")
-		o.Consistently(mcp.pollDegradedMachineCount(), "30s", "10s").Should(o.Equal("0"), "There are degraded nodes in pool")
-		o.Eventually(mcp.pollDegradedStatus(), "5m", "20s").Should(o.Equal("False"), "The pool status is 'Degraded'")
+		o.Eventually(mcp, "5m", "20s").Should(HaveConditionField("Updated", "status", "True"), "The pool is reporting that it is not updated")
+		o.Eventually(mcp.GetMachineCountStatus, "5m", "20s").Should(o.Equal("0"), "The pool should report 0 machine count")
+		o.Eventually(mcp.GetReadyMachineCountStatus, "5m", "20s").Should(o.Equal("0"), "The pool should report 0 machine ready")
+		o.Consistently(mcp.GetDegradedMachineCountStatus, "30s", "10s").Should(o.Equal("0"), "There are degraded nodes in pool")
+		o.Eventually(mcp, "5m", "20s").ShouldNot(BeDegraded(), "The pool status is 'Degraded'")
 		logger.Infof("OK!\n")
 
 		exutil.By("Remove custom infra mcp")
@@ -277,7 +277,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		// wait update to complete
 		o.Eventually(workerNode.IsUpdating, "5m", "5s").Should(o.BeTrue(), "Node is not updating")
 		o.Eventually(workerNode.IsUpdated, "10m", "10s").Should(o.BeTrue(), "Node is not updated")
-		o.Eventually(workerMcp.getUpdatedMachineCount, "2m", "15s").Should(o.Equal(1), "The  MCP is not properly reporting the updated node")
+		o.Eventually(workerMcp.GetUpdatedMachineCountStatusAsInt, "2m", "15s").Should(o.Equal(1), "The  MCP is not properly reporting the updated node")
 		o.Eventually(NewRemoteFile(workerNode, filePath).Exists, "2m", "20s").Should(o.BeTrue(), "Cannot find expected file %s on node %s", filePath, workerNode.GetName())
 		logger.Infof("Node %s is updated to desired MC %s", workerNode.GetName(), desiredConfig)
 
@@ -342,7 +342,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 			}
 			// TODO add only the necessary machines to reach 3 nodes
 			numAdd := 3 - initNumNodes
-			machineset := exutil.OrFail[*MachineSet](GetScalableMachineSet(oc.AsAdmin()))
+			machineset := OrFail[ManagedMachineResource](GetValidManagedMachineResource(oc.AsAdmin()))
 			o.Expect(machineset.AddToScale(numAdd)).To(o.Succeed(),
 				"Error addind new nodes to the cluster")
 			o.Expect(machineset.WaitUntilReady("15m")).To(o.Succeed(),
@@ -394,7 +394,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		exutil.By("Check that all nodes are updated but the manually cordoned one")
 		numNodes := len(nodes)
 		waitDuration := mcp.estimateWaitDuration().String()
-		o.Eventually(mcp.getUpdatedMachineCount, waitDuration, "15s").Should(o.Equal(numNodes-1),
+		o.Eventually(mcp.GetUpdatedMachineCountStatusAsInt, waitDuration, "15s").Should(o.Equal(numNodes-1),
 			"All nodes but one should be udated. %d total nodes, expecting %d to be updated", numNodes, numNodes-1)
 
 		// We check that the desired config for the manually cordoned node is the old config, and not the new one
@@ -467,9 +467,9 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 			MoveNodeToAnotherCustomPool(canaryNode, customMCPName, canaryMCPName),
 		).To(o.Succeed(), "Error labeling node %s", canaryNode)
 
-		o.Eventually(canaryMcp.getMachineCount, "5m", "20s").Should(o.Equal(1),
+		o.Eventually(canaryMcp.GetMachineCountStatusAsInt, "5m", "20s").Should(o.Equal(1),
 			"A machine should be added to the canary MCP, but no machine was added: %s", canaryMcp.PrettyString())
-		o.Eventually(customMcp.getMachineCount, "5m", "20s").Should(o.Equal(1),
+		o.Eventually(customMcp.GetMachineCountStatusAsInt, "5m", "20s").Should(o.Equal(1),
 			"A machine should be removed from the custom MCP: %s", customMcp.PrettyString())
 		canaryMcp.waitForComplete()
 		logger.Infof("OK!\n")

@@ -16,6 +16,7 @@ import (
 	"k8s.io/klog/v2"
 
 	configv1 "github.com/openshift/api/config/v1"
+	"github.com/openshift/api/features"
 	"github.com/openshift/library-go/pkg/cloudprovider"
 
 	mcfgv1 "github.com/openshift/api/machineconfiguration/v1"
@@ -43,12 +44,25 @@ const (
 // RenderConfig is wrapper around ControllerConfigSpec.
 type RenderConfig struct {
 	*mcfgv1.ControllerConfigSpec
-	PullSecret      string
-	TLSMinVersion   string
-	TLSCipherSuites []string
+	PullSecret          string
+	TLSMinVersion       string
+	TLSCipherSuites     []string
+	TLSCurvePreferences []int32
+	ServerTLSGroups     []string
+
+	// FeatureGates exposes the cluster feature gates to templates via the
+	// featureGateEnabled function. It may be nil for callers that render
+	// templates which do not depend on feature gates.
+	FeatureGates ctrlcommon.FeatureGatesHandler
 
 	// no need to set this, will be automatically configured
 	Constants map[string]string
+
+	// BGPVIPPeersFileJSON is the content of the BGP VIP peers file
+	// (frr-peers.json): ControllerConfigSpec.BGPVIPPeersJSON with its
+	// passwordSecret references resolved. Render-only; it must never be
+	// written back into the ControllerConfig.
+	BGPVIPPeersFileJSON string
 }
 
 const (
@@ -352,7 +366,7 @@ func generateMachineConfigForName(config *RenderConfig, role, name, templateDir,
 
 	ignCfg, err := ctrlcommon.TranspileCoreOSConfigToIgn(keySortVals(files), keySortVals(units))
 	if err != nil {
-		return nil, fmt.Errorf("error transpiling CoreOS config to Ignition config: %w", err)
+		return nil, fmt.Errorf("rendering MachineConfig %s: %w", name, err)
 	}
 	mcfg, err := ctrlcommon.MachineConfigFromIgnConfig(role, name, ignCfg)
 	if err != nil {
@@ -386,12 +400,18 @@ func renderTemplate(config RenderConfig, path string, b []byte) ([]byte, error) 
 	funcs["urlHost"] = urlHost
 	funcs["urlPort"] = urlPort
 	funcs["isOpenShiftManagedDefaultLB"] = isOpenShiftManagedDefaultLB
+	funcs["isBGPVIPManagement"] = isBGPVIPManagement
+	funcs["featureGateEnabled"] = featureGateEnabled
 	funcs["dnsRecordsType"] = dnsRecordsType
 	funcs["cloudPlatformAPIIntLoadBalancerIPs"] = cloudPlatformAPIIntLoadBalancerIPs
 	funcs["cloudPlatformAPILoadBalancerIPs"] = cloudPlatformAPILoadBalancerIPs
 	funcs["cloudPlatformIngressLoadBalancerIPs"] = cloudPlatformIngressLoadBalancerIPs
 	funcs["platformType"] = platformType
+	funcs["gcpHealthCheckSourceRanges"] = gcpHealthCheckSourceRanges
 	funcs["join"] = strings.Join
+	funcs["isSNOCoreDNSEnabled"] = func() bool {
+		return isSNOCoreDNSEnabled(config.ControllerConfigSpec, config.FeatureGates)
+	}
 	tmpl, err := template.New(path).Funcs(funcs).Parse(string(b))
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse template %s: %w", path, err)
@@ -407,6 +427,16 @@ func renderTemplate(config RenderConfig, path string, b []byte) ([]byte, error) 
 	}
 
 	return buf.Bytes(), nil
+}
+
+func isSNOCoreDNSEnabled(config *mcfgv1.ControllerConfigSpec, fgHandler ctrlcommon.FeatureGatesHandler) bool {
+	if fgHandler == nil || config == nil || config.Infra == nil || config.Infra.Status.PlatformStatus == nil {
+		return false
+	}
+
+	return config.Infra.Status.PlatformStatus.Type == configv1.NonePlatformType &&
+		config.Infra.Status.ControlPlaneTopology == configv1.SingleReplicaTopologyMode &&
+		fgHandler.Enabled(features.FeatureGateUnifiedClusterManagedDNSAndLB)
 }
 
 var skipKeyValidate = regexp.MustCompile(`^[_a-z]\w*$`)
@@ -497,10 +527,19 @@ func onPremPlatformIngressIP(cfg RenderConfig) (interface{}, error) {
 	if cfg.Infra.Status.PlatformStatus != nil {
 		switch cfg.Infra.Status.PlatformStatus.Type {
 		case configv1.BareMetalPlatformType:
+			if len(cfg.Infra.Status.PlatformStatus.BareMetal.IngressIPs) == 0 {
+				return nil, nil
+			}
 			return cfg.Infra.Status.PlatformStatus.BareMetal.IngressIPs[0], nil
 		case configv1.OvirtPlatformType:
+			if len(cfg.Infra.Status.PlatformStatus.Ovirt.IngressIPs) == 0 {
+				return nil, nil
+			}
 			return cfg.Infra.Status.PlatformStatus.Ovirt.IngressIPs[0], nil
 		case configv1.OpenStackPlatformType:
+			if len(cfg.Infra.Status.PlatformStatus.OpenStack.IngressIPs) == 0 {
+				return nil, nil
+			}
 			return cfg.Infra.Status.PlatformStatus.OpenStack.IngressIPs[0], nil
 		case configv1.VSpherePlatformType:
 			if cfg.Infra.Status.PlatformStatus.VSphere != nil {
@@ -513,6 +552,9 @@ func onPremPlatformIngressIP(cfg RenderConfig) (interface{}, error) {
 			// and there is also no data
 			return nil, nil
 		case configv1.NutanixPlatformType:
+			if len(cfg.Infra.Status.PlatformStatus.Nutanix.IngressIPs) == 0 {
+				return nil, nil
+			}
 			return cfg.Infra.Status.PlatformStatus.Nutanix.IngressIPs[0], nil
 		default:
 			return nil, fmt.Errorf("invalid platform for Ingress IP")
@@ -557,10 +599,19 @@ func onPremPlatformAPIServerInternalIP(cfg RenderConfig) (interface{}, error) {
 	if cfg.Infra.Status.PlatformStatus != nil {
 		switch cfg.Infra.Status.PlatformStatus.Type {
 		case configv1.BareMetalPlatformType:
+			if len(cfg.Infra.Status.PlatformStatus.BareMetal.APIServerInternalIPs) == 0 {
+				return nil, nil
+			}
 			return cfg.Infra.Status.PlatformStatus.BareMetal.APIServerInternalIPs[0], nil
 		case configv1.OvirtPlatformType:
+			if len(cfg.Infra.Status.PlatformStatus.Ovirt.APIServerInternalIPs) == 0 {
+				return nil, nil
+			}
 			return cfg.Infra.Status.PlatformStatus.Ovirt.APIServerInternalIPs[0], nil
 		case configv1.OpenStackPlatformType:
+			if len(cfg.Infra.Status.PlatformStatus.OpenStack.APIServerInternalIPs) == 0 {
+				return nil, nil
+			}
 			return cfg.Infra.Status.PlatformStatus.OpenStack.APIServerInternalIPs[0], nil
 		case configv1.VSpherePlatformType:
 			if cfg.Infra.Status.PlatformStatus.VSphere != nil {
@@ -573,6 +624,9 @@ func onPremPlatformAPIServerInternalIP(cfg RenderConfig) (interface{}, error) {
 			// and there is also no data
 			return nil, nil
 		case configv1.NutanixPlatformType:
+			if len(cfg.Infra.Status.PlatformStatus.Nutanix.APIServerInternalIPs) == 0 {
+				return nil, nil
+			}
 			return cfg.Infra.Status.PlatformStatus.Nutanix.APIServerInternalIPs[0], nil
 		default:
 			return nil, fmt.Errorf("invalid platform for API Server Internal IP")
@@ -668,6 +722,17 @@ func urlPort(u string) (interface{}, error) {
 	}
 }
 
+// featureGateEnabled reports whether the named cluster feature gate is enabled.
+// It returns false when no feature gate handler is available or the gate is
+// unknown, so templates never fail to render on clusters that do not know the
+// gate.
+func featureGateEnabled(cfg RenderConfig, name string) bool {
+	if cfg.FeatureGates == nil {
+		return false
+	}
+	return cfg.FeatureGates.Enabled(configv1.FeatureGateName(name))
+}
+
 func isOpenShiftManagedDefaultLB(cfg RenderConfig) bool {
 	if cfg.Infra.Status.PlatformStatus != nil {
 		lbType := configv1.LoadBalancerTypeOpenShiftManagedDefault
@@ -721,6 +786,10 @@ func isOpenShiftManagedDefaultLB(cfg RenderConfig) bool {
 		}
 	}
 	return false
+}
+
+func isBGPVIPManagement(cfg RenderConfig) bool {
+	return ctrlcommon.IsBGPVIPManagement(cfg.Infra)
 }
 
 func dnsRecordsType(cfg RenderConfig) configv1.DNSRecordsType {

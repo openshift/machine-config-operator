@@ -1,6 +1,7 @@
 package extended
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -215,7 +216,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 
 	g.It("[PolarionID:85843][OTP][Skipped:Disconnected] InternalRegistry OCB Verify new nodes boot directly with OCL image without unnecessary reboots [Disruptive]", func() {
 		SkipIfCompactOrSNO(oc.AsAdmin())                  // This test requires scaling, which doesn't make sense in SNO or Compact
-		skipTestIfWorkersCannotBeScaled(oc.AsAdmin())     // Skip test if worker node cannot be scaled
+		SkipTestIfWorkersCannotBeScaled(oc.AsAdmin())     // Skip test if worker node cannot be scaled
 		SkipTestIfCannotUseInternalRegistry(oc.AsAdmin()) // Skip test if cannot use internal registry
 
 		var (
@@ -679,20 +680,32 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		logger.Infof("OK!\n")
 	})
 
-	g.It("[PolarionID:88801][OTP][Skipped:Disconnected] ExternalRegistry OCB Verify new nodes boot directly with OCL image without unnecessary reboots [Disruptive]", g.Label("Exclude: excluded until OCPBUGS-99751 is fixed"), func() {
+	g.It("[PolarionID:88801][OTP][Skipped:Disconnected] ExternalRegistry OCB Verify new nodes boot directly with OCL image without unnecessary reboots [Disruptive]", func() {
 		SkipIfCompactOrSNO(oc.AsAdmin())              // This test requires scaling, which doesn't make sense in SNO or Compact
-		skipTestIfWorkersCannotBeScaled(oc.AsAdmin()) // Skip test if worker node cannot be scaled
+		SkipTestIfWorkersCannotBeScaled(oc.AsAdmin()) // Skip test if worker node cannot be scaled
 
 		var (
 			mcp      = GetCompactCompatiblePool(oc.AsAdmin())
 			moscName = mcp.GetName()
 		)
 
+		signed, err := isReleasePayloadSigned(oc.AsAdmin())
+		o.Expect(err).NotTo(o.HaveOccurred(), "Error checking if release payload is signed")
+		if signed {
+			exutil.By("Enable default ClusterImagePolicy")
+			enableDefaultClusterImagePolicy(oc.AsAdmin())
+		}
+
 		exutil.By("Configure OCB functionality using external registry (Quay)")
 		mosc, err := CreateMachineOSConfigUsingExternalRegistry(oc.AsAdmin(), moscName, mcp.GetName(), nil, false, false)
 		defer DisableOCL(mosc)
 		o.Expect(err).NotTo(o.HaveOccurred(), "Error creating the MachineOSConfig resource")
 		logger.Infof("OK!\n")
+
+		if signed {
+			exutil.By("Verify build Job mounts sigstore-registries.yaml")
+			verifyBuildJobMountsSigstoreRegistries(mosc)
+		}
 
 		ValidateNewNodesBootDirectlyWithOCLImage(oc.AsAdmin(), mosc, mcp)
 	})
@@ -730,6 +743,8 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		logger.Infof("MOSB created: %s\n", failedMOSB.GetName())
 		o.Eventually(failedMOSB, "20m", "20s").Should(HaveConditionField("Failed", "status", TrueString),
 			"MOSB should fail due to incorrect containerfile")
+		o.Eventually(failedMOSB, "2m", "20s").Should(HaveConditionField("Failed", "message", o.ContainSubstring("Job has reached the specified backoff limit")),
+			"MOSB should report a failure message describing the problem")
 		logger.Infof("MOSB failed as expected\n")
 
 		exutil.By("Verify MCP is degraded with ImageBuildDegraded condition")
@@ -804,6 +819,13 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		o.Expect(err).NotTo(o.HaveOccurred(), "Error creating a new custom pool: %s", infraMcpName)
 		logger.Infof("OK!\n")
 
+		signed, err := isReleasePayloadSigned(oc.AsAdmin())
+		o.Expect(err).NotTo(o.HaveOccurred(), "Error checking if release payload is signed")
+		if signed {
+			exutil.By("Enable default ClusterImagePolicy")
+			enableDefaultClusterImagePolicy(oc.AsAdmin())
+		}
+
 		exutil.By("Create MOSC for custom MCP using external registry")
 		moscName := infraMcp.GetName()
 		mosc, err := CreateMachineOSConfigUsingExternalRegistry(oc.AsAdmin(), moscName, infraMcp.GetName(),
@@ -811,6 +833,11 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		defer DisableOCL(mosc)
 		o.Expect(err).NotTo(o.HaveOccurred(), "Error creating MOSC")
 		logger.Infof("OK!\n")
+
+		if signed {
+			exutil.By("Verify build Job mounts sigstore-registries.yaml")
+			verifyBuildJobMountsSigstoreRegistries(mosc)
+		}
 
 		exutil.By("Validate initial MOSC and wait for MOSB-1 to succeed")
 		ValidateSuccessfulMOSC(mosc, nil)
@@ -911,35 +938,35 @@ func ValidateNewNodesBootDirectlyWithOCLImage(oc *exutil.CLI, mosc *MachineOSCon
 	logger.Infof("OCL image: %s\n", oclImage)
 
 	isInternalRegistry := OrFail[bool](mosc.IsUsingInternalRegistry())
+	initialNodeCount := len(mcp.GetNodesOrFail())
 
-	exutil.By("Check able to scale the node from existing Machineset")
-	msl, err := NewMachineSetList(oc.AsAdmin(), MachineAPINamespace).GetAll()
-	o.Expect(err).NotTo(o.HaveOccurred(), "Get machinesets failed")
-	o.Expect(msl).ShouldNot(o.BeEmpty(), "Machineset list is empty")
-	existingMS := msl[0]
+	exutil.By("Check able to scale the node from existing ManagedMachineResource")
+	existingMS := OrFail[ManagedMachineResource](GetValidManagedMachineResource(oc.AsAdmin()))
 
 	o.Expect(existingMS.AddToScale(1)).NotTo(o.HaveOccurred())
 
-	defer func() {
+	defer SafeCleanup(func() {
 		exutil.By("Scale down the node from existing Machineset")
-		existingMS.AddToScale(-1)
-		mcp.waitForComplete()
-	}()
+		o.Expect(existingMS.AddToScale(-1)).NotTo(o.HaveOccurred(),
+			"Error scaling down MachineSet %s", existingMS.GetName())
+		o.Expect(mcp.WaitForPoolToBeSettled(initialNodeCount)).To(o.Succeed(),
+			"MCP counts did not settle after scale-down.\n%s", mcp.PrettyString())
+	})
 
 	exutil.By("Create duplicate machineset and scale new node")
-	machineset := OrFail[*MachineSet](GetScalableMachineSet(oc.AsAdmin()))
+	machineset := existingMS
 	duplicateMSName := machineset.GetName() + "-ocl"
 	duplicateMS, err := machineset.Duplicate(duplicateMSName)
 	o.Expect(err).NotTo(o.HaveOccurred())
 
-	defer func() {
+	defer SafeCleanup(func() {
 		if duplicateMS.Exists() {
 			logger.Infof("Deleting duplicate machineset %s and scale down the node", duplicateMS.GetName())
 			o.Expect(duplicateMS.ScaleTo(0)).To(o.Succeed())
 			o.Expect(duplicateMS.WaitUntilReady("10m")).To(o.Succeed())
 			o.Expect(duplicateMS.Delete()).To(o.Succeed())
 		}
-	}()
+	})
 	o.Expect(duplicateMS.ScaleTo(1)).To(o.Succeed())
 
 	exutil.By("Wait for both existing new node added and for duplicate new node added to get ready")
@@ -948,6 +975,9 @@ func ValidateNewNodesBootDirectlyWithOCLImage(oc *exutil.CLI, mosc *MachineOSCon
 		gm.Expect(existingMS.GetIsReady()).To(o.BeTrue(), "MachineSet %s is not ready", existingMS.GetName())
 		gm.Expect(duplicateMS.GetIsReady()).To(o.BeTrue(), "MachineSet %s is not ready", duplicateMS.GetName())
 	}, "30m", "2m").Should(o.Succeed(), "MachineSets are not ready")
+
+	o.Expect(mcp.WaitForPoolToBeSettled(initialNodeCount+2)).To(o.Succeed(),
+		"MCP counts did not settle after scale-up.\n%s", mcp.PrettyString())
 
 	if isInternalRegistry {
 		logger.Infof("Internal registry detected, waiting for MCP to complete (requires 2 reboots)")
@@ -1140,4 +1170,99 @@ func verifyMOSBRebuildAfterImageDeletion(mcp *MachineConfigPool, mosc *MachineOS
 	o.Expect(currentMosb.GetName()).To(o.Or(o.Equal(mosb1.GetName()), o.Equal(mosb2.GetName())),
 		"Current MOSB should be either MOSB-1 or MOSB-2, no new MOSB-3 should be triggered")
 	logger.Infof("OK!\n")
+}
+
+// enableDefaultClusterImagePolicy enables the default ClusterImagePolicy on nightly/CI builds
+// by removing only the ClusterImagePolicy override from the CVO, leaving other overrides intact.
+// On GA builds where the CIP already exists, this is a no-op.
+// Cleanup is registered via g.DeferCleanup to ensure the override is restored even if
+// the function fails midway (e.g. during MCP wait).
+func enableDefaultClusterImagePolicy(oc *exutil.CLI) {
+	cip := NewResource(oc, "clusterimagepolicy", "openshift")
+
+	if cip.Exists() {
+		logger.Infof("ClusterImagePolicy 'openshift' already exists, no CVO patching needed")
+		return
+	}
+
+	cv := NewResource(oc, "clusterversion", "version")
+	overridesJSON, err := cv.Get(`{.spec.overrides}`)
+	o.Expect(err).NotTo(o.HaveOccurred(), "Error getting CVO overrides")
+
+	if overridesJSON == "" || !strings.Contains(overridesJSON, "ClusterImagePolicy") {
+		logger.Infof("No ClusterImagePolicy override found in CVO, skipping")
+		return
+	}
+
+	var overrides []map[string]interface{}
+	o.Expect(json.Unmarshal([]byte(overridesJSON), &overrides)).NotTo(o.HaveOccurred(),
+		"Error parsing CVO overrides JSON")
+
+	cipIndex := -1
+	for i, override := range overrides {
+		if override["kind"] == "ClusterImagePolicy" && override["name"] == "openshift" {
+			cipIndex = i
+			break
+		}
+	}
+
+	if cipIndex == -1 {
+		logger.Infof("No ClusterImagePolicy 'openshift' override found in CVO, skipping")
+		return
+	}
+
+	cipOverrideJSON, marshalErr := json.Marshal(overrides[cipIndex])
+	o.Expect(marshalErr).NotTo(o.HaveOccurred(), "Error marshalling CIP override for cleanup")
+
+	logger.Infof("Removing ClusterImagePolicy override at index %d from CVO", cipIndex)
+	err = cv.Patch("json", fmt.Sprintf(`[{"op": "remove", "path": "/spec/overrides/%d"}]`, cipIndex))
+	o.Expect(err).NotTo(o.HaveOccurred(), "Error removing ClusterImagePolicy override from CVO")
+
+	g.DeferCleanup(SafeCleanup, func() {
+		logger.Infof("Restoring ClusterImagePolicy CVO override")
+		o.Expect(cv.Patch("json", fmt.Sprintf(`[{"op": "add", "path": "/spec/overrides/-", "value": %s}]`, string(cipOverrideJSON)))).
+			NotTo(o.HaveOccurred(), "Error restoring ClusterImagePolicy CVO override")
+
+		logger.Infof("Waiting for CVO to acknowledge the restored override")
+		o.Eventually(cv.IsGenerationUpToDate, "2m", "10s").Should(o.BeTrue(),
+			"CVO observedGeneration did not catch up to generation after restoring override")
+
+		logger.Infof("Deleting ClusterImagePolicy 'openshift'")
+		o.Expect(cip.Delete()).NotTo(o.HaveOccurred(), "Error deleting ClusterImagePolicy 'openshift'")
+
+		logger.Infof("Waiting for all MCPs to complete after CIP cleanup")
+		NewMachineConfigPoolList(oc).waitForComplete()
+	})
+
+	o.Eventually(cip, "5m", "20s").Should(Exist(),
+		"ClusterImagePolicy 'openshift' should be created after removing CVO override")
+	logger.Infof("ClusterImagePolicy 'openshift' created successfully")
+
+	logger.Infof("Waiting for all MCPs to complete after CIP enablement")
+	NewMachineConfigPoolList(oc).waitForComplete()
+}
+
+// verifyBuildJobMountsSigstoreRegistries waits for the MOSB build to start and then verifies
+// that the build Job's pod spec includes a volume mount for sigstore-registries.yaml.
+// This must be called BEFORE the build succeeds, because both the Job and its ConfigMaps
+// are cleaned up as ephemeral objects once the build transitions to Succeeded.
+func verifyBuildJobMountsSigstoreRegistries(mosc *MachineOSConfig) {
+	o.Eventually(mosc.GetCurrentMachineOSBuild, "5m", "20s").Should(Exist(),
+		"No MOSB was created for the MOSC")
+	mosb, err := mosc.GetCurrentMachineOSBuild()
+	o.Expect(err).NotTo(o.HaveOccurred(), "Error getting current MOSB")
+
+	o.Eventually(mosb, "5m", "20s").Should(HaveConditionField("Building", "status", TrueString),
+		"MachineOSBuild didn't report that the build has begun")
+
+	o.Eventually(mosb.GetJob, "2m", "20s").Should(Exist(),
+		"No build Job was created for MOSB %s", mosb.GetName())
+	job, err := mosb.GetJob()
+	o.Expect(err).NotTo(o.HaveOccurred(), "Error getting build Job for MOSB %s", mosb.GetName())
+
+	volumeMounts, err := job.Get(`{.spec.template.spec.containers[*].volumeMounts[*].mountPath}`)
+	o.Expect(err).NotTo(o.HaveOccurred(), "Error getting volume mounts from build Job")
+	o.Expect(volumeMounts).To(o.ContainSubstring("sigstore-registries.yaml"),
+		"Build Job should mount sigstore-registries.yaml when ClusterImagePolicy is active")
+	logger.Infof("OK! Build Job %s mounts sigstore-registries.yaml\n", job.GetName())
 }

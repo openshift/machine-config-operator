@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"github.com/openshift/client-go/machineconfiguration/clientset/versioned/scheme"
 	mcfginformersv1 "github.com/openshift/client-go/machineconfiguration/informers/externalversions/machineconfiguration/v1"
 	mcfglistersv1 "github.com/openshift/client-go/machineconfiguration/listers/machineconfiguration/v1"
+	features "github.com/openshift/api/features"
 	mcoResourceApply "github.com/openshift/machine-config-operator/lib/resourceapply"
 	ctrlcommon "github.com/openshift/machine-config-operator/pkg/controller/common"
 	"k8s.io/klog/v2"
@@ -35,6 +37,7 @@ import (
 	coreinformersv1 "k8s.io/client-go/informers/core/v1"
 	clientset "k8s.io/client-go/kubernetes"
 	corev1clientset "k8s.io/client-go/kubernetes/typed/core/v1"
+	corelistersv1 "k8s.io/client-go/listers/core/v1"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
@@ -67,6 +70,12 @@ type Controller struct {
 
 	ccLister mcfglistersv1.ControllerConfigLister
 
+	mcLister       mcfglistersv1.MachineConfigLister
+	mcListerSynced cache.InformerSynced
+
+	fgHandler                  ctrlcommon.FeatureGatesHandler
+	tlsGroupPreferencesEnabled bool
+
 	apiserverLister       configlistersv1.APIServerLister
 	apiserverListerSynced cache.InformerSynced
 
@@ -77,6 +86,11 @@ type Controller struct {
 
 	iriMerger *ctrlcommon.IRISecretMerger
 
+	// openshiftConfigSecretLister reads Secrets in openshift-config, such as
+	// the ones BGP VIP peer passwordSecret references point at. Objects are
+	// cache-owned and must not be mutated.
+	openshiftConfigSecretLister corelistersv1.SecretLister
+
 	queue workqueue.TypedRateLimitingInterface[string]
 
 	urlClearOnce sync.Once
@@ -86,12 +100,14 @@ type Controller struct {
 func New(
 	templatesDir string,
 	ccInformer mcfginformersv1.ControllerConfigInformer,
+	mcInformer mcfginformersv1.MachineConfigInformer,
 	secretsInformer coreinformersv1.SecretInformer,
 	iriSecretsInformer coreinformersv1.SecretInformer,
 	iriInformer mcfginformersv1.InternalReleaseImageInformer,
 	apiserverInformer configinformersv1.APIServerInformer,
 	kubeClient clientset.Interface,
 	mcfgClient mcfgclientset.Interface,
+	fgHandler ctrlcommon.FeatureGatesHandler,
 ) *Controller {
 	eventBroadcaster := record.NewBroadcaster()
 	eventBroadcaster.StartLogging(klog.Infof)
@@ -101,6 +117,7 @@ func New(
 		templatesDir:  templatesDir,
 		client:        mcfgClient,
 		kubeClient:    kubeClient,
+		fgHandler:     fgHandler,
 		eventRecorder: ctrlcommon.NamespacedEventRecorder(eventBroadcaster.NewRecorder(scheme.Scheme, corev1.EventSource{Component: "machineconfigcontroller-templatecontroller"})),
 		queue: workqueue.NewTypedRateLimitingQueueWithConfig[string](
 			workqueue.DefaultTypedControllerRateLimiter[string](),
@@ -112,15 +129,14 @@ func New(
 
 	ctrl.ccLister = ccInformer.Lister()
 	ctrl.ccListerSynced = ccInformer.Informer().HasSynced
+	ctrl.mcLister = mcInformer.Lister()
+	ctrl.mcListerSynced = mcInformer.Informer().HasSynced
 	ctrl.secretsInformerSynced = secretsInformer.Informer().HasSynced
+	ctrl.openshiftConfigSecretLister = secretsInformer.Lister()
 	ctrl.apiserverLister = apiserverInformer.Lister()
 	ctrl.apiserverListerSynced = apiserverInformer.Informer().HasSynced
 
-	if iriSecretsInformer != nil {
-		ctrl.iriSecretsInformerSynced = iriSecretsInformer.Informer().HasSynced
-	} else {
-		ctrl.iriSecretsInformerSynced = func() bool { return true }
-	}
+	ctrl.iriSecretsInformerSynced = iriSecretsInformer.Informer().HasSynced
 	ctrl.iriInformerSynced = iriInformer.Informer().HasSynced
 	ctrl.iriMerger = ctrlcommon.NewIRISecretMerger(iriSecretsInformer.Lister(), ctrl.ccLister, iriInformer.Lister())
 
@@ -137,15 +153,32 @@ func New(
 		DeleteFunc: ctrl.deleteSecret,
 	})
 
-	// Watch the IRI auth secret in the MCO namespace so that when credentials
-	// are rotated the pull secret rendered into 00-master/00-worker is updated.
-	// Both informers are nil when the NoRegistryClusterInstall feature gate is
-	// off (the CRD doesn't exist on those clusters).
-	if iriSecretsInformer != nil {
-		iriSecretsInformer.Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
-			AddFunc:    ctrl.addSecret,
-			UpdateFunc: ctrl.updateSecret,
-		})
+	// Watch the IRI auth secret in the MCO namespace so that the pull secret
+	// rendered into 00-master/00-worker follows it: updated when credentials are
+	// rotated, and stripped of those credentials when the secret is deleted.
+	//
+	// Both IRI registrations below report their error rather than discarding it.
+	// New cannot fail, so this is not fatal, but a dropped registration is the
+	// kind of failure that otherwise shows up only as credentials that silently
+	// stop being refreshed; it needs to be in the logs.
+	if _, err := iriSecretsInformer.Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
+		AddFunc:    ctrl.addSecret,
+		UpdateFunc: ctrl.updateSecret,
+		DeleteFunc: ctrl.deleteIRISecret,
+	}); err != nil {
+		utilruntime.HandleError(fmt.Errorf("could not watch the InternalReleaseImage auth secret; rotated IRI registry credentials will not reach the rendered pull secret: %w", err))
+	}
+
+	// Whether the InternalReleaseImage resource exists decides whether IRI
+	// registry credentials belong in the rendered pull secret, so re-render on
+	// every change to it. This is also what recovers the render when the IRI
+	// informer syncs after Run has already stopped waiting for it.
+	if _, err := iriInformer.Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
+		AddFunc:    ctrl.addInternalReleaseImage,
+		UpdateFunc: ctrl.updateInternalReleaseImage,
+		DeleteFunc: ctrl.deleteInternalReleaseImage,
+	}); err != nil {
+		utilruntime.HandleError(fmt.Errorf("could not watch InternalReleaseImage; the rendered pull secret will not follow changes to it: %w", err))
 	}
 
 	apiserverInformer.Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
@@ -158,10 +191,59 @@ func New(
 }
 
 func (ctrl *Controller) filterSecret(secret *corev1.Secret) {
-	if secret.Name == "pull-secret" || secret.Name == ctrlcommon.InternalReleaseImageAuthSecretName {
+	// Check if this is the IRI auth secret
+	if secret.Namespace == ctrlcommon.MCONamespace && secret.Name == ctrlcommon.InternalReleaseImageAuthSecretName {
 		ctrl.enqueueController()
-		klog.Infof("Re-syncing ControllerConfig due to secret %s change", secret.Name)
+		klog.Infof("Re-syncing ControllerConfig due to secret %s/%s change", secret.Namespace, secret.Name)
+		return
 	}
+
+	// Check if this is the configured global pull secret
+	cfg, err := ctrl.ccLister.Get(ctrlcommon.ControllerConfigName)
+	if err != nil {
+		// If we can't get the ControllerConfig, we can't determine if this secret
+		// is the pull secret, so skip the check. The controller will eventually
+		// sync when the ControllerConfig is available.
+		klog.V(4).Infof("Could not get ControllerConfig to check secret %s/%s: %v", secret.Namespace, secret.Name, err)
+		return
+	}
+
+	if cfg.Spec.PullSecret != nil &&
+		secret.Namespace == cfg.Spec.PullSecret.Namespace &&
+		secret.Name == cfg.Spec.PullSecret.Name {
+		ctrl.enqueueController()
+		klog.Infof("Re-syncing ControllerConfig due to secret %s/%s change", secret.Namespace, secret.Name)
+		return
+	}
+
+	// Check if this is a BGP VIP peer password Secret: the peers file is
+	// rendered from it, so rotation must re-render.
+	if isReferencedBGPVIPPasswordSecret(cfg, secret) {
+		ctrl.enqueueControllerConfig(cfg)
+		klog.Infof("Re-syncing ControllerConfig due to BGP VIP password secret %s/%s change", secret.Namespace, secret.Name)
+	}
+}
+
+// isReferencedBGPVIPPasswordSecret reports whether secret is referenced by a
+// passwordSecret in the ControllerConfig's BGP VIP peers transport. Every
+// Secret event in the cluster can reach this (the IRI informer is not
+// namespaced), so the cheap checks come before the payload is parsed.
+func isReferencedBGPVIPPasswordSecret(cfg *mcfgv1.ControllerConfig, secret *corev1.Secret) bool {
+	if secret.Namespace != ctrlcommon.OpenshiftConfigNamespace || cfg.Spec.BGPVIPPeersJSON == "" ||
+		!ctrlcommon.IsBGPVIPManagement(cfg.Spec.Infra) {
+		return false
+	}
+	refs, err := ctrlcommon.BGPVIPPasswordSecretRefs(cfg.Spec.BGPVIPPeersJSON)
+	if err != nil {
+		klog.V(4).Infof("Could not read the BGP VIP password Secret references from ControllerConfig %s: %v", cfg.Name, err)
+		return false
+	}
+	for _, ref := range refs {
+		if ref.Namespace == secret.Namespace && ref.Name == secret.Name {
+			return true
+		}
+	}
+	return false
 }
 
 func (ctrl *Controller) addSecret(obj interface{}) {
@@ -170,7 +252,7 @@ func (ctrl *Controller) addSecret(obj interface{}) {
 		ctrl.deleteSecret(secret)
 		return
 	}
-	klog.V(4).Infof("Add Secret %v", secret)
+	klog.V(4).Infof("Add Secret %s/%s", secret.Namespace, secret.Name)
 	ctrl.filterSecret(secret)
 }
 
@@ -178,7 +260,7 @@ func (ctrl *Controller) updateSecret(old, newObj interface{}) {
 	oldSecret := old.(*corev1.Secret)
 	newSecret := newObj.(*corev1.Secret)
 
-	klog.V(4).Infof("Update Secret %v", newSecret)
+	klog.V(4).Infof("Update Secret %s/%s", newSecret.Namespace, newSecret.Name)
 
 	// Only trigger resync if the secret data actually changed
 	// This prevents log spam from informer resyncs and watch reconnections
@@ -189,8 +271,6 @@ func (ctrl *Controller) updateSecret(old, newObj interface{}) {
 
 func (ctrl *Controller) deleteSecret(obj interface{}) {
 	secret, ok := obj.(*corev1.Secret)
-	klog.V(4).Infof("Delete Secret %v", secret)
-
 	if !ok {
 		tombstone, ok := obj.(cache.DeletedFinalStateUnknown)
 		if !ok {
@@ -204,6 +284,8 @@ func (ctrl *Controller) deleteSecret(obj interface{}) {
 		}
 	}
 
+	klog.V(4).Infof("Delete Secret %s/%s", secret.Namespace, secret.Name)
+
 	if secret.Name == "pull-secret" {
 		cfg, err := ctrl.ccLister.Get(ctrlcommon.ControllerConfigName)
 		if err != nil {
@@ -211,8 +293,22 @@ func (ctrl *Controller) deleteSecret(obj interface{}) {
 			return
 		}
 		klog.V(4).Infof("Re-syncing ControllerConfig %s due to secret deletion", cfg.Name)
-		// TODO(runcom): should we resync w/o a secret which is going to just cause the controller to fail when trying to get the secret itself?
-		// ctrl.enqueueControllerConfig(cfg)
+		return
+	}
+
+	if secret.Namespace != ctrlcommon.OpenshiftConfigNamespace {
+		return
+	}
+	cfg, err := ctrl.ccLister.Get(ctrlcommon.ControllerConfigName)
+	if err != nil {
+		klog.V(4).Infof("Could not get ControllerConfig to check deleted secret %s/%s: %v", secret.Namespace, secret.Name, err)
+		return
+	}
+	// A deleted BGP VIP password Secret makes the peers file unrenderable:
+	// re-sync so the failure is reported (the last good MachineConfig stays).
+	if isReferencedBGPVIPPasswordSecret(cfg, secret) {
+		ctrl.enqueueControllerConfig(cfg)
+		klog.Infof("Re-syncing ControllerConfig due to BGP VIP password secret %s/%s deletion", secret.Namespace, secret.Name)
 	}
 }
 
@@ -234,14 +330,12 @@ func (ctrl *Controller) addAPIServer(obj interface{}) {
 }
 
 func (ctrl *Controller) updateAPIServer(old, cur interface{}) {
-
 	oldAPIServer := old.(*configv1.APIServer)
 	newAPIServer := cur.(*configv1.APIServer)
 	if !reflect.DeepEqual(oldAPIServer.Spec, newAPIServer.Spec) {
 		klog.V(4).Infof("Updating APIServer: %s", newAPIServer.Name)
 		ctrl.filterAPIServer(newAPIServer)
 	}
-
 }
 
 func (ctrl *Controller) deleteAPIServer(obj interface{}) {
@@ -273,46 +367,31 @@ func (ctrl *Controller) enqueueController() {
 	ctrl.enqueueControllerConfig(cfg)
 }
 
-func (ctrl *Controller) updateFeature(old, cur interface{}) {
-	oldFeature := old.(*configv1.FeatureGate)
-	newFeature := cur.(*configv1.FeatureGate)
-	if !reflect.DeepEqual(oldFeature.Spec, newFeature.Spec) {
-		klog.V(4).Infof("Updating Feature: %s", newFeature.Name)
-		ctrl.enqueueController()
-	}
-}
-
-func (ctrl *Controller) addFeature(obj interface{}) {
-	features := obj.(*configv1.FeatureGate)
-	klog.V(4).Infof("Adding Feature: %s", features.Name)
-	ctrl.enqueueController()
-}
-
-func (ctrl *Controller) deleteFeature(obj interface{}) {
-	features, ok := obj.(*configv1.FeatureGate)
-	if !ok {
-		tombstone, ok := obj.(cache.DeletedFinalStateUnknown)
-		if !ok {
-			utilruntime.HandleError(fmt.Errorf("couldn't get object from tombstone %#v", obj))
-			return
-		}
-		features, ok = tombstone.Obj.(*configv1.FeatureGate)
-		if !ok {
-			utilruntime.HandleError(fmt.Errorf("tombstone contained object that is not a FeatureGate %#v", obj))
-			return
-		}
-	}
-	klog.V(4).Infof("Deleting Feature %s", features.Name)
-	ctrl.enqueueController()
-}
-
 // Run executes the template controller
 func (ctrl *Controller) Run(ctx context.Context, workers int) {
 	defer utilruntime.HandleCrash()
 	defer ctrl.queue.ShutDown()
 
-	if !cache.WaitForCacheSync(ctx.Done(), ctrl.ccListerSynced, ctrl.secretsInformerSynced, ctrl.iriSecretsInformerSynced, ctrl.iriInformerSynced) {
+	ctrl.tlsGroupPreferencesEnabled = ctrl.fgHandler.Enabled(features.FeatureGateTLSGroupPreferences)
+
+	if !cache.WaitForCacheSync(ctx.Done(), ctrl.ccListerSynced, ctrl.mcListerSynced, ctrl.secretsInformerSynced, ctrl.apiserverListerSynced) {
 		return
+	}
+
+	// The IRI caches are deliberately not part of the wait above. The
+	// InternalReleaseImage CRD is not served on every cluster, and
+	// cache.WaitForCacheSync has no timeout: it only returns once the caches
+	// sync or ctx is cancelled. Waiting on caches that can never sync would
+	// silently stop every MachineConfig from rendering wherever that CRD is
+	// missing, so only wait when it is actually served — and even then bound
+	// the wait. Starting without the credentials is safe either way: the merger
+	// skips the merge while the cache is cold, and the IRI informers re-enqueue
+	// a render as soon as they do sync.
+	switch {
+	case !ctrlcommon.IRICRDServed(ctx, ctrl.kubeClient.Discovery(), ctrlcommon.IRIDiscoveryTimeout):
+		klog.Info("InternalReleaseImage CRD is not served; starting without IRI registry credentials in the rendered pull secret")
+	case !ctrlcommon.WaitForIRICaches(ctx, ctrlcommon.IRICacheSyncTimeout, ctrl.iriInformerSynced, ctrl.iriSecretsInformerSynced):
+		klog.Infof("InternalReleaseImage caches did not sync within %s; starting without IRI registry credentials in the rendered pull secret", ctrlcommon.IRICacheSyncTimeout)
 	}
 
 	klog.Info("Starting MachineConfigController-TemplateController")
@@ -376,27 +455,6 @@ func (ctrl *Controller) enqueue(config *mcfgv1.ControllerConfig) {
 	}
 
 	ctrl.queue.Add(key)
-}
-
-func (ctrl *Controller) enqueueRateLimited(controllerconfig *mcfgv1.ControllerConfig) {
-	key, err := cache.DeletionHandlingMetaNamespaceKeyFunc(controllerconfig)
-	if err != nil {
-		utilruntime.HandleError(fmt.Errorf("couldn't get key for object %#v: %w", controllerconfig, err))
-		return
-	}
-
-	ctrl.queue.AddRateLimited(key)
-}
-
-// enqueueAfter will enqueue a controllerconfig after the provided amount of time.
-func (ctrl *Controller) enqueueAfter(controllerconfig *mcfgv1.ControllerConfig, after time.Duration) {
-	key, err := cache.DeletionHandlingMetaNamespaceKeyFunc(controllerconfig)
-	if err != nil {
-		utilruntime.HandleError(fmt.Errorf("couldn't get key for object %#v: %w", controllerconfig, err))
-		return
-	}
-
-	ctrl.queue.AddAfter(key, after)
 }
 
 // worker runs a worker thread that just dequeues items, processes them, and marks them done.
@@ -595,6 +653,15 @@ func (ctrl *Controller) syncControllerConfig(key string) error {
 		return ctrl.syncFailingStatus(cfg, err)
 	}
 
+	// Resolve the BGP VIP peer password Secrets into the peers file content
+	// before any MachineConfig write (including the image URL cleanup below):
+	// on failure nothing is applied, so the last good MachineConfigs (and the
+	// peers file the nodes have) stay in place.
+	bgpVIPPeersFile, err := bgpVIPPeersFileJSON(cfg, ctrl.getBGPVIPSecret)
+	if err != nil {
+		return ctrl.syncFailingStatus(cfg, fmt.Errorf("could not render the BGP VIP peers file: %w", err))
+	}
+
 	// TODO: To be removed when 4.22 is EOL
 	// Since 4.22 templated/generated (non-rendered) MCs no longer set the
 	// OS and Extensions URLs and if given, the render controller ignores their
@@ -604,7 +671,17 @@ func (ctrl *Controller) syncControllerConfig(key string) error {
 		klog.Warningf("Clearing MCs URLs has failed: %v", clearErr)
 	}
 
-	mcs, err := getMachineConfigsForControllerConfig(ctrl.templatesDir, cfg, clusterPullSecretRaw, apiServer)
+	fipsEnabled, err := ctrlcommon.IsFIPSEnabledForCluster(ctrl.mcLister)
+	if err != nil {
+		return ctrl.syncFailingStatus(cfg, err)
+	}
+
+	groupOpts := ctrlcommon.TLSGroupsOptions{
+		FIPSEnabled: fipsEnabled,
+		Enabled:     ctrl.tlsGroupPreferencesEnabled,
+	}
+
+	mcs, err := getMachineConfigsForControllerConfig(ctrl.templatesDir, cfg, clusterPullSecretRaw, bgpVIPPeersFile, apiServer, groupOpts, ctrl.fgHandler)
 	if err != nil {
 		return ctrl.syncFailingStatus(cfg, err)
 	}
@@ -656,17 +733,44 @@ func (ctrl *Controller) clearImageURLs() error {
 	return err
 }
 
-func getMachineConfigsForControllerConfig(templatesDir string, config *mcfgv1.ControllerConfig, clusterPullSecretRaw []byte, apiServer *configv1.APIServer) ([]*mcfgv1.MachineConfig, error) {
+// getBGPVIPSecret reads a BGP VIP password Secret from the openshift-config
+// Secret informer cache.
+func (ctrl *Controller) getBGPVIPSecret(namespace, name string) (*corev1.Secret, error) {
+	return ctrl.openshiftConfigSecretLister.Secrets(namespace).Get(name)
+}
+
+// bgpVIPPeersFileJSON returns the frr-peers.json content for a ControllerConfig:
+// its BGP VIP peers transport with the passwordSecret references resolved
+// through getSecret. Without active BGP VIP management the peers file is not
+// consumed (the frr-k8s static pod is disabled) and renders empty, so a stale
+// transport can never fail the render.
+func bgpVIPPeersFileJSON(config *mcfgv1.ControllerConfig, getSecret ctrlcommon.BGPVIPSecretGetter) (string, error) {
+	if !ctrlcommon.IsBGPVIPManagement(config.Spec.Infra) {
+		return "", nil
+	}
+	return ctrlcommon.ResolveBGPVIPPeersJSON(config.Spec.BGPVIPPeersJSON, getSecret)
+}
+
+func getMachineConfigsForControllerConfig(templatesDir string, config *mcfgv1.ControllerConfig, clusterPullSecretRaw []byte, bgpVIPPeersFile string, apiServer *configv1.APIServer, groupOpts ctrlcommon.TLSGroupsOptions, fgHandler ctrlcommon.FeatureGatesHandler) ([]*mcfgv1.MachineConfig, error) {
 	buf := &bytes.Buffer{}
 	if err := json.Compact(buf, clusterPullSecretRaw); err != nil {
 		return nil, fmt.Errorf("couldn't compact pullsecret %q: %w", string(clusterPullSecretRaw), err)
 	}
 	tlsMinVersion, tlsCipherSuites := ctrlcommon.GetSecurityProfileCiphersFromAPIServer(apiServer)
+	tlsCurvePreferences := ctrlcommon.GetSecurityProfileGroupsFromAPIServer(apiServer, groupOpts)
+	var serverTLSGroups []string
+	for _, id := range tlsCurvePreferences {
+		serverTLSGroups = append(serverTLSGroups, strconv.FormatInt(int64(id), 10))
+	}
 	rc := &RenderConfig{
 		ControllerConfigSpec: &config.Spec,
 		PullSecret:           string(buf.Bytes()),
 		TLSMinVersion:        tlsMinVersion,
 		TLSCipherSuites:      tlsCipherSuites,
+		TLSCurvePreferences:  tlsCurvePreferences,
+		ServerTLSGroups:      serverTLSGroups,
+		BGPVIPPeersFileJSON:  bgpVIPPeersFile,
+		FeatureGates:         fgHandler,
 	}
 	mcs, err := generateTemplateMachineConfigs(rc, templatesDir)
 	if err != nil {
@@ -682,7 +786,14 @@ func getMachineConfigsForControllerConfig(templatesDir string, config *mcfgv1.Co
 	return mcs, nil
 }
 
-// RunBootstrap runs the tempate controller in boostrap mode.
-func RunBootstrap(templatesDir string, config *mcfgv1.ControllerConfig, pullSecretRaw []byte, apiServer *configv1.APIServer) ([]*mcfgv1.MachineConfig, error) {
-	return getMachineConfigsForControllerConfig(templatesDir, config, pullSecretRaw, apiServer)
+// RunBootstrap runs the template controller in bootstrap mode. getBGPVIPSecret
+// resolves the BGP VIP peer passwordSecret references (from the bootstrap
+// manifests); it may be nil when no Secrets are available, in which case a
+// referenced password fails the render.
+func RunBootstrap(templatesDir string, config *mcfgv1.ControllerConfig, pullSecretRaw []byte, apiServer *configv1.APIServer, groupOpts ctrlcommon.TLSGroupsOptions, getBGPVIPSecret ctrlcommon.BGPVIPSecretGetter, fgHandler ctrlcommon.FeatureGatesHandler) ([]*mcfgv1.MachineConfig, error) {
+	bgpVIPPeersFile, err := bgpVIPPeersFileJSON(config, getBGPVIPSecret)
+	if err != nil {
+		return nil, fmt.Errorf("could not render the BGP VIP peers file: %w", err)
+	}
+	return getMachineConfigsForControllerConfig(templatesDir, config, pullSecretRaw, bgpVIPPeersFile, apiServer, groupOpts, fgHandler)
 }

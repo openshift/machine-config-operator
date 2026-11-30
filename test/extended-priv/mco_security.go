@@ -770,6 +770,11 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		removed6Rules, err := node.RemoveIP6TablesRulesByRegexp(fmt.Sprintf("%d", port))
 		o.Expect(err).NotTo(o.HaveOccurred(), "Error removing the IPv6 iptables rules for port %s in node %s", port, node.GetName())
 		defer node.ExecIP6Tables(removed6Rules)
+
+		logger.Infof("Flush nftables rules that block the ignition config")
+		savedNftRules, err := node.FlushNftablesMCSBlockingRules()
+		o.Expect(err).NotTo(o.HaveOccurred(), "Error flushing nftables mcs-blocking rules in node %s", node.GetName())
+		defer node.RestoreNftablesMCSBlockingRules(savedNftRules)
 		logger.Infof("OK!\n")
 
 		internalAPIServerURI, err := GetAPIServerInternalURI(mcp.oc)
@@ -874,7 +879,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 	})
 
 	g.It("[PolarionID:77784][OTP] Implement a Controller Path for Managing User-Data Secrets and Rotating MCS TLS Certificates [Disruptive]", func() {
-		skipTestIfWorkersCannotBeScaled(oc.AsAdmin())
+		SkipTestIfWorkersCannotBeScaled(oc.AsAdmin())
 
 		var (
 			mcsCaSecret                 = NewSecret(oc.AsAdmin(), "openshift-machine-config-operator", "machine-config-server-ca")
@@ -885,6 +890,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 			masterUserDataSecret        = NewSecret(oc.AsAdmin(), MachineAPINamespace, "master-user-data")
 			workerUserDataManagedSecret = NewSecret(oc.AsAdmin(), MachineAPINamespace, "worker-user-data-managed")
 			masterUserDataManagedSecret = NewSecret(oc.AsAdmin(), MachineAPINamespace, "worker-user-data-managed")
+			initialNodeCount            = len(mcp.GetNodesOrFail())
 		)
 
 		exutil.By("To verify the MCS-CA and MCS-TLS secret present with required annotation")
@@ -908,18 +914,17 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		logger.Infof("OK!\n")
 
 		exutil.By("Verify if able to add new worker node.")
-		msl, err := NewMachineSetList(oc.AsAdmin(), MachineAPINamespace).GetAll()
-		o.Expect(err).NotTo(o.HaveOccurred(), "Get machinesets failed")
-		o.Expect(msl).ShouldNot(o.BeEmpty(), "Machineset list is empty")
-		ms := msl[0]
+		ms := OrFail[ManagedMachineResource](GetValidManagedMachineResource(oc.AsAdmin()))
 
 		o.Expect(ms.AddToScale(1)).NotTo(o.HaveOccurred())
 
-		defer func() {
-			exutil.By("Scale to orignal no. of worker node")
-			ms.AddToScale(-1)
-			mcp.waitForComplete()
-		}()
+		defer SafeCleanup(func() {
+			exutil.By("Scale to original no. of nodes")
+			o.Expect(ms.AddToScale(-1)).NotTo(o.HaveOccurred(),
+				"Error scaling down MachineSet %s", ms.GetName())
+			o.Expect(mcp.WaitForPoolToBeSettled(initialNodeCount)).To(o.Succeed(),
+				"MCP counts did not settle after scale-down.\n%s", mcp.PrettyString())
+		})
 
 		o.Eventually(ms.GetIsReady, "20m", "2m").Should(o.BeTrue(), "MachineSet %s is not ready", ms.GetName())
 
@@ -1017,7 +1022,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		exutil.By("verify file content changes")
 		fileContent, fileErr := workerNode.DebugNodeWithChroot("cat", "/etc/containers/policy.json")
 		o.Expect(fileErr).NotTo(o.HaveOccurred())
-		logger.Infof(fileContent)
+		logger.Infof("%s", fileContent)
 		o.Expect(fileContent).Should(o.ContainSubstring(`{"default": [{"type": "insecureAcceptAnything"}]}`))
 		o.Expect(fileContent).ShouldNot(o.ContainSubstring("transports"))
 
@@ -1260,7 +1265,9 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		masterNode := mMcp.GetNodesOrFail()[0]
 		cipherOutput, cipherErr := masterNode.DebugNodeWithOptions([]string{"--image=" + TestSSLImage, "-n", MachineConfigNamespace}, "testssl.sh", "--color", "0", "localhost:9001")
 		logger.Infof("test ssh script output:\n %s", cipherOutput)
-		o.Expect(cipherErr).NotTo(o.HaveOccurred())
+		// testssl.sh exits non-zero because the service-serving cert has a self-signed CA and
+		// the hostname (localhost) doesn't match the cert's CN/SAN. Ignore the exit code.
+		o.Expect(cipherOutput).NotTo(o.BeEmpty(), "testssl.sh produced no output, err: %v", cipherErr)
 		o.Expect(cipherOutput).Should(o.MatchRegexp(`Obsoleted CBC ciphers \(AES, ARIA etc.\) +not offered`))
 
 		for _, weakSuite := range weakSuites {

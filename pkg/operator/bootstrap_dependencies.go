@@ -4,9 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	configv1 "github.com/openshift/api/config/v1"
+	mcfgv1alpha1 "github.com/openshift/api/machineconfiguration/v1alpha1"
 	configscheme "github.com/openshift/client-go/config/clientset/versioned/scheme"
+	mcfgscheme "github.com/openshift/client-go/machineconfiguration/clientset/versioned/scheme"
+	ctrlcommon "github.com/openshift/machine-config-operator/pkg/controller/common"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/scheme"
@@ -25,6 +29,7 @@ type BootstrapDependenciesFiles struct {
 	MCSCAFile              string
 	KubeAPIServerServingCA string
 	PullSecret             string
+	BGPVIPConfig           string
 }
 
 // Validate ensures all required files are set and all provided file paths exist.
@@ -45,6 +50,7 @@ func (b BootstrapDependenciesFiles) Validate() error {
 		{"CloudProviderCA", b.CloudProviderCA, false},
 		{"AdditionalTrustBundle", b.AdditionalTrustBundle, false},
 		{"CloudConfig", b.CloudConfig, false},
+		{"BGPVIPConfig", b.BGPVIPConfig, false},
 	}
 	for _, file := range files {
 		if err := b.validateFile(file.name, file.path, file.required); err != nil {
@@ -87,6 +93,12 @@ type BootstrapDependencies struct {
 	KubeAPIServerServingCA string
 	MCSCA                  string
 	AdditionalTrustBundle  string
+	// BGPVIPPeersJSON is the ControllerConfig transport: passwordSecret
+	// references only, never plaintext.
+	BGPVIPPeersJSON string
+	// BGPVIPPeersFileJSON is the bootstrap node's frr-peers.json content,
+	// with the references resolved. It never enters the ControllerConfig.
+	BGPVIPPeersFileJSON string
 }
 
 // NewBootstrapDependencies creates a new BootstrapDependencies instance by validating and loading
@@ -129,6 +141,9 @@ func (b *BootstrapDependencies) fillDependencies() error {
 		return err
 	}
 	if err := b.fillClusterConfig(); err != nil {
+		return err
+	}
+	if err := b.fillBGPVIPConfig(b.Files.BGPVIPConfig); err != nil {
 		return err
 	}
 	if err := b.fillCloudConfigData(); err != nil {
@@ -184,6 +199,12 @@ func readConfigCR[T runtime.Object](path string) (T, error) {
 // readCoreCR reads and decodes a Kubernetes core API object from a file.
 func readCoreCR[T runtime.Object](path string) (T, error) {
 	return readCR[T](path, scheme.Codecs.UniversalDecoder(corev1.SchemeGroupVersion))
+}
+
+// readMcfgCR reads and decodes a machineconfiguration.openshift.io custom
+// resource from a file.
+func readMcfgCR[T runtime.Object](path string) (T, error) {
+	return readCR[T](path, mcfgscheme.Codecs.UniversalDecoder(mcfgv1alpha1.GroupVersion))
 }
 
 // readString reads the entire contents of a file and returns it as a string.
@@ -275,4 +296,79 @@ func (b *BootstrapDependencies) fillClusterConfig() error {
 		return fmt.Errorf("failed to read ClusterConfig file %s: %w", b.Files.ClusterConfig, err)
 	}
 	return nil
+}
+
+// fillBGPVIPConfig loads the optional BGPVIPConfig CR manifest. It produces
+// two payloads: the ControllerConfig transport (BGPVIPPeersJSON), which only
+// references the password Secrets, and the content of the bootstrap node's own
+// frr-peers.json (BGPVIPPeersFileJSON), with the references resolved from the
+// installer's Secret manifests. The VIPs come from the Infrastructure
+// manifest, which fillCRs loads earlier.
+func (b *BootstrapDependencies) fillBGPVIPConfig(path string) error {
+	if path == "" {
+		return nil
+	}
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		return nil // optional: only present when BGP VIP management is enabled
+	}
+	cr, err := readMcfgCR[*mcfgv1alpha1.BGPVIPConfig](path)
+	if err != nil {
+		return fmt.Errorf("failed to read the BGPVIPConfig manifest: %w", err)
+	}
+	transport, err := bgpVIPPeersJSONFromCR(cr, b.Infrastructure)
+	if err != nil {
+		return err
+	}
+	// A missing or invalid Secret manifest fails the bootstrap render: the
+	// bootstrap node and the first master boot need the password.
+	peersFile, err := ctrlcommon.ResolveBGPVIPPeersJSON(transport, bgpVIPFileSecretGetter(filepath.Dir(path)))
+	if err != nil {
+		return err
+	}
+	b.BGPVIPPeersJSON = transport
+	b.BGPVIPPeersFileJSON = peersFile
+	return nil
+}
+
+// bgpVIPFileSecretGetter returns the bootstrap-time Secret source: a
+// passwordSecret reference is resolved from the installer-generated Secret
+// manifest (openshift-config/<name>) found among the YAML manifests in dir —
+// the directory holding the BGPVIPConfig manifest. The manifests are matched
+// by kind, namespace and name rather than by file name, so the installer is
+// free to name its files. A referenced Secret that is not there is an error.
+func bgpVIPFileSecretGetter(dir string) ctrlcommon.BGPVIPSecretGetter {
+	return func(namespace, name string) (*corev1.Secret, error) {
+		if namespace != ctrlcommon.OpenshiftConfigNamespace {
+			return nil, fmt.Errorf("BGP VIP password Secrets must live in %s, not %s", ctrlcommon.OpenshiftConfigNamespace, namespace)
+		}
+		secret, err := findBGPVIPPasswordSecretManifest(dir, name)
+		if err != nil {
+			return nil, err
+		}
+		return ctrlcommon.SecretWithStringDataMerged(secret), nil
+	}
+}
+
+// findBGPVIPPasswordSecretManifest scans the YAML manifests in dir for the
+// Secret openshift-config/<name>. Files that are not a core Secret are
+// skipped; the directory holds every installer manifest.
+func findBGPVIPPasswordSecretManifest(dir, name string) (*corev1.Secret, error) {
+	var paths []string
+	for _, pattern := range []string{"*.yaml", "*.yml"} {
+		matches, err := filepath.Glob(filepath.Join(dir, pattern))
+		if err != nil {
+			return nil, fmt.Errorf("failed to list manifests in %s: %w", dir, err)
+		}
+		paths = append(paths, matches...)
+	}
+	for _, path := range paths {
+		secret, err := readCoreCR[*corev1.Secret](path)
+		if err != nil {
+			continue
+		}
+		if secret.Namespace == ctrlcommon.OpenshiftConfigNamespace && secret.Name == name {
+			return secret, nil
+		}
+	}
+	return nil, fmt.Errorf("no manifest for the BGP VIP password Secret openshift-config/%s found in %s", name, dir)
 }

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	ign3types "github.com/coreos/ignition/v2/config/v3_5/types"
+	ign3types "github.com/coreos/ignition/v2/config/v3_6/types"
 	mcfgv1 "github.com/openshift/api/machineconfiguration/v1"
 	"github.com/openshift/machine-config-operator/pkg/apihelpers"
 	ctrlcommon "github.com/openshift/machine-config-operator/pkg/controller/common"
@@ -31,7 +31,7 @@ func TestMCCReconcileAfterBadMC(t *testing.T) {
 	// create a MC that contains a valid ignition config but is not reconcilable
 	mcadd := createMCToAddFile("add-a-file", "/etc/mytestconfs", "test")
 	ignCfg, err := ctrlcommon.ParseAndConvertConfig(mcadd.Spec.Config.Raw)
-	require.Nil(t, err, "failed to parse ignition config")
+	require.NoError(t, err, "failed to parse ignition config")
 	ignCfg.Storage.Disks = []ign3types.Disk{
 		{
 			Device: "/one",

@@ -27,6 +27,7 @@ import (
 	"github.com/opencontainers/go-digest"
 	apicfgv1 "github.com/openshift/api/config/v1"
 	apicfgv1alpha1 "github.com/openshift/api/config/v1alpha1"
+	features "github.com/openshift/api/features"
 
 	imagev1 "github.com/openshift/api/image/v1"
 	mcfgv1 "github.com/openshift/api/machineconfiguration/v1"
@@ -123,6 +124,10 @@ func (b *Bootstrap) Run(destDir string) error {
 		iriTLSCert           *corev1.Secret
 		osImageStream        *mcfgv1.OSImageStream
 		iriCredentialsSecret *corev1.Secret
+		// openshiftConfigSecrets holds the openshift-config Secret
+		// manifests by name; BGP VIP peer passwordSecret references resolve
+		// from it.
+		openshiftConfigSecrets = map[string]*corev1.Secret{}
 	)
 	for _, info := range infos {
 		if info.IsDir() {
@@ -214,6 +219,13 @@ func (b *Bootstrap) Run(destDir string) error {
 				if obj.GetName() == ctrlcommon.InternalReleaseImageAuthSecretName {
 					iriCredentialsSecret = obj
 				}
+				if obj.GetNamespace() == ctrlcommon.OpenshiftConfigNamespace {
+					if _, dup := openshiftConfigSecrets[obj.GetName()]; dup {
+						klog.Warningf("ignoring duplicate manifest for Secret %s/%s in %q", obj.GetNamespace(), obj.GetName(), file.Name())
+					} else {
+						openshiftConfigSecrets[obj.GetName()] = obj
+					}
+				}
 			case *mcfgv1.OSImageStream:
 				// If given, it's treated as user input with config such as the default stream
 				osImageStream = obj
@@ -237,12 +249,19 @@ func (b *Bootstrap) Run(destDir string) error {
 		return fmt.Errorf("error creating feature gates handler: %w", err)
 	}
 
+	if !fgHandler.Enabled(features.FeatureGateTLSGroupPreferences) {
+		apiServer = pruneGatedTLSGroups(apiServer)
+		for i, kc := range kconfigs {
+			kconfigs[i] = pruneGatedKubeletConfigTLSGroups(kc)
+		}
+	}
+
 	// Deduplicate pools to avoid generated ones conflict with user overrides
 	if pools, err = filterPools(pools); err != nil {
 		return fmt.Errorf("error filtering pools: %w", err)
 	}
 
-	sysCtxFactory := buildSysContextFactory(pullSecret, cconfig, cconfig.Spec.Infra, imgCfg, icspRules, idmsRules, itmsRules)
+	sysCtxFactory := buildSysContextFactory(pullSecret, cconfig, imgCfg, icspRules, idmsRules, itmsRules)
 
 	// Enable OSImageStreams if the FeatureGate is active.
 	// Previously this also excluded ExternalTopologyMode (HyperShift) because
@@ -280,7 +299,27 @@ func (b *Bootstrap) Run(destDir string) error {
 		return fmt.Errorf("could not merge IRI credentials into pull secret for bootstrap: %w", err)
 	}
 
-	iconfigs, err := template.RunBootstrap(b.templatesDir, cconfig, pullSecretBytes, apiServer)
+	// FIPS state of the cluster being installed, taken from the MachineConfig
+	// manifests on disk rather than from this process.
+	fipsEnabled := ctrlcommon.IsFIPSEnabledForMachineConfigs(configs)
+	groupOpts := ctrlcommon.TLSGroupsOptions{
+		FIPSEnabled: fipsEnabled,
+		Enabled:     fgHandler.Enabled(features.FeatureGateTLSGroupPreferences),
+	}
+	klog.Infof("Bootstrap rendering: FIPS target=%t, TLSGroupPreferences=%t",
+		groupOpts.FIPSEnabled, groupOpts.Enabled)
+
+	// BGP VIP peer passwordSecret references (openshift-config) resolve from
+	// the installer's Secret manifests; the ControllerConfig only carries the
+	// references, the passwords go into the rendered peers file alone.
+	getBGPVIPSecret := func(namespace, name string) (*corev1.Secret, error) {
+		secret, ok := openshiftConfigSecrets[name]
+		if namespace != ctrlcommon.OpenshiftConfigNamespace || !ok {
+			return nil, fmt.Errorf("no manifest for Secret %s/%s found in %q", namespace, name, b.manifestDir)
+		}
+		return ctrlcommon.SecretWithStringDataMerged(secret), nil
+	}
+	iconfigs, err := template.RunBootstrap(b.templatesDir, cconfig, pullSecretBytes, apiServer, groupOpts, getBGPVIPSecret, fgHandler)
 	if err != nil {
 		return err
 	}
@@ -306,7 +345,7 @@ func (b *Bootstrap) Run(destDir string) error {
 	klog.Infof("Successfully generated MachineConfigs from containerruntime.")
 
 	if featureGate != nil {
-		featureConfigs, err := kubeletconfig.RunFeatureGateBootstrap(b.templatesDir, fgHandler, nodeConfig, cconfig, pools, apiServer)
+		featureConfigs, err := kubeletconfig.RunFeatureGateBootstrap(b.templatesDir, fgHandler, nodeConfig, cconfig, pools, apiServer, groupOpts)
 		if err != nil {
 			return err
 		}
@@ -323,7 +362,7 @@ func (b *Bootstrap) Run(destDir string) error {
 		}
 	}
 	if nodeConfig != nil {
-		nodeConfigs, err := kubeletconfig.RunNodeConfigBootstrap(b.templatesDir, fgHandler, cconfig, nodeConfig, pools, apiServer)
+		nodeConfigs, err := kubeletconfig.RunNodeConfigBootstrap(b.templatesDir, fgHandler, cconfig, nodeConfig, pools, apiServer, groupOpts)
 		if err != nil {
 			return err
 		}
@@ -332,7 +371,7 @@ func (b *Bootstrap) Run(destDir string) error {
 	klog.Infof("Successfully generated MachineConfigs from node.Configs.")
 
 	if len(kconfigs) > 0 {
-		kconfigs, err := kubeletconfig.RunKubeletBootstrap(b.templatesDir, kconfigs, cconfig, fgHandler, nodeConfig, pools, apiServer)
+		kconfigs, err := kubeletconfig.RunKubeletBootstrap(b.templatesDir, kconfigs, cconfig, fgHandler, nodeConfig, pools, apiServer, groupOpts)
 		if err != nil {
 			return err
 		}
@@ -341,7 +380,17 @@ func (b *Bootstrap) Run(destDir string) error {
 	klog.Infof("Successfully generated MachineConfigs from kubelet configs.")
 
 	if iri {
-		iriConfigs, err := internalreleaseimage.RunInternalReleaseImageBootstrap(iriTLSCert, iriCredentialsSecret, cconfig)
+		// apiServer is nil when the installer does not ship an APIServer manifest, which
+		// is the common case for a cluster that never customises the TLS profile. The
+		// renderer then falls back to Intermediate, matching what the in-cluster
+		// controller will render once it can read the real object. A cluster that does
+		// customise the profile and whose installer omits the manifest gets one extra
+		// MachineConfig revision, and one registry restart, early in the install.
+		var tlsProfile *apicfgv1.TLSSecurityProfile
+		if apiServer != nil {
+			tlsProfile = apiServer.Spec.TLSSecurityProfile
+		}
+		iriConfigs, err := internalreleaseimage.RunInternalReleaseImageBootstrap(iriTLSCert, iriCredentialsSecret, cconfig, tlsProfile)
 		if err != nil {
 			return err
 		}
@@ -523,7 +572,6 @@ func (b *Bootstrap) fetchOSImageStream(
 func buildSysContextFactory(
 	pullSecret *corev1.Secret,
 	cconfig *mcfgv1.ControllerConfig,
-	infra *apicfgv1.Infrastructure,
 	imgCfg *apicfgv1.Image,
 	icspRules []*apioperatorsv1alpha1.ImageContentSourcePolicy,
 	idmsRules []*apicfgv1.ImageDigestMirrorSet,
@@ -533,12 +581,6 @@ func buildSysContextFactory(
 		builder := imageutils.NewSysContextBuilder().
 			WithControllerConfig(cconfig).
 			WithSecret(pullSecret)
-
-		// In HCP the proxy config belongs to the data plane cluster and is
-		// unreachable from the management cluster where this code runs.
-		if infra != nil && infra.Status.ControlPlaneTopology == apicfgv1.ExternalTopologyMode {
-			builder.WithoutProxy()
-		}
 
 		registriesConfig, err := imageutils.GenerateRegistriesConfig(imgCfg, icspRules, idmsRules, itmsRules)
 		if err != nil {
@@ -708,4 +750,33 @@ func validatePreBuiltImage(imageSpec string) error {
 	}
 
 	return nil
+}
+
+// pruneGatedTLSGroups removes Custom groups from a copy when the gate is off.
+// TLSGroupsOptions.Enabled also suppresses compiled-in named-profile groups.
+func pruneGatedTLSGroups(apiServer *apicfgv1.APIServer) *apicfgv1.APIServer {
+	if apiServer == nil || apiServer.Spec.TLSSecurityProfile == nil || apiServer.Spec.TLSSecurityProfile.Custom == nil {
+		return apiServer
+	}
+	if len(apiServer.Spec.TLSSecurityProfile.Custom.Groups) == 0 {
+		return apiServer
+	}
+	klog.Warningf("Ignoring tlsSecurityProfile.custom.groups in the bootstrap APIServer manifest: the %s FeatureGate is not enabled", features.FeatureGateTLSGroupPreferences)
+	out := apiServer.DeepCopy()
+	out.Spec.TLSSecurityProfile.Custom.Groups = nil
+	return out
+}
+
+// pruneGatedKubeletConfigTLSGroups is pruneGatedTLSGroups for a KubeletConfig CR.
+func pruneGatedKubeletConfigTLSGroups(kc *mcfgv1.KubeletConfig) *mcfgv1.KubeletConfig {
+	if kc == nil || kc.Spec.TLSSecurityProfile == nil || kc.Spec.TLSSecurityProfile.Custom == nil {
+		return kc
+	}
+	if len(kc.Spec.TLSSecurityProfile.Custom.Groups) == 0 {
+		return kc
+	}
+	klog.Warningf("Ignoring tlsSecurityProfile.custom.groups in bootstrap KubeletConfig %q: the %s FeatureGate is not enabled", kc.Name, features.FeatureGateTLSGroupPreferences)
+	out := kc.DeepCopy()
+	out.Spec.TLSSecurityProfile.Custom.Groups = nil
+	return out
 }

@@ -18,7 +18,8 @@ import (
 	ign3_3 "github.com/coreos/ignition/v2/config/v3_3"
 	ign3_4 "github.com/coreos/ignition/v2/config/v3_4"
 	ign3_5 "github.com/coreos/ignition/v2/config/v3_5"
-	ign3types "github.com/coreos/ignition/v2/config/v3_5/types"
+	ign3_6 "github.com/coreos/ignition/v2/config/v3_6"
+	ign3types "github.com/coreos/ignition/v2/config/v3_6/types"
 	yaml "github.com/ghodss/yaml"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -30,6 +31,7 @@ import (
 
 	mcfgv1 "github.com/openshift/api/machineconfiguration/v1"
 	routev1 "github.com/openshift/api/route/v1"
+	mcfgfake "github.com/openshift/client-go/machineconfiguration/clientset/versioned/fake"
 	routefake "github.com/openshift/client-go/route/clientset/versioned/fake"
 	ctrlcommon "github.com/openshift/machine-config-operator/pkg/controller/common"
 	daemonconsts "github.com/openshift/machine-config-operator/pkg/daemon/constants"
@@ -39,10 +41,6 @@ const (
 	testPool   = "test-pool"
 	testConfig = "test-config"
 	testDir    = "./testdata"
-)
-
-var (
-	testKubeConfig = fmt.Sprintf("%s/kubeconfig", testDir)
 )
 
 func parseIgnitionByVersion(raw []byte, version *semver.Version) (string, error) {
@@ -64,6 +62,9 @@ func parseIgnitionByVersion(raw []byte, version *semver.Version) (string, error)
 		return cfg.Ignition.Version, err
 	case version.Equal(*semver.New("3.5.0")):
 		cfg, _, err := ign3_5.Parse(raw)
+		return cfg.Ignition.Version, err
+	case version.Equal(*semver.New("3.6.0")):
+		cfg, _, err := ign3_6.Parse(raw)
 		return cfg.Ignition.Version, err
 	default:
 		return "", fmt.Errorf("unsupported test version %s", version)
@@ -109,8 +110,9 @@ func TestEncapsulated(t *testing.T) {
 	assert.Equal(t, mcIgnCfg.Storage.Files[1].Path, daemonconsts.MachineConfigEncapsulatedPath)
 
 	vers := []*semver.Version{
-		semver.New("3.5.0"), semver.New("3.4.0"), semver.New("3.3.0"),
-		semver.New("3.2.0"), semver.New("3.1.0"), semver.New("2.2.0")}
+		semver.New("3.6.0"), semver.New("3.5.0"), semver.New("3.4.0"), semver.New("3.3.0"),
+		semver.New("3.2.0"), semver.New("3.1.0"), semver.New("2.2.0"),
+	}
 	t.Logf("vers: %v\n", vers)
 	for _, v := range vers {
 		mcIgnCfg, err = ctrlcommon.ParseAndConvertConfig(mc.Spec.Config.Raw)
@@ -177,7 +179,7 @@ func TestBootstrapServer(t *testing.T) {
 	}
 
 	// add new files, units in the expected Ignition.
-	kc, _, err := getKubeConfigContent(t)
+	kc, _, err := getKubeConfigContent()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,11 +198,11 @@ func TestBootstrapServer(t *testing.T) {
 
 	bytes := []byte("testing")
 	err = os.WriteFile(filepath.Join(testDir, "bar.crt"), bytes, 0o664)
-	require.Nil(t, err)
+	require.NoError(t, err)
 	// initialize bootstrap server and get config.
 	bs := &bootstrapServer{
 		serverBaseDir:  testDir,
-		kubeconfigFunc: func() ([]byte, []byte, error) { return getKubeConfigContent(t) },
+		kubeconfigFunc: func() ([]byte, []byte, error) { return getKubeConfigContent() },
 		certs:          []string{"foo=bar.crt"},
 	}
 	if err != nil {
@@ -248,6 +250,7 @@ type mockMCPLister struct {
 func (mcpl *mockMCPLister) List(selector labels.Selector) (ret []*mcfgv1.MachineConfigPool, err error) {
 	return mcpl.pools, nil
 }
+
 func (mcpl *mockMCPLister) Get(name string) (ret *mcfgv1.MachineConfigPool, err error) {
 	if mcpl.pools == nil {
 		return nil, nil
@@ -256,7 +259,6 @@ func (mcpl *mockMCPLister) Get(name string) (ret *mcfgv1.MachineConfigPool, err 
 		if pool.Name == name {
 			return pool, nil
 		}
-
 	}
 	return nil, nil
 }
@@ -268,6 +270,7 @@ type mockMCLister struct {
 func (mcpl *mockMCLister) List(selector labels.Selector) (ret []*mcfgv1.MachineConfig, err error) {
 	return mcpl.configs, nil
 }
+
 func (mcpl *mockMCLister) Get(name string) (ret *mcfgv1.MachineConfig, err error) {
 	if mcpl.configs == nil {
 		return nil, nil
@@ -276,7 +279,6 @@ func (mcpl *mockMCLister) Get(name string) (ret *mcfgv1.MachineConfig, err error
 		if pool.Name == name {
 			return pool, nil
 		}
-
 	}
 	return nil, nil
 }
@@ -288,6 +290,7 @@ type mockCCLister struct {
 func (mcpl *mockCCLister) List(selector labels.Selector) (ret []*mcfgv1.ControllerConfig, err error) {
 	return mcpl.configs, nil
 }
+
 func (mcpl *mockCCLister) Get(name string) (ret *mcfgv1.ControllerConfig, err error) {
 	if mcpl.configs == nil {
 		return nil, nil
@@ -296,7 +299,6 @@ func (mcpl *mockCCLister) Get(name string) (ret *mcfgv1.ControllerConfig, err er
 		if config.Name == name {
 			return config, nil
 		}
-
 	}
 	return nil, nil
 }
@@ -358,7 +360,7 @@ func TestClusterServer(t *testing.T) {
 		machineConfigLister:     mcLister,
 		controllerConfigLister:  ccLister,
 		kubeconfigFunc: func() ([]byte, []byte, error) {
-			return getKubeConfigContent(t)
+			return getKubeConfigContent()
 		},
 	}
 
@@ -372,7 +374,7 @@ func TestClusterServer(t *testing.T) {
 		t.Errorf("decoding Ignition Config failed: %s", err)
 	}
 
-	kc, _, err := getKubeConfigContent(t)
+	kc, _, err := getKubeConfigContent()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -426,7 +428,7 @@ func TestClusterServer(t *testing.T) {
 	}
 }
 
-func getKubeConfigContent(t *testing.T) ([]byte, []byte, error) {
+func getKubeConfigContent() ([]byte, []byte, error) {
 	return []byte("dummy-kubeconfig"), []byte("dummy-root-ca"), nil
 }
 
@@ -447,7 +449,6 @@ func validateIgnitionFiles(t *testing.T, exp, got []ign3types.File) {
 		}
 		assert.Equal(t, v, f)
 	}
-
 }
 
 func validateIgnitionSystemd(t *testing.T, exp, got []ign3types.Unit) {
@@ -574,6 +575,7 @@ func TestResolveDesiredImageForPool(t *testing.T) {
 		name                string
 		poolName            string
 		moscExists          bool
+		moscDeletedFromAPI  bool
 		mosbExists          bool
 		mosbSuccessful      bool
 		registryInternal    bool
@@ -630,6 +632,18 @@ func TestResolveDesiredImageForPool(t *testing.T) {
 			updatedMachineCount: 0,
 			expectedImageURL:    "",
 			expectedRebootPath:  "2-reboot (no nodes have validated the new build yet)",
+		},
+		{
+			name:                "MOSC deleted but still in stale cache - no layered image",
+			poolName:            "worker",
+			moscExists:          true,
+			moscDeletedFromAPI:  true,
+			mosbExists:          true,
+			mosbSuccessful:      true,
+			registryInternal:    false,
+			updatedMachineCount: 1,
+			expectedImageURL:    "",
+			expectedRebootPath:  "Base image (MOSC deleted, stale cache should be caught by API verification)",
 		},
 	}
 
@@ -735,10 +749,20 @@ func TestResolveDesiredImageForPool(t *testing.T) {
 			// Create fake k8s clients for registry detection
 			kubeclient, routeclient := createFakeRegistryClients(tc.registryInternal)
 
+			// Create fake MCO client with MOSCs present in the API (unless testing stale cache)
+			var mcfgObjs []runtime.Object
+			if !tc.moscDeletedFromAPI {
+				for _, m := range moscList {
+					mcfgObjs = append(mcfgObjs, m)
+				}
+			}
+			mcfgclient := mcfgfake.NewSimpleClientset(mcfgObjs...)
+
 			// Create cluster server
 			cs := &clusterServer{
 				machineOSConfigLister: moscLister,
 				machineOSBuildLister:  mosbLister,
+				mcfgclient:            mcfgclient,
 				kubeclient:            kubeclient,
 				routeclient:           routeclient,
 			}
@@ -1005,10 +1029,18 @@ func TestLayeredImageServingDuringScaleUp(t *testing.T) {
 			// Create fake k8s clients for registry detection
 			kubeclient, routeclient := createFakeRegistryClients(tc.registryInternal)
 
+			// Create fake MCO client with MOSCs present in the API
+			var mcfgObjs []runtime.Object
+			for _, m := range moscList {
+				mcfgObjs = append(mcfgObjs, m)
+			}
+			mcfgclient := mcfgfake.NewSimpleClientset(mcfgObjs...)
+
 			// Create cluster server
 			cs := &clusterServer{
 				machineOSConfigLister: moscLister,
 				machineOSBuildLister:  mosbLister,
+				mcfgclient:            mcfgclient,
 				kubeclient:            kubeclient,
 				routeclient:           routeclient,
 			}
@@ -1183,16 +1215,23 @@ func TestGetConfigWithLayeredImage(t *testing.T) {
 
 			kubeclient, routeclient := createFakeRegistryClients(tc.registryInternal)
 
+			var mcfgObjs []runtime.Object
+			for _, m := range moscList {
+				mcfgObjs = append(mcfgObjs, m)
+			}
+			mcfgclient := mcfgfake.NewSimpleClientset(mcfgObjs...)
+
 			csc := &clusterServer{
 				machineConfigPoolLister: mcpLister,
 				machineConfigLister:     mcLister,
 				controllerConfigLister:  ccLister,
 				machineOSConfigLister:   moscLister,
 				machineOSBuildLister:    mosbLister,
+				mcfgclient:              mcfgclient,
 				kubeclient:              kubeclient,
 				routeclient:             routeclient,
 				kubeconfigFunc: func() ([]byte, []byte, error) {
-					return getKubeConfigContent(t)
+					return getKubeConfigContent()
 				},
 			}
 
@@ -1249,4 +1288,121 @@ func TestGetConfigWithLayeredImage(t *testing.T) {
 				"Desired config annotation should match expected")
 		})
 	}
+}
+
+// TestGetConfigDoesNotMutateInformerCache verifies that calling GetConfig does not
+// permanently mutate the shared informer cache. This is a regression test for the
+// bug where appendDesiredOSImage set mc.Spec.OSImageURL on the cached MC object,
+// causing subsequent calls (after MOSC deletion) to still serve the stale layered image.
+func TestGetConfigDoesNotMutateInformerCache(t *testing.T) {
+	t.Parallel()
+
+	mcPath := filepath.Join(testDir, "machine-configs", testConfig+".yaml")
+	mcData, err := os.ReadFile(mcPath)
+	require.NoError(t, err)
+
+	mc := new(mcfgv1.MachineConfig)
+	err = yaml.Unmarshal(mcData, mc)
+	require.NoError(t, err)
+	mc.Name = "rendered-worker-new"
+
+	pool := &mcfgv1.MachineConfigPool{
+		ObjectMeta: metav1.ObjectMeta{Name: "worker"},
+		Spec: mcfgv1.MachineConfigPoolSpec{
+			Configuration: mcfgv1.MachineConfigPoolStatusConfiguration{
+				ObjectReference: corev1.ObjectReference{Name: "rendered-worker-new"},
+			},
+		},
+		Status: mcfgv1.MachineConfigPoolStatus{
+			Configuration: mcfgv1.MachineConfigPoolStatusConfiguration{
+				ObjectReference: corev1.ObjectReference{Name: "rendered-worker-new"},
+			},
+			UpdatedMachineCount: 1,
+		},
+	}
+
+	mosc := &mcfgv1.MachineOSConfig{
+		ObjectMeta: metav1.ObjectMeta{Name: "worker"},
+		Spec: mcfgv1.MachineOSConfigSpec{
+			MachineConfigPool: mcfgv1.MachineConfigPoolReference{Name: "worker"},
+		},
+		Status: mcfgv1.MachineOSConfigStatus{
+			CurrentImagePullSpec: mcfgv1.ImageDigestFormat("quay.io/openshift/custom-layered-image@sha256:abc123"),
+		},
+	}
+
+	mosb := &mcfgv1.MachineOSBuild{
+		ObjectMeta: metav1.ObjectMeta{Name: "worker-rendered-worker-new"},
+		Spec: mcfgv1.MachineOSBuildSpec{
+			MachineOSConfig: mcfgv1.MachineOSConfigReference{Name: "worker"},
+			MachineConfig:   mcfgv1.MachineConfigReference{Name: "rendered-worker-new"},
+		},
+		Status: mcfgv1.MachineOSBuildStatus{
+			Conditions:            []metav1.Condition{{Type: "Succeeded", Status: metav1.ConditionTrue}},
+			DigestedImagePushSpec: mcfgv1.ImageDigestFormat("quay.io/openshift/custom-layered-image@sha256:abc123"),
+		},
+	}
+
+	controllerConfig := getTestControllerConfig()
+	mcpLister := &mockMCPLister{pools: []*mcfgv1.MachineConfigPool{pool}}
+	mcLister := &mockMCLister{configs: []*mcfgv1.MachineConfig{mc}}
+	ccLister := &mockCCLister{configs: []*mcfgv1.ControllerConfig{controllerConfig}}
+	moscLister := &mockMOSCLister{configs: []*mcfgv1.MachineOSConfig{mosc}}
+	mosbLister := &mockMOSBLister{builds: []*mcfgv1.MachineOSBuild{mosb}}
+	kubeclient, routeclient := createFakeRegistryClients(false)
+	mcfgclient := mcfgfake.NewSimpleClientset(mosc)
+
+	csc := &clusterServer{
+		machineConfigPoolLister: mcpLister,
+		machineConfigLister:     mcLister,
+		controllerConfigLister:  ccLister,
+		machineOSConfigLister:   moscLister,
+		machineOSBuildLister:    mosbLister,
+		mcfgclient:              mcfgclient,
+		kubeclient:              kubeclient,
+		routeclient:             routeclient,
+		kubeconfigFunc:          func() ([]byte, []byte, error) { return getKubeConfigContent() },
+	}
+
+	layeredImage := "quay.io/openshift/custom-layered-image@sha256:abc123"
+	originalOSImageURL := mc.Spec.OSImageURL
+
+	// First call: MOSC exists, should serve layered image and set OSImageURL on the copy
+	_, err = csc.GetConfig(poolRequest{machineConfigPool: "worker"})
+	require.NoError(t, err)
+
+	// Verify the cached MC was NOT mutated to the layered image
+	assert.Equal(t, originalOSImageURL, mc.Spec.OSImageURL,
+		"Shared informer cache MC should not have OSImageURL mutated after GetConfig")
+
+	// Now simulate MOSC deletion: remove from API client but keep in lister (stale cache)
+	mcfgclient = mcfgfake.NewSimpleClientset()
+	csc.mcfgclient = mcfgclient
+
+	// Second call: MOSC deleted from API, stale cache still has it
+	res, err := csc.GetConfig(poolRequest{machineConfigPool: "worker"})
+	require.NoError(t, err)
+
+	resCfg, err := ctrlcommon.ParseAndConvertConfig(res.Raw)
+	require.NoError(t, err)
+
+	// Find the encapsulated MC content file
+	var encapsulatedFile *ign3types.File
+	for i := range resCfg.Storage.Files {
+		if resCfg.Storage.Files[i].Path == "/etc/mcs-machine-config-content.json" {
+			encapsulatedFile = &resCfg.Storage.Files[i]
+			break
+		}
+	}
+	require.NotNil(t, encapsulatedFile, "Encapsulated MC file should be present")
+
+	contents, err := ctrlcommon.DecodeIgnitionFileContents(encapsulatedFile.Contents.Source, encapsulatedFile.Contents.Compression)
+	require.NoError(t, err)
+
+	var encapsulatedMC mcfgv1.MachineConfig
+	err = json.Unmarshal([]byte(contents), &encapsulatedMC)
+	require.NoError(t, err)
+
+	assert.NotEqual(t, layeredImage, encapsulatedMC.Spec.OSImageURL,
+		"After MOSC deletion, encapsulated MC should not contain stale layered image URL")
 }

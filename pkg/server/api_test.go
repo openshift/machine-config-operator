@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -59,6 +60,7 @@ func TestAcceptHeaders(t *testing.T) {
 	v3_3 := semver.New("3.3.0")
 	v3_4 := semver.New("3.4.0")
 	v3_5 := semver.New("3.5.0")
+	v3_6 := semver.New("3.6.0")
 	headers := []acceptHeaderScenario{
 		{
 			name:  "IgnV0",
@@ -84,6 +86,25 @@ func TestAcceptHeaders(t *testing.T) {
 				},
 			},
 			versionOut: v2_2,
+		},
+		{
+			name:  "IgnV2_36",
+			input: "application/vnd.coreos.ignition+json;version=3.6.0, */*;q=0.1",
+			headerVals: []acceptHeaderValue{
+				{
+					MIMEType:    "application",
+					MIMESubtype: "vnd.coreos.ignition+json",
+					SemVer:      v3_6,
+					QValue:      float32ToPtr(1.0),
+				},
+				{
+					MIMEType:    "*",
+					MIMESubtype: "*",
+					SemVer:      nil,
+					QValue:      float32ToPtr(0.1),
+				},
+			},
+			versionOut: v3_6,
 		},
 		{
 			name:  "IgnV2_35",
@@ -229,7 +250,7 @@ func TestAcceptHeaders(t *testing.T) {
 					QValue:      float32ToPtr(0.1),
 				},
 			},
-			versionOut: v3_5,
+			versionOut: v3_6,
 		},
 		{
 			name:  "IgnV4_unsupported_major_errors",
@@ -294,6 +315,11 @@ func setV3_4AcceptHeaderOnReq(req *http.Request) *http.Request {
 
 func setV3_5AcceptHeaderOnReq(req *http.Request) *http.Request {
 	req.Header.Set("Accept", "application/vnd.coreos.ignition+json;version=3.5.0, */*;q=0.1")
+	return req
+}
+
+func setV3_6AcceptHeaderOnReq(req *http.Request) *http.Request {
+	req.Header.Set("Accept", "application/vnd.coreos.ignition+json;version=3.6.0, */*;q=0.1")
 	return req
 }
 
@@ -420,6 +446,21 @@ func TestAPIHandler(t *testing.T) {
 		{
 			name:    "get spec v3_5 config path that exists",
 			request: setV3_5AcceptHeaderOnReq(httptest.NewRequest(http.MethodGet, "http://testrequest/config/master", nil)),
+			serverFunc: func(poolRequest) (*runtime.RawExtension, error) {
+				return &runtime.RawExtension{
+					Raw: helpers.MarshalOrDie(ctrlcommon.NewIgnConfig()),
+				}, nil
+			},
+			checkResponse: func(t *testing.T, response *http.Response) {
+				checkStatus(t, response, http.StatusOK)
+				checkContentType(t, response, "application/json")
+				checkContentLength(t, response, expectedContentLength)
+				checkBodyLength(t, response, expectedContentLength)
+			},
+		},
+		{
+			name:    "get spec v3_6 config path that exists",
+			request: setV3_6AcceptHeaderOnReq(httptest.NewRequest(http.MethodGet, "http://testrequest/config/master", nil)),
 			serverFunc: func(poolRequest) (*runtime.RawExtension, error) {
 				return &runtime.RawExtension{
 					Raw: helpers.MarshalOrDie(ctrlcommon.NewIgnConfig()),
@@ -755,18 +796,22 @@ EKTcWGekdmdDPsHloRNtsiCa697B2O9IFA==
 		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprintln(w, "Hello, client")
 		}),
-		ctrlcommon.GetGoTLSConfig("", nil),
+		ctrlcommon.GetGoTLSConfig("", nil, nil),
 	)
 
 	// Configure the TLS testing to allow
 	ts.TLSConfig.Certificates = []tls.Certificate{certData}
 	ts.TLSConfig.InsecureSkipVerify = true
 
-	go func(t *testing.T) {
-		if err := ts.ListenAndServeTLS("", ""); err != http.ErrServerClosed {
+	ln, err := net.Listen("tcp", ":8088")
+	if err != nil {
+		t.Fatalf("failed to listen on :8088: %v", err)
+	}
+	go func() {
+		if err := ts.ServeTLS(ln, "", ""); err != http.ErrServerClosed {
 			log.Fatal("error creating test server")
 		}
-	}(t)
+	}()
 	defer ts.Close()
 
 	type testCase struct {
@@ -867,12 +912,10 @@ EKTcWGekdmdDPsHloRNtsiCa697B2O9IFA==
 	for idx, c := range tests {
 		t.Run(fmt.Sprintf("case#%d: %s", idx, c.desc), func(t *testing.T) {
 			resp, err := c.client.Get("https://localhost:8088")
-			for _, insecure := range c.ciphers {
-				if insecure == resp.TLS.CipherSuite {
-					t.Fatalf("failed to %s:", c.desc)
-				}
-			}
 			if c.wantErr {
+				if err == nil {
+					t.Fatalf("expected error but got none")
+				}
 				errstr := fmt.Sprintf("%v", err)
 				if c.errStrings != nil {
 					matches := false
@@ -888,6 +931,15 @@ EKTcWGekdmdDPsHloRNtsiCa697B2O9IFA==
 					}
 				} else if !strings.Contains(errstr, c.errString) {
 					t.Fatalf("want: %s\n got: %v", c.errString, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			for _, insecure := range c.ciphers {
+				if insecure == resp.TLS.CipherSuite {
+					t.Fatalf("negotiated insecure cipher %s", tls.CipherSuiteName(insecure))
 				}
 			}
 		})

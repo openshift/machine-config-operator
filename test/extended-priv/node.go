@@ -2,6 +2,7 @@ package extended
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path"
@@ -17,7 +18,6 @@ import (
 	"github.com/openshift/machine-config-operator/test/extended-priv/util/architecture"
 	logger "github.com/openshift/machine-config-operator/test/extended-priv/util/logext"
 	"github.com/tidwall/gjson"
-	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/apimachinery/pkg/util/wait"
 )
 
@@ -36,6 +36,22 @@ type NodeList struct {
 type SpaceUsage struct {
 	Used  int64
 	Avail int64
+}
+
+// NodeBlockDevice describes a block device and its dependent devices.
+type NodeBlockDevice struct {
+	Name       string            `json:"name"`
+	Type       string            `json:"type"`
+	PartLabel  string            `json:"partlabel"`
+	MajorMinor string            `json:"maj:min"`
+	Children   []NodeBlockDevice `json:"children"`
+}
+
+// NodeMount describes a mounted filesystem in the node's mount namespace.
+type NodeMount struct {
+	Target     string `json:"target"`
+	Source     string `json:"source"`
+	MajorMinor string `json:"maj:min"`
 }
 
 // NewNode construct a new node struct
@@ -132,6 +148,117 @@ func (n *Node) DebugNodeWithChrootStd(cmd ...string) (string, string, error) {
 	}
 
 	return stdout, stderr, err
+}
+
+// RunHostCommand executes a command in the node's mount namespace and returns its stdout.
+func (n *Node) RunHostCommand(cmd ...string) (string, error) {
+	hostCommand := append([]string{"nsenter", "--target", "1", "--mount", "--root", "--"}, cmd...)
+	stdout, stderr, err := n.DebugNodeWithChrootStd(hostCommand...)
+	if err != nil {
+		return "", fmt.Errorf("running %q on node %s: %w; stderr: %s", cmd, n, err, stderr)
+	}
+	return strings.TrimSpace(stdout), nil
+}
+
+// ResolveHostPath resolves an existing path in the node's filesystem.
+func (n *Node) ResolveHostPath(hostPath string) (string, error) {
+	resolved, err := n.RunHostCommand("readlink", "-e", hostPath)
+	if err != nil {
+		return "", err
+	}
+	if resolved == "" || !filepath.IsAbs(resolved) {
+		return "", fmt.Errorf("cannot resolve %s on node %s", hostPath, n)
+	}
+	return resolved, nil
+}
+
+// GetBlockDevices returns the node's block-device dependency tree.
+func (n *Node) GetBlockDevices() ([]NodeBlockDevice, error) {
+	output, err := n.RunHostCommand("lsblk", "--json", "--paths", "--output", "NAME,TYPE,PARTLABEL,MAJ:MIN")
+	if err != nil {
+		return nil, err
+	}
+	var result struct {
+		BlockDevices []NodeBlockDevice `json:"blockdevices"`
+	}
+	if !gjson.Valid(output) || !gjson.Get(output, "blockdevices").IsArray() {
+		return nil, fmt.Errorf("invalid block-device output on node %s: %s", n, output)
+	}
+	if err := json.Unmarshal([]byte(output), &result); err != nil {
+		return nil, fmt.Errorf("decoding block devices on node %s: %w", n, err)
+	}
+	return result.BlockDevices, nil
+}
+
+// GetMounts returns the node's mounted filesystems and their device numbers.
+func (n *Node) GetMounts() ([]NodeMount, error) {
+	output, err := n.RunHostCommand("findmnt", "--json", "--list", "--output", "TARGET,SOURCE,MAJ:MIN")
+	if err != nil {
+		return nil, err
+	}
+	var result struct {
+		Filesystems []NodeMount `json:"filesystems"`
+	}
+	if !gjson.Valid(output) || !gjson.Get(output, "filesystems").IsArray() {
+		return nil, fmt.Errorf("invalid mount output on node %s: %s", n, output)
+	}
+	if err := json.Unmarshal([]byte(output), &result); err != nil {
+		return nil, fmt.Errorf("decoding mounts on node %s: %w", n, err)
+	}
+	return result.Filesystems, nil
+}
+
+// MountForPath finds the most specific mount containing a path.
+func MountForPath(mounts []NodeMount, target string) (NodeMount, error) {
+	var selected NodeMount
+	ambiguous := false
+	for _, mount := range mounts {
+		mountPath := path.Clean(mount.Target)
+		if mountPath != "/" && target != mountPath && !strings.HasPrefix(target, mountPath+"/") {
+			continue
+		}
+		if len(mountPath) > len(selected.Target) {
+			selected = mount
+			selected.Target = mountPath
+			ambiguous = false
+		} else if mountPath == selected.Target && mount.MajorMinor != selected.MajorMinor {
+			ambiguous = true
+		}
+	}
+	if ambiguous {
+		return NodeMount{}, fmt.Errorf("multiple mounts cover %s", target)
+	}
+	if selected.Target == "" || selected.MajorMinor == "" {
+		return NodeMount{}, fmt.Errorf("cannot determine the block device backing %s", target)
+	}
+	return selected, nil
+}
+
+// GetDeviceSignatures reports the filesystem or partition signatures on a device.
+func (n *Node) GetDeviceSignatures(device string) ([]string, error) {
+	output, err := n.RunHostCommand("wipefs", "--json", "--output", "TYPE", device)
+	if err != nil {
+		return nil, err
+	}
+	var result struct {
+		Signatures []struct {
+			Type string `json:"type"`
+		} `json:"signatures"`
+	}
+	if !gjson.Valid(output) || !gjson.Get(output, "signatures").IsArray() {
+		return nil, fmt.Errorf("invalid signatures for %s on node %s: %s", device, n, output)
+	}
+	if err := json.Unmarshal([]byte(output), &result); err != nil {
+		return nil, fmt.Errorf("decoding signatures for %s on node %s: %w", device, n, err)
+	}
+	var signatures []string
+	for _, signature := range result.Signatures {
+		if signature.Type == "" {
+			return nil, fmt.Errorf("unknown signature on %s on node %s", device, n)
+		}
+		signatures = append(signatures, signature.Type)
+	}
+	return signatures, nil
 }
 
 // DebugNodeWithOptions launch debug container with options e.g. --image
@@ -251,7 +378,7 @@ func (n *Node) GetUnitActiveEnterTime(unitName string) (time.Time, error) {
 	match := r.FindStringSubmatch(cmdOut)
 	if len(match) == 0 {
 		msg := fmt.Sprintf("Wrong property format. Expected a format like '@1709918801', but got '%s'", cmdOut)
-		logger.Infof(msg)
+		logger.Infof("%s", msg)
 		return time.Time{}, fmt.Errorf("%s", msg)
 	}
 	unixTimeIndex := r.SubexpIndex("unix_timestamp")
@@ -287,7 +414,7 @@ func (n *Node) GetUnitExecReloadStartTime(unitName string) (time.Time, error) {
 	match := r.FindStringSubmatch(cmdOut)
 	if len(match) == 0 {
 		msg := fmt.Sprintf("Wrong property format. Expected a format like 'start_time=[@1709918801]', but got '%s'", cmdOut)
-		logger.Infof(msg)
+		logger.Infof("%s", msg)
 		return time.Time{}, fmt.Errorf("%s", msg)
 	}
 	unixTimeIndex := r.SubexpIndex("unix_timestamp")
@@ -383,7 +510,6 @@ func (n *Node) GetBootedOsTreeDeployment(asJSON bool) (string, error) {
 
 	logger.Infof("WARNING! No booted deployment found in node %s", n.GetName())
 	return "", nil
-
 }
 
 // GetCurrentBootOSImage returns the osImage currently used to boot the node
@@ -647,18 +773,6 @@ func (n *Node) GetMCDaemonLogs(filter string) (string, error) {
 	return mcdLogs, err
 }
 
-// PollMCDaemonLogs returns a function that can be used by gomega Eventually/Consistently functions to poll logs results
-// If there is an error, it will return empty string, new need to take that into account building our Eventually/Consistently statement
-func (n *Node) PollMCDaemonLogs(filter string) func() string {
-	return func() string {
-		logs, err := n.GetMCDaemonLogs(filter)
-		if err != nil {
-			return ""
-		}
-		return logs
-	}
-}
-
 // CaptureMCDaemonLogsUntilRestartWithTimeout captures all the logs in the MachineConfig daemon pod for this node until the daemon pod is restarted
 func (n *Node) CaptureMCDaemonLogsUntilRestartWithTimeout(timeout string) (string, error) {
 	var (
@@ -683,7 +797,6 @@ func (n *Node) CaptureMCDaemonLogsUntilRestartWithTimeout(timeout string) (strin
 			}
 			return err
 		})
-
 		if err != nil {
 			logger.Errorf("Error getting %s logs. Error: %s", machineConfigDaemon, err)
 		}
@@ -696,10 +809,9 @@ func (n *Node) CaptureMCDaemonLogsUntilRestartWithTimeout(timeout string) (strin
 	case <-time.After(duration):
 		errMsg := fmt.Sprintf(`Node "%s". Timeout while waiting for the daemon pod "%s" -n  "%s" to be restarted`,
 			n.GetName(), machineConfigDaemon, MachineConfigNamespace)
-		logger.Infof(errMsg)
+		logger.Infof("%s", errMsg)
 		return "", fmt.Errorf("%s", errMsg)
 	}
-
 }
 
 // GetDateOrFail executes `date`command and returns the current time in the node and fails the test case if there is any error
@@ -712,7 +824,6 @@ func (n *Node) GetDateOrFail() time.Time {
 
 // GetDate executes `date`command and returns the current time in the node
 func (n *Node) GetDate() (time.Time, error) {
-
 	date, _, err := n.DebugNodeWithChrootStd(`date`, `+%Y-%m-%dT%H:%M:%SZ`)
 
 	logger.Infof("node %s. DATE: %s", n.GetName(), date)
@@ -732,7 +843,6 @@ func (n *Node) GetDate() (time.Time, error) {
 
 // GetUptime executes `uptime -s` command and returns the time when the node was booted
 func (n *Node) GetUptime() (time.Time, error) {
-
 	uptime, _, err := n.DebugNodeWithChrootStd(`uptime`, `-s`)
 
 	logger.Infof("node %s. UPTIME: %s", n.GetName(), uptime)
@@ -945,7 +1055,6 @@ func (n *Node) WaitUntilRpmOsTreeIsIdle() error {
 	}
 
 	return waitErr
-
 }
 
 // CancelRpmOsTreeTransactions cancels rpm-ostree transactions
@@ -987,7 +1096,7 @@ func (n *Node) CopyToLocal(from, to string) error {
 func (n *Node) RemoveFile(filePathToRemove string) error {
 	logger.Infof("Removing file %s from node %s", filePathToRemove, n.GetName())
 	output, err := n.DebugNodeWithChroot("rm", "-f", filePathToRemove)
-	logger.Infof(output)
+	logger.Infof("%s", output)
 
 	return err
 }
@@ -995,7 +1104,7 @@ func (n *Node) RemoveFile(filePathToRemove string) error {
 // RpmIsInstalled returns true if the package is installed
 func (n *Node) RpmIsInstalled(rpmNames ...string) bool {
 	rpmOutput, err := n.DebugNodeWithChroot(append([]string{"rpm", "-q"}, rpmNames...)...)
-	logger.Infof(rpmOutput)
+	logger.Infof("%s", rpmOutput)
 	return err == nil
 }
 
@@ -1203,6 +1312,43 @@ func (n *Node) ExecIP6Tables(rules []string) error {
 	return n.execIPTables(true, rules)
 }
 
+// FlushNftablesMCSBlockingRules saves and then flushes the mcs-blocking chain in the inet ovn-kubernetes nftables table.
+// Returns the original rules so they can be restored later with RestoreNftablesMCSBlockingRules.
+func (n *Node) FlushNftablesMCSBlockingRules() (string, error) {
+	savedRules, stderr, err := n.DebugNodeWithChrootStd("nft", "list", "chain", "inet", "ovn-kubernetes", "mcs-blocking")
+	if err != nil {
+		logger.Warnf("nft mcs-blocking chain not found (nftables may not be in use). Stderr: %s", stderr)
+		return "", nil
+	}
+
+	logger.Infof("%s. Flushing nftables mcs-blocking chain", n.GetName())
+	output, flushErr := n.DebugNodeWithChroot("nft", "flush", "chain", "inet", "ovn-kubernetes", "mcs-blocking")
+	if flushErr != nil {
+		logger.Errorf("Output: %s", output)
+		return savedRules, flushErr
+	}
+
+	return savedRules, nil
+}
+
+// RestoreNftablesMCSBlockingRules restores the mcs-blocking chain rules that were saved by FlushNftablesMCSBlockingRules.
+// Using echo piped to `nft -f -` is the simplest approach. If we find problems with echo (e.g. special characters
+// in the rules), we can use the RemoteFile.Create approach to write the rules to a file on the node and then
+// run `nft -f <file>` instead.
+func (n *Node) RestoreNftablesMCSBlockingRules(savedRules string) error {
+	if savedRules == "" {
+		return nil
+	}
+
+	logger.Infof("%s. Restoring nftables mcs-blocking chain rules", n.GetName())
+	output, err := n.DebugNodeWithChroot("bash", "-c",
+		fmt.Sprintf("echo '%s' | nft -f -", savedRules))
+	if err != nil {
+		logger.Errorf("Output: %s", output)
+	}
+	return err
+}
+
 // GetArchitecture get the architecture used in the node
 func (n *Node) GetArchitecture() (architecture.Architecture, error) {
 	arch, err := n.Get(`{.status.nodeInfo.architecture}`)
@@ -1239,9 +1385,7 @@ func (n *Node) GetMachineConfigNode() *MachineConfigNode {
 //
 // 38409719808 7045369856
 func (n *Node) GetFileSystemSpaceUsage(path string) (*SpaceUsage, error) {
-	var (
-		parserRegex = `(?P<Used>\d+)\D+(?P<Avail>\d+)`
-	)
+	parserRegex := `(?P<Used>\d+)\D+(?P<Avail>\d+)`
 	stdout, stderr, err := n.DebugNodeWithChrootStd("df", "-B1", "--output=used,avail", path)
 	if err != nil {
 		logger.Errorf("Error getting the disk usage in node %s:\nstdout:%s\nstderr:%s",
@@ -1270,7 +1414,6 @@ func (n *Node) GetFileSystemSpaceUsage(path string) (*SpaceUsage, error) {
 	used, err := strconv.ParseInt(match[usedIndex], 10, 64)
 	if err != nil {
 		return nil, fmt.Errorf("could convert parsed Used data [%s] into float64 from\n%s", match[usedIndex], stdout)
-
 	}
 
 	availIndex := re.SubexpIndex("Avail")
@@ -1311,7 +1454,7 @@ func (n *Node) DnfDownload(pkg, dir string) (string, error) {
 	match := r.FindStringSubmatch(out)
 	if len(match) == 0 {
 		msg := fmt.Sprintf("Wrong download output. Cannot extract the name of the downloaded package using expresion %s:\n%s", expr, out)
-		logger.Errorf(msg)
+		logger.Errorf("%s", msg)
 		return "", fmt.Errorf("%s", msg)
 	}
 	pkgNameIndex := r.SubexpIndex("package")
@@ -1485,25 +1628,6 @@ func GetOperatorNode(oc *exutil.CLI) (*Node, error) {
 	}
 
 	return NewNode(oc, nodeName), nil
-}
-
-func getReadyNodes(oc *exutil.CLI) (sets.Set[string], error) {
-	nodeList := NewResourceList(oc.AsAdmin(), "nodes")
-	nodes, err := nodeList.GetAll()
-	if err != nil {
-		return nil, err
-	}
-
-	nodeSet := sets.New[string]()
-	for _, node := range nodes {
-		node.oc.NotShowInfo()
-		isReady, err := node.Get(`{.status.conditions[?(@.type=="Ready")].status}`)
-		if err == nil && isReady == TrueString {
-			nodeSet.Insert(node.name)
-		}
-		node.oc.SetShowInfo()
-	}
-	return nodeSet, nil
 }
 
 // ConfigureStreamCentosRepo configures a centos stream repo in the given node

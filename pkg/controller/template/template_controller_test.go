@@ -1,9 +1,10 @@
 package template
 
 import (
-	"context"
-	"encoding/base64"
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/clarketm/json"
 	configv1 "github.com/openshift/api/config/v1"
+	"github.com/openshift/api/features"
 	fakeconfigv1client "github.com/openshift/client-go/config/clientset/versioned/fake"
 	oseconfigfake "github.com/openshift/client-go/config/clientset/versioned/fake"
 
@@ -125,12 +127,15 @@ func (f *fixture) newController() *Controller {
 
 	c := New(templateDir,
 		i.Machineconfiguration().V1().ControllerConfigs(),
+		i.Machineconfiguration().V1().MachineConfigs(),
 		cinformer.Core().V1().Secrets(),
 		cinformer.Core().V1().Secrets(), // iriSecretsInformer: reuse same factory in tests; not exercised here
 		iriInformers.Machineconfiguration().V1().InternalReleaseImages(),
 		apiserverinformer.Config().V1().APIServers(),
-		f.kubeclient, f.client)
+		f.kubeclient, f.client,
+		ctrlcommon.NewFeatureGatesHardcodedHandler(nil, nil))
 
+	c.tlsGroupPreferencesEnabled = c.fgHandler.Enabled(features.FeatureGateTLSGroupPreferences)
 	c.ccListerSynced = alwaysReady
 	c.secretsInformerSynced = alwaysReady
 	c.iriSecretsInformerSynced = alwaysReady
@@ -161,10 +166,6 @@ func (f *fixture) newController() *Controller {
 
 func (f *fixture) run(ccname string) {
 	f.runController(ccname, false)
-}
-
-func (f *fixture) runExpectError(ccname string) {
-	f.runController(ccname, true)
 }
 
 func (f *fixture) runController(ccname string, expectError bool) {
@@ -312,7 +313,7 @@ func TestCreatesMachineConfigs(t *testing.T) {
 	f.objects = append(f.objects, cc)
 	f.kubeobjects = append(f.kubeobjects, ps)
 
-	expMCs, err := getMachineConfigsForControllerConfig(templateDir, cc, []byte(`{"dummy": "dummy"}`), nil)
+	expMCs, err := getMachineConfigsForControllerConfig(templateDir, cc, []byte(`{"dummy": "dummy"}`), "", nil, ctrlcommon.TLSGroupsOptions{}, ctrlcommon.NewFeatureGatesHardcodedHandler(nil, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -342,7 +343,7 @@ func TestDoNothing(t *testing.T) {
 	cc := newControllerConfig("test-cluster")
 	ps := newPullSecret("coreos-pull-secret", []byte(`{"dummy": "dummy"}`))
 
-	mcs, err := getMachineConfigsForControllerConfig(templateDir, cc, []byte(`{"dummy": "dummy"}`), nil)
+	mcs, err := getMachineConfigsForControllerConfig(templateDir, cc, []byte(`{"dummy": "dummy"}`), "", nil, ctrlcommon.TLSGroupsOptions{}, ctrlcommon.NewFeatureGatesHardcodedHandler(nil, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -378,7 +379,7 @@ func TestRecreateMachineConfig(t *testing.T) {
 	cc := newControllerConfig("test-cluster")
 	ps := newPullSecret("coreos-pull-secret", []byte(`{"dummy": "dummy"}`))
 
-	mcs, err := getMachineConfigsForControllerConfig(templateDir, cc, []byte(`{"dummy": "dummy"}`), nil)
+	mcs, err := getMachineConfigsForControllerConfig(templateDir, cc, []byte(`{"dummy": "dummy"}`), "", nil, ctrlcommon.TLSGroupsOptions{}, ctrlcommon.NewFeatureGatesHardcodedHandler(nil, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -416,11 +417,11 @@ func TestUpdateMachineConfig(t *testing.T) {
 	cc := newControllerConfig("test-cluster")
 	ps := newPullSecret("coreos-pull-secret", []byte(`{"dummy": "dummy"}`))
 
-	mcs, err := getMachineConfigsForControllerConfig(templateDir, cc, []byte(`{"dummy": "dummy"}`), nil)
+	mcs, err := getMachineConfigsForControllerConfig(templateDir, cc, []byte(`{"dummy": "dummy"}`), "", nil, ctrlcommon.TLSGroupsOptions{}, ctrlcommon.NewFeatureGatesHardcodedHandler(nil, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
-	//update machineconfig
+	// update machineconfig
 	newIgnCfg := ctrlcommon.NewIgnConfig()
 	newRawIgnCfg, err := json.Marshal(newIgnCfg)
 	if err != nil {
@@ -435,7 +436,7 @@ func TestUpdateMachineConfig(t *testing.T) {
 		f.objects = append(f.objects, mcs[idx])
 	}
 
-	expmcs, err := getMachineConfigsForControllerConfig(templateDir, cc, []byte(`{"dummy": "dummy"}`), nil)
+	expmcs, err := getMachineConfigsForControllerConfig(templateDir, cc, []byte(`{"dummy": "dummy"}`), "", nil, ctrlcommon.TLSGroupsOptions{}, ctrlcommon.NewFeatureGatesHardcodedHandler(nil, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -472,7 +473,7 @@ func TestKubeletAutoNodeSizingEnabled(t *testing.T) {
 	cc := newControllerConfig("test-cluster")
 	ps := []byte(`{"dummy": "dummy"}`)
 
-	mcs, err := getMachineConfigsForControllerConfig(templateDir, cc, ps, nil)
+	mcs, err := getMachineConfigsForControllerConfig(templateDir, cc, ps, "", nil, ctrlcommon.TLSGroupsOptions{}, ctrlcommon.NewFeatureGatesHardcodedHandler(nil, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -534,93 +535,130 @@ func TestKubeletAutoNodeSizingEnabled(t *testing.T) {
 	}
 }
 
-// TestMergesIRIRegistryCredentialsIntoPullSecret verifies that the template controller merges
-// IRI registry credentials into the pull secret when rendering 00-master, so that
-// nodes can authenticate to the IRI registry without writing to the user-controlled
-// global pull secret.
-func TestMergesIRIRegistryCredentialsIntoPullSecret(t *testing.T) {
-	f := newFixture(t)
-
-	cc := newControllerConfig(ctrlcommon.ControllerConfigName)
-	cc.Spec.DNS = &configv1.DNS{
-		Spec: configv1.DNSSpec{BaseDomain: "example.com"},
-	}
-
-	pullSecretJSON := []byte(`{"auths":{"quay.io":{"auth":"dGVzdDp0ZXN0"}}}`)
-	ps := newPullSecret("coreos-pull-secret", pullSecretJSON)
-
-	iriRegistryCredentialsSecret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      ctrlcommon.InternalReleaseImageAuthSecretName,
-			Namespace: ctrlcommon.MCONamespace,
-		},
-		Data: map[string][]byte{
-			"password": []byte("testpassword"),
-		},
-	}
-
-	f.ccLister = append(f.ccLister, cc)
-	f.objects = append(f.objects, cc)
-	f.kubeobjects = append(f.kubeobjects, ps, iriRegistryCredentialsSecret)
-	f.iriObjects = append(f.iriObjects, &mcfgv1.InternalReleaseImage{
-		ObjectMeta: metav1.ObjectMeta{Name: ctrlcommon.InternalReleaseImageInstanceName},
-	})
-
-	ctrl := f.newController()
-	if err := ctrl.syncHandler(ctrlcommon.ControllerConfigName); err != nil {
-		t.Fatalf("unexpected sync error: %v", err)
-	}
-
-	// Find the 00-master MachineConfig from what was created.
-	mcs, err := f.client.MachineconfigurationV1().MachineConfigs().List(context.TODO(), metav1.ListOptions{})
+func TestSystemGomaxprocsDropins(t *testing.T) {
+	cc := newControllerConfig("test-cluster")
+	mcs, err := getMachineConfigsForControllerConfig(templateDir, cc, []byte(`{"dummy": "dummy"}`), "", nil, ctrlcommon.TLSGroupsOptions{}, ctrlcommon.NewFeatureGatesHardcodedHandler(nil, nil))
 	if err != nil {
-		t.Fatalf("failed to list MachineConfigs: %v", err)
+		t.Fatal(err)
 	}
-	var masterMC *mcfgv1.MachineConfig
-	for i := range mcs.Items {
-		if mcs.Items[i].Name == "00-master" {
-			masterMC = &mcs.Items[i]
+
+	found := map[string]bool{"kubelet.service": false, "crio.service": false}
+	for _, mc := range mcs {
+		ignCfg, err := ctrlcommon.ParseAndConvertConfig(mc.Spec.Config.Raw)
+		if err != nil {
+			t.Fatalf("Failed to parse ignition config for %s: %v", mc.Name, err)
+		}
+		for _, unit := range ignCfg.Systemd.Units {
+			if _, ok := found[unit.Name]; !ok {
+				continue
+			}
+			for _, dropin := range unit.Dropins {
+				if dropin.Name == "30-gomaxprocs.conf" && dropin.Contents != nil && strings.Contains(*dropin.Contents, "EnvironmentFile=-/run/system-gomaxprocs.env") {
+					found[unit.Name] = true
+				}
+			}
+		}
+	}
+
+	for unit, exists := range found {
+		if !exists {
+			t.Errorf("Expected %s to have the GOMAXPROCS environment-file drop-in", unit)
+		}
+	}
+}
+
+func TestSystemGomaxprocsCPUQuantities(t *testing.T) {
+	cc := newControllerConfig("test-cluster")
+	mcs, err := getMachineConfigsForControllerConfig(templateDir, cc, []byte(`{"dummy": "dummy"}`), "", nil, ctrlcommon.TLSGroupsOptions{}, ctrlcommon.NewFeatureGatesHardcodedHandler(nil, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var script string
+	for _, mc := range mcs {
+		ignCfg, err := ctrlcommon.ParseAndConvertConfig(mc.Spec.Config.Raw)
+		if err != nil {
+			t.Fatalf("Failed to parse ignition config for %s: %v", mc.Name, err)
+		}
+		for _, file := range ignCfg.Storage.Files {
+			if file.Path != "/usr/local/sbin/dynamic-system-reserved-calc.sh" {
+				continue
+			}
+			contents, err := ctrlcommon.DecodeIgnitionFileContents(file.Contents.Source, file.Contents.Compression)
+			if err != nil {
+				t.Fatal(err)
+			}
+			script = string(contents)
+			break
+		}
+		if script != "" {
 			break
 		}
 	}
-	if masterMC == nil {
-		t.Fatal("00-master MachineConfig not found after sync")
+	if script == "" {
+		t.Fatal("dynamic system-reserved script was not rendered")
 	}
 
-	// Parse the ignition config and extract /var/lib/kubelet/config.json.
-	ignCfg, err := ctrlcommon.ParseAndConvertConfig(masterMC.Spec.Config.Raw)
-	if err != nil {
-		t.Fatalf("failed to parse ignition config: %v", err)
-	}
-	pullSecretData, err := ctrlcommon.GetIgnitionFileDataByPath(&ignCfg, "/var/lib/kubelet/config.json")
-	if err != nil {
-		t.Fatalf("failed to get pull secret file from ignition: %v", err)
+	for _, tc := range []struct {
+		cpu      string
+		expected string
+		valid    bool
+	}{
+		{cpu: "500u", expected: "GOMAXPROCS=1\n", valid: true},
+		{cpu: "500n", expected: "GOMAXPROCS=1\n", valid: true},
+		{cpu: "1500m", expected: "GOMAXPROCS=2\n", valid: true},
+		{cpu: "invalid", valid: false},
+	} {
+		t.Run(tc.cpu, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "system-gomaxprocs.env")
+			testScript := strings.ReplaceAll(script, "/run/system-gomaxprocs.env", path)
+			testScript, _, found := strings.Cut(testScript, "\nif ! [ -f $NODE_AUTO_SIZING_VERSION_FILE ]; then")
+			if !found {
+				t.Fatal("dynamic system-reserved script has no main block")
+			}
+			cmd := exec.Command("bash", "-c", testScript+"\nSYSTEM_RESERVED_CPU=\"$1\"\nconfigure_system_gomaxprocs Autosize", "--", tc.cpu)
+			output, err := cmd.CombinedOutput()
+			if !tc.valid {
+				if err == nil {
+					t.Fatal("expected invalid CPU quantity to fail")
+				}
+				if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
+					t.Fatalf("invalid CPU quantity wrote %s: %v", path, statErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("configure_system_gomaxprocs failed: %v\n%s", err, output)
+			}
+			contents, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(contents) != tc.expected {
+				t.Errorf("GOMAXPROCS for %s = %q, want %q", tc.cpu, contents, tc.expected)
+			}
+		})
 	}
 
-	var dockerConfig map[string]interface{}
-	if err := json.Unmarshal(pullSecretData, &dockerConfig); err != nil {
-		t.Fatalf("failed to parse pull secret JSON: %v", err)
-	}
-	auths, ok := dockerConfig["auths"].(map[string]interface{})
-	if !ok {
-		t.Fatal("pull secret missing 'auths' field")
-	}
-
-	// Verify IRI entries are present for both api-int and localhost with correct credentials.
-	expectedAuth := base64.StdEncoding.EncodeToString([]byte("openshift:testpassword"))
-	for _, host := range []string{"api-int.example.com:22625", "localhost:22625"} {
-		entry, found := auths[host].(map[string]interface{})
-		if !found {
-			t.Errorf("IRI auth entry missing for %s in rendered pull secret", host)
-			continue
+	t.Run("invalid node sizing", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "system-gomaxprocs.env")
+		testScript := strings.ReplaceAll(script, "/run/system-gomaxprocs.env", path)
+		cmd := exec.Command("bash", "-c", testScript, "--", "invalid", "1Gi", "500m", "1Gi")
+		cmd.Env = append(os.Environ(),
+			"NODE_AUTO_SIZING_VERSION_FILE="+filepath.Join(dir, "node-sizing-version.json"),
+			"DROPIN_DIR="+filepath.Join(dir, "kubelet.conf.d"),
+			"SYSTEM_GOMAXPROCS_BEHAVIOR=Autosize",
+		)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("expected non-true node-sizing value to use static sizing: %v\n%s", err, output)
 		}
-		if entry["auth"] != expectedAuth {
-			t.Errorf("IRI auth value for %s = %q, want %q", host, entry["auth"], expectedAuth)
+		contents, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-
-	// Verify the original quay.io entry is preserved.
-	if _, found := auths["quay.io"]; !found {
-		t.Error("original quay.io auth entry was dropped from pull secret")
-	}
+		if string(contents) != "GOMAXPROCS=1\n" {
+			t.Errorf("GOMAXPROCS = %q, want %q", contents, "GOMAXPROCS=1\n")
+		}
+	})
 }

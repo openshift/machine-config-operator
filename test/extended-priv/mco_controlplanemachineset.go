@@ -115,7 +115,7 @@ var _ = g.Describe("[sig-mco][Serial][Disruptive][OCPFeatureGate:ManagedBootImag
 		exutil.By("Opt-in boot images update with All mode")
 		defer machineConfiguration.SetSpec(machineConfiguration.GetSpecOrFail())
 		o.Expect(
-			machineConfiguration.SetAllManagedBootImagesConfig(ControlPlaneMachineSetResource),
+			machineConfiguration.SetAllManagedBootImagesConfig(ControlPlaneMachineSetResource, MAPIApiGroup),
 		).To(o.Succeed(), "Error configuring All managedBootImages in the 'cluster' MachineConfiguration resource")
 		logger.Infof("OK!\n")
 
@@ -145,7 +145,7 @@ var _ = g.Describe("[sig-mco][Serial][Disruptive][OCPFeatureGate:ManagedBootImag
 		exutil.By("Configure MachineConfiguration resource to use Partial mode for ControlPlaneMachineSet resources")
 		defer machineConfiguration.SetSpec(machineConfiguration.GetSpecOrFail())
 
-		err := machineConfiguration.SetPartialManagedBootImagesConfig(ControlPlaneMachineSetResource, "test-label", "test-value")
+		err := machineConfiguration.SetPartialManagedBootImagesConfig(ControlPlaneMachineSetResource, MAPIApiGroup, "test-label", "test-value")
 		o.Expect(err).To(o.HaveOccurred(), "Expected error when configuring Partial mode for ControlPlaneMachineSets")
 		o.Expect(err).To(o.BeAssignableToTypeOf(&exutil.ExitError{}), "Unexpected error when configuring controlplanemachineset partial mode in MachineConfiguration")
 		o.Expect(err.(*exutil.ExitError).StdErr).To(o.ContainSubstring(expectedError),
@@ -173,7 +173,7 @@ var _ = g.Describe("[sig-mco][Serial][Disruptive][OCPFeatureGate:ManagedBootImag
 		exutil.By("Configure MachineConfiguration resource with mode None for controlplanemachinesets")
 		defer machineConfiguration.SetSpec(machineConfiguration.GetSpecOrFail())
 		o.Expect(
-			machineConfiguration.SetNoneManagedBootImagesConfig(ControlPlaneMachineSetResource),
+			machineConfiguration.SetNoneManagedBootImagesConfig(ControlPlaneMachineSetResource, MAPIApiGroup),
 		).To(o.Succeed(), "Error configuring None managedBootImages in the 'cluster' MachineConfiguration resource")
 		logger.Infof("OK!\n")
 
@@ -272,7 +272,7 @@ var _ = g.Describe("[sig-mco][Serial][Disruptive][OCPFeatureGate:ManagedBootImag
 		exutil.By("Configure MachineConfiguration resource with mode All for controlplanemachinesets")
 		defer machineConfiguration.SetSpec(machineConfiguration.GetSpecOrFail())
 		o.Expect(
-			machineConfiguration.SetAllManagedBootImagesConfig(ControlPlaneMachineSetResource),
+			machineConfiguration.SetAllManagedBootImagesConfig(ControlPlaneMachineSetResource, MAPIApiGroup),
 		).To(o.Succeed(), "Error configuring All managedBootImages in the 'cluster' MachineConfiguration resource")
 		logger.Infof("OK!\n")
 
@@ -322,7 +322,7 @@ var _ = g.Describe("[sig-mco][Serial][Disruptive][OCPFeatureGate:ManagedBootImag
 		)
 
 		for _, tc := range testConfigs {
-			logger.Infof(tc.description)
+			logger.Infof("%s", tc.description)
 			testMachineConfigurationStatusUpdate(machineConfiguration, tc.patchConfig)
 		}
 	})
@@ -346,7 +346,7 @@ var _ = g.Describe("[sig-mco][Serial][Disruptive][OCPFeatureGate:ManagedBootImag
 		exutil.By("Opt-in boot images update with All mode")
 		defer machineConfiguration.SetSpec(machineConfiguration.GetSpecOrFail())
 		o.Expect(
-			machineConfiguration.SetAllManagedBootImagesConfig(ControlPlaneMachineSetResource),
+			machineConfiguration.SetAllManagedBootImagesConfig(ControlPlaneMachineSetResource, MAPIApiGroup),
 		).To(o.Succeed(), "Error configuring All managedBootImages in the 'cluster' MachineConfiguration resource")
 		logger.Infof("OK!\n")
 
@@ -422,29 +422,33 @@ func testMachineConfigurationStatusUpdate(mc *MachineConfiguration, patchConfig 
 	o.Expect(err).NotTo(o.HaveOccurred(), "Error getting original status from %s", mc)
 	logger.Infof("Original status: %s", originalStatus)
 
-	// Capture the status for each resource before applying the config
-	resourcesBefore, err := mc.GetAllManagedBootImagesResources()
-	o.Expect(err).NotTo(o.HaveOccurred(), "Error getting all resources from status")
+	// Capture the status for each manager (resource+apiGroup) before applying the config
+	managersBefore, err := mc.GetAllManagedBootImagesManagers()
+	o.Expect(err).NotTo(o.HaveOccurred(), "Error getting all managers from status")
 
-	originalResourceStatus := make(map[string]string)
-	for _, res := range resourcesBefore {
-		if res != "" {
-			status, err := mc.GetManagedBootImagesStatusForResource(res)
-			o.Expect(err).NotTo(o.HaveOccurred(), "Error getting status for resource %s", res)
-			originalResourceStatus[res] = status
-			logger.Infof("Captured original status for resource %s", res)
-		}
+	originalManagerStatus := make(map[string]string)
+	for _, mgr := range managersBefore {
+		key := mgr.MachineManagerKey()
+		status, err := mc.GetManagedBootImagesStatusForManager(mgr.Resource, mgr.APIGroup)
+		o.Expect(err).NotTo(o.HaveOccurred(), "Error getting status for manager %s", key)
+		originalManagerStatus[key] = status
+		logger.Infof("Captured original status for manager %s", key)
 	}
 	logger.Infof("OK!\n")
 
-	exutil.By("Extract resource and expected status config from the patch config")
+	exutil.By("Extract resource, apiGroup, and expected status config from the patch config")
 	expectedStatusConfig := gjson.Get(patchConfig, "spec.managedBootImages.machineManagers.0").String()
 	o.Expect(expectedStatusConfig).NotTo(o.BeEmpty(), "Failed to extract expected status config from patchConfig")
 
 	resource := gjson.Get(patchConfig, "spec.managedBootImages.machineManagers.0.resource").String()
 	o.Expect(resource).NotTo(o.BeEmpty(), "Failed to extract resource from patchConfig")
 
-	logger.Infof("Resource: %s", resource)
+	apiGroup := gjson.Get(patchConfig, "spec.managedBootImages.machineManagers.0.apiGroup").String()
+	o.Expect(apiGroup).NotTo(o.BeEmpty(), "Failed to extract apiGroup from patchConfig")
+
+	patchKey := resource + "/" + apiGroup
+
+	logger.Infof("Manager: %s", patchKey)
 	logger.Infof("Expected status config: %s", expectedStatusConfig)
 	logger.Infof("OK!\n")
 
@@ -452,17 +456,18 @@ func testMachineConfigurationStatusUpdate(mc *MachineConfiguration, patchConfig 
 	o.Expect(mc.Patch("merge", patchConfig)).To(o.Succeed(), "Error applying configuration to %s", mc)
 	logger.Infof("OK!\n")
 
-	exutil.By("Check that the configured resource is correctly reported in the status")
-	o.Eventually(mc.GetManagedBootImagesStatusForResource, "5m", "10s").WithArguments(resource).Should(o.MatchJSON(expectedStatusConfig),
-		"Resource %s status does not match the expected configuration. Expected: %s", resource, expectedStatusConfig)
+	exutil.By("Check that the configured manager is correctly reported in the status")
+	o.Eventually(mc.GetManagedBootImagesStatusForManager, "5m", "10s").WithArguments(resource, apiGroup).Should(o.MatchJSON(expectedStatusConfig),
+		"Manager %s status does not match the expected configuration. Expected: %s", patchKey, expectedStatusConfig)
 	logger.Infof("OK!\n")
 
 	exutil.By("Check that other managedBootImagesStatus configurations remain the same as before")
-	for res, originalStatusValue := range originalResourceStatus {
-		if res != resource {
-			o.Eventually(mc.GetManagedBootImagesStatusForResource, "5m", "10s").WithArguments(res).Should(o.MatchJSON(originalStatusValue),
-				"Resource %s status changed unexpectedly. Expected: %s", res, originalStatusValue)
-			logger.Infof("Resource %s status unchanged", res)
+	for key, originalStatusValue := range originalManagerStatus {
+		if key != patchKey {
+			parts := strings.SplitN(key, "/", 2)
+			o.Eventually(mc.GetManagedBootImagesStatusForManager, "5m", "10s").WithArguments(parts[0], parts[1]).Should(o.MatchJSON(originalStatusValue),
+				"Manager %s status changed unexpectedly. Expected: %s", key, originalStatusValue)
+			logger.Infof("Manager %s status unchanged", key)
 		}
 	}
 	logger.Infof("OK!\n")

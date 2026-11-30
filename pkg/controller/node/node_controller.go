@@ -111,6 +111,7 @@ type Controller struct {
 	moscListerSynced          cache.InformerSynced
 	mosbListerSynced          cache.InformerSynced
 	nodeListerSynced          cache.InformerSynced
+	podListerSynced           cache.InformerSynced
 	mcnListerSynced           cache.InformerSynced
 	osImageStreamListerSynced cache.InformerSynced
 
@@ -123,7 +124,8 @@ type Controller struct {
 	infraLister       cligolistersv1.InfrastructureLister
 	infraListerSynced cache.InformerSynced
 
-	queue workqueue.TypedRateLimitingInterface[string]
+	queue                   workqueue.TypedRateLimitingInterface[string]
+	externalNodeActionQueue workqueue.TypedRateLimitingInterface[string]
 
 	fgHandler ctrlcommon.FeatureGatesHandler
 
@@ -240,6 +242,9 @@ func newController(
 		queue: workqueue.NewTypedRateLimitingQueueWithConfig(
 			workqueue.DefaultTypedControllerRateLimiter[string](),
 			workqueue.TypedRateLimitingQueueConfig[string]{Name: "machineconfigcontroller-nodecontroller"}),
+		externalNodeActionQueue: workqueue.NewTypedRateLimitingQueueWithConfig(
+			workqueue.DefaultTypedControllerRateLimiter[string](),
+			workqueue.TypedRateLimitingQueueConfig[string]{Name: "machineconfigcontroller-node-external-actions"}),
 		updateDelay:        updateDelay,
 		fgHandler:          fgHandler,
 		osStreamsFgEnabled: osimagestream.IsFeatureEnabled(fgHandler),
@@ -297,6 +302,7 @@ func newController(
 	ctrl.moscListerSynced = moscInformer.Informer().HasSynced
 	ctrl.mosbListerSynced = mosbInformer.Informer().HasSynced
 	ctrl.nodeListerSynced = nodeInformer.Informer().HasSynced
+	ctrl.podListerSynced = podInformer.Informer().HasSynced
 	ctrl.mcnListerSynced = mcnInformer.Informer().HasSynced
 
 	ctrl.schedulerList = schedulerInformer.Lister()
@@ -321,10 +327,11 @@ func newController(
 func (ctrl *Controller) Run(ctx context.Context, workers int) {
 	defer utilruntime.HandleCrash()
 	defer ctrl.queue.ShutDown()
+	defer ctrl.externalNodeActionQueue.ShutDown()
 
 	syncers := []cache.InformerSynced{
 		ctrl.ccListerSynced, ctrl.mcListerSynced, ctrl.mcpListerSynced, ctrl.moscListerSynced,
-		ctrl.mosbListerSynced, ctrl.nodeListerSynced, ctrl.mcnListerSynced, ctrl.schedulerListerSynced,
+		ctrl.mosbListerSynced, ctrl.nodeListerSynced, ctrl.podListerSynced, ctrl.mcnListerSynced, ctrl.schedulerListerSynced,
 		ctrl.mcopListerSynced, ctrl.infraListerSynced,
 	}
 	// Only wait for the OSImageStream informer to sync if the feature is enabled
@@ -348,6 +355,7 @@ func (ctrl *Controller) Run(ctx context.Context, workers int) {
 
 	for i := 0; i < workers; i++ {
 		go wait.Until(ctrl.worker, time.Second, ctx.Done())
+		go wait.Until(ctrl.externalNodeActionWorker, time.Second, ctx.Done())
 	}
 
 	<-ctx.Done()
@@ -628,6 +636,7 @@ func (ctrl *Controller) addMachineConfigNode(obj interface{}) {
 	if poolName == upgrademonitor.NotYetSet {
 		return
 	}
+	ctrl.enqueueExternalNodeAction(curMCN.Name)
 
 	mcp, err := ctrl.mcpLister.Get(poolName)
 	if err != nil {
@@ -651,6 +660,7 @@ func (ctrl *Controller) updateMachineConfigNode(old, cur interface{}) {
 		equality.Semantic.DeepEqual(oldMCN.Status.Conditions, curMCN.Status.Conditions)) {
 		return
 	}
+	ctrl.enqueueExternalNodeAction(curMCN.Name)
 
 	klog.V(4).Infof("Updating MachineConfigNode %s", curMCN.Name)
 
@@ -812,6 +822,7 @@ func (ctrl *Controller) addNode(obj interface{}) {
 	if pools == nil {
 		return
 	}
+	ctrl.enqueueExternalNodeAction(node.Name)
 	klog.V(4).Infof("Node %s added", node.Name)
 	for _, pool := range pools {
 		ctrl.enqueueMachineConfigPool(pool)
@@ -840,6 +851,9 @@ func (ctrl *Controller) updateNode(old, cur interface{}) {
 
 	if !isNodeManaged(curNode) {
 		return
+	}
+	if nodeChangedForExternalAction(oldNode, curNode) {
+		ctrl.enqueueExternalNodeAction(curNode.Name)
 	}
 
 	if ctrl.isMaster(curNode) {
@@ -1062,16 +1076,6 @@ func (ctrl *Controller) enqueue(pool *mcfgv1.MachineConfigPool) {
 	}
 
 	ctrl.queue.Add(key)
-}
-
-func (ctrl *Controller) enqueueRateLimited(pool *mcfgv1.MachineConfigPool) {
-	key, err := cache.DeletionHandlingMetaNamespaceKeyFunc(pool)
-	if err != nil {
-		utilruntime.HandleError(fmt.Errorf("couldn't get key for object %#v: %w", pool, err))
-		return
-	}
-
-	ctrl.queue.AddRateLimited(key)
 }
 
 // enqueueAfter will enqueue a pool after the provided amount of time.
@@ -1323,33 +1327,33 @@ func (ctrl *Controller) syncMachineConfigPool(key string) error {
 	if pool.Name == ctrlcommon.MachineConfigPoolArbiter {
 		masterPool, err := ctrl.mcpLister.Get(ctrlcommon.MachineConfigPoolMaster)
 		switch {
-	case err == nil:
-		if controlPlaneTopology == configv1.HighlyAvailableArbiterMode && masterPool.Spec.Paused {
-			// Master pool is paused. Before allowing arbiter updates, verify that no master
-			// nodes are currently unavailable. If any are, the arbiter must not update either:
-			// a paused master means masterUnavailableCount is never populated in updatePools,
-			// so we perform the quorum check here directly. Allowing the arbiter to update
-			// while a master node is down would drop the cluster to a single available
-			// etcd member and risk losing quorum.
-			masterNodes, err := ctrl.getNodesForPool(masterPool)
-			if err != nil {
-				return fmt.Errorf("pool %s: failed to get master nodes for quorum check: %w", pool.Name, err)
-			}
-			var masterUnavailable int
-			for _, n := range masterNodes {
-				if ctrlcommon.NewLayeredNodeState(n).IsUnavailableForUpdate() {
-					masterUnavailable++
+		case err == nil:
+			if controlPlaneTopology == configv1.HighlyAvailableArbiterMode && masterPool.Spec.Paused {
+				// Master pool is paused. Before allowing arbiter updates, verify that no master
+				// nodes are currently unavailable. If any are, the arbiter must not update either:
+				// a paused master means masterUnavailableCount is never populated in updatePools,
+				// so we perform the quorum check here directly. Allowing the arbiter to update
+				// while a master node is down would drop the cluster to a single available
+				// etcd member and risk losing quorum.
+				masterNodes, err := ctrl.getNodesForPool(masterPool)
+				if err != nil {
+					return fmt.Errorf("pool %s: failed to get master nodes for quorum check: %w", pool.Name, err)
 				}
-			}
-			if masterUnavailable > 0 {
-				klog.Infof("Pool %s: master pool is paused with %d unavailable master node(s); deferring arbiter updates to preserve etcd quorum", pool.Name, masterUnavailable)
+				var masterUnavailable int
+				for _, n := range masterNodes {
+					if ctrlcommon.NewLayeredNodeState(n).IsUnavailableForUpdate() {
+						masterUnavailable++
+					}
+				}
+				if masterUnavailable > 0 {
+					klog.Infof("Pool %s: master pool is paused with %d unavailable master node(s); deferring arbiter updates to preserve etcd quorum", pool.Name, masterUnavailable)
+					return ctrl.syncStatusOnly(pool)
+				}
+				klog.Infof("Pool %s: master pool is paused with no unavailable master nodes; reconciling arbiter pool directly", pool.Name)
+			} else {
+				ctrl.enqueue(masterPool)
 				return ctrl.syncStatusOnly(pool)
 			}
-			klog.Infof("Pool %s: master pool is paused with no unavailable master nodes; reconciling arbiter pool directly", pool.Name)
-		} else {
-			ctrl.enqueue(masterPool)
-			return ctrl.syncStatusOnly(pool)
-		}
 		case errors.IsNotFound(err):
 			return ctrl.syncStatusOnly(pool)
 		default:
@@ -1776,7 +1780,6 @@ func (ctrl *Controller) filterCustomPoolBootedNodes(candidates []*corev1.Node) [
 // MachineConfig belongs to a custom pool (not master/worker).
 // Returns a boolean and associated custom pool name.
 func (ctrl *Controller) isCustomPoolBootedNode(node *corev1.Node) (bool, string) {
-
 	// Check if custom label has already been automatically applied, nothing to do in that case
 	_, customPoolApplied := node.Annotations[daemonconsts.CustomPoolLabelsAppliedAnnotationKey]
 	if customPoolApplied {
@@ -1813,7 +1816,6 @@ func (ctrl *Controller) isCustomPoolBootedNode(node *corev1.Node) (bool, string)
 // applyCustomPoolLabels applies the node selector labels from a custom MachineConfigPool
 // to the node if the rendered MachineConfig belongs to a pool other than master/worker.
 func (ctrl *Controller) applyCustomPoolLabels(node *corev1.Node, poolName string) error {
-
 	// Get the MachineConfigPool
 	pool, err := ctrl.mcpLister.Get(poolName)
 	if err != nil {
@@ -2107,20 +2109,12 @@ func (ctrl *Controller) syncMetrics() error {
 
 // addMachineConfiguration handles MachineConfiguration add events to update the boot image skew enforcement metric.
 func (ctrl *Controller) addMachineConfiguration(obj any) {
-	if ctrl.fgHandler == nil || !ctrl.fgHandler.Enabled(features.FeatureGateBootImageSkewEnforcement) {
-		return
-	}
-
 	ctrl.syncBootImageSkewEnforcementMetric(obj)
 }
 
 // updateMachineConfiguration handles MachineConfiguration update events to update the boot image skew enforcement metric.
 // Only takes action if BootImageSkewEnforcementStatus has changed.
 func (ctrl *Controller) updateMachineConfiguration(old, cur any) {
-	if ctrl.fgHandler == nil || !ctrl.fgHandler.Enabled(features.FeatureGateBootImageSkewEnforcement) {
-		return
-	}
-
 	oldMCOP, ok := old.(*opv1.MachineConfiguration)
 	if !ok {
 		return
@@ -2140,10 +2134,6 @@ func (ctrl *Controller) updateMachineConfiguration(old, cur any) {
 
 // deleteMachineConfiguration handles MachineConfiguration delete events to reset the boot image skew enforcement metric.
 func (ctrl *Controller) deleteMachineConfiguration(_ any) {
-	if ctrl.fgHandler == nil || !ctrl.fgHandler.Enabled(features.FeatureGateBootImageSkewEnforcement) {
-		return
-	}
-
 	// Reset metric to 0 when MachineConfiguration is deleted
 	ctrlcommon.MCCBootImageSkewEnforcementNone.Set(0)
 }
@@ -2153,7 +2143,6 @@ func (ctrl *Controller) deleteMachineConfiguration(_ any) {
 // The metric is set to 1 when mode is "None" on non-SNO clusters, indicating that scaling
 // operations may not be successful. On SNO clusters, None is the default and the alert is suppressed.
 func (ctrl *Controller) syncBootImageSkewEnforcementMetric(obj any) {
-
 	mcop, ok := obj.(*opv1.MachineConfiguration)
 	if !ok {
 		klog.Warningf("Expected MachineConfiguration object, got %T", obj)

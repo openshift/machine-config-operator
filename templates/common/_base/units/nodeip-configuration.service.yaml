@@ -8,6 +8,7 @@ contents: |
   Wants=NetworkManager-wait-online.service
   After=NetworkManager-wait-online.service firstboot-osupdate.target
   Before=kubelet-dependencies.target ovs-configuration.service
+  RequiresMountsFor=/var
 
   [Service]
   # Need oneshot to delay kubelet
@@ -30,6 +31,9 @@ contents: |
     set \
     {{if or (eq .IPFamilies "IPv6") (eq .IPFamilies "DualStackIPv6Primary") -}}
     --prefer-ipv6 \
+    {{end -}}
+    {{if or (eq .IPFamilies "DualStack") (eq .IPFamilies "DualStackIPv6Primary") -}}
+    --dual-stack \
     {{end -}}
     --retry-on-failure \
     --network-type {{.NetworkType}} \
