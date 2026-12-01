@@ -167,7 +167,8 @@ Rules:
 
 A function must earn its indirection. Extract a phase when it hides real logic the reader does not need inline: branching, loops, waits, multi-step setup, verification sequences.
 
-Do not create a function that is called exactly once and merely forwards to an existing method in a couple of straight-line lines — the reader jumps to it and learns nothing new. For example, wrapping `host.Pin(newMS)` plus its error check in a `pinBareMetalHostToMachineSet` function adds indirection without adding abstraction. Trivial wrappers do not break readability, they just do not help it — when in doubt, leave the logic inline.
+Do not create a function that is called exactly once and merely forwards to an existing method in a couple of straight-line lines — the reader jumps to it and learns nothing new. For example, wrapping `host.Pin(newMS)` plus its error check in a `pinBareMetalHostToMachineSet` function adds indirection without adding abstraction.
+Trivial wrappers do not break readability, they just do not help it — when in doubt, leave the logic inline.
 
 ### One function per intent — platform variation lives inside
 
@@ -216,7 +217,8 @@ When asked to encapsulate, restructure, or refactor an existing test, remember: 
 When asked to address code review comments on a test, the review-driven change follows the same rules as any other change — a review comment never overrides the conventions in this skill, it rides on top of them:
 
 1. Parse each comment into a concrete change request. If a request conflicts with the skill's rules (e.g. a reviewer asking for a context struct, a per-platform split, or a trivial wrapper), flag the conflict to the user with your recommendation instead of silently complying
-2. Apply the full rulebook: local variables in the `g.It`, readability functions with intent names, platform branching inside them, defers in the body. Behavior is preserved 1:1 **outside the changes the review requests** — a reviewer asking for a missing assertion or a corrected expected value is requesting a behavior change; route it through the proposal gate in step 3, and once approved, make exactly the requested change
+2. Apply the full rulebook: local variables in the `g.It`, readability functions with intent names, platform branching inside them, defers in the body. 
+Behavior is preserved 1:1 **outside the changes the review requests** — a reviewer asking for a missing assertion or a corrected expected value is requesting a behavior change; route it through the proposal gate in step 3, and once approved, make exactly the requested change
 3. The change is human-gated exactly like a refactoring: propose what you will change (including granularity decisions) and stop for approval; after executing, present the diff and mapping for validation
 4. Check the known review patterns (see Code Review Learning) proactively — if the review reveals one in nearby code, mention it, but do not fix unrequested code without approval
 
