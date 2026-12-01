@@ -282,6 +282,148 @@ func TestIgnitionConverterConvert(t *testing.T) {
 	}
 }
 
+// TestIgnitionConverterConvertPreservesFilesAndUnits checks that file path, content, mode, ownership
+// and systemd units survive down-conversion from 3.6 to every supported older spec.
+func TestIgnitionConverterConvertPreservesFilesAndUnits(t *testing.T) {
+	mode, uid, gid, enabled := 0o640, 1000, 1001, true
+	cfg := ign3types.Config{
+		Ignition: ign3types.Ignition{Version: ign3types.MaxVersion.String()},
+		Storage: ign3types.Storage{Files: []ign3types.File{{
+			Node: ign3types.Node{
+				Path:  "/etc/mco-converter-test.conf",
+				User:  ign3types.NodeUser{ID: &uid},
+				Group: ign3types.NodeGroup{ID: &gid},
+			},
+			FileEmbedded1: ign3types.FileEmbedded1{
+				Mode:     &mode,
+				Contents: ign3types.Resource{Source: helpers.StrToPtr("data:,hello")},
+			},
+		}}},
+		Systemd: ign3types.Systemd{Units: []ign3types.Unit{{
+			Name:     "mco-converter-test.service",
+			Enabled:  &enabled,
+			Contents: helpers.StrToPtr("[Unit]\nDescription=converter test\n"),
+		}}},
+	}
+
+	converter := newIgnitionConverter(buildConverterList())
+	// There is no 3.6 to 3.0 conversion route, so 3.0 is only an accepted input version.
+	for _, target := range []string{"3.6", "3.5", "3.4", "3.3", "3.2", "3.1", "2.2"} {
+		t.Run("3.6 to "+target, func(t *testing.T) {
+			out, err := converter.Convert(cfg, ign3types.MaxVersion, *semver.New(target + ".0"))
+			require.NoError(t, err)
+			raw, err := json.Marshal(out)
+			require.NoError(t, err)
+
+			var got struct {
+				Storage struct {
+					Files []struct {
+						Path     string
+						Mode     int
+						Contents struct{ Source string }
+						User     struct{ ID int }
+						Group    struct{ ID int }
+					}
+				}
+				Systemd struct {
+					Units []struct {
+						Name     string
+						Enabled  bool
+						Contents string
+					}
+				}
+			}
+			require.NoError(t, json.Unmarshal(raw, &got))
+
+			require.Len(t, got.Storage.Files, 1)
+			f := got.Storage.Files[0]
+			assert.Equal(t, "/etc/mco-converter-test.conf", f.Path)
+			assert.Equal(t, mode, f.Mode)
+			assert.Equal(t, "data:,hello", f.Contents.Source)
+			assert.Equal(t, uid, f.User.ID)
+			assert.Equal(t, gid, f.Group.ID)
+
+			require.Len(t, got.Systemd.Units, 1)
+			u := got.Systemd.Units[0]
+			assert.Equal(t, "mco-converter-test.service", u.Name)
+			assert.True(t, u.Enabled)
+			assert.Equal(t, "[Unit]\nDescription=converter test\n", u.Contents)
+		})
+	}
+}
+
+// TestIgnitionConverterSpecialModeBits checks that 3.6 files with special mode bits convert to 3.6
+// unchanged, and that down-conversion fails instead of silently dropping the bits.
+func TestIgnitionConverterSpecialModeBits(t *testing.T) {
+	mode := 0o4755
+	cfg := ign3types.Config{
+		Ignition: ign3types.Ignition{Version: ign3types.MaxVersion.String()},
+		Storage: ign3types.Storage{Files: []ign3types.File{
+			helpers.CreateUncompressedIgn3File("/etc/mco-converter-setuid.test", "data:,x", mode),
+		}},
+	}
+
+	converter := newIgnitionConverter(buildConverterList())
+
+	out, err := converter.Convert(cfg, ign3types.MaxVersion, ign3types.MaxVersion)
+	require.NoError(t, err)
+	assert.Equal(t, cfg, out)
+
+	for _, target := range []string{"3.5", "3.4", "3.3", "3.2", "3.1", "2.2"} {
+		t.Run("3.6 to "+target, func(t *testing.T) {
+			_, err := converter.Convert(cfg, ign3types.MaxVersion, *semver.New(target + ".0"))
+			assert.ErrorContains(t, err, "special mode bits are not supported in spec v3.5")
+		})
+	}
+}
+
+// TestIgnitionConverterCustomClevisPin checks that an arbitrary custom Clevis pin is accepted by the
+// parser and validator at 3.6 and rejected on down-conversion, while the pins 3.5 knows still convert.
+func TestIgnitionConverterCustomClevisPin(t *testing.T) {
+	newConfig := func(pin string) ign3types.Config {
+		return ign3types.Config{
+			Ignition: ign3types.Ignition{Version: ign3types.MaxVersion.String()},
+			Storage: ign3types.Storage{Luks: []ign3types.Luks{{
+				Name:   "luks-custom",
+				Device: helpers.StrToPtr("/dev/sdb"),
+				Clevis: ign3types.Clevis{Custom: ign3types.ClevisCustom{
+					Pin:    helpers.StrToPtr(pin),
+					Config: helpers.StrToPtr("{}"),
+				}},
+			}}},
+		}
+	}
+	converter := newIgnitionConverter(buildConverterList())
+
+	t.Run("custom pin is accepted at 3.6", func(t *testing.T) {
+		cfg := newConfig("mypin")
+		require.NoError(t, ValidateIgnition(cfg))
+
+		parsed, err := ParseAndConvertConfig(helpers.MarshalOrDie(cfg))
+		require.NoError(t, err)
+		require.Len(t, parsed.Storage.Luks, 1)
+		assert.Equal(t, "mypin", *parsed.Storage.Luks[0].Clevis.Custom.Pin)
+
+		out, err := converter.Convert(cfg, ign3types.MaxVersion, ign3types.MaxVersion)
+		require.NoError(t, err)
+		assert.Equal(t, cfg, out)
+	})
+
+	for _, target := range []string{"3.5", "3.4", "3.3", "3.2", "3.1", "2.2"} {
+		t.Run("custom pin is rejected converting to "+target, func(t *testing.T) {
+			_, err := converter.Convert(newConfig("mypin"), ign3types.MaxVersion, *semver.New(target + ".0"))
+			assert.ErrorContains(t, err, "arbitrary custom clevis pin 'mypin' is not supported in spec v3.5")
+		})
+	}
+
+	for _, pin := range []string{"tpm2", "tang", "sss"} {
+		t.Run("known pin "+pin+" converts to 3.5", func(t *testing.T) {
+			_, err := converter.Convert(newConfig(pin), ign3types.MaxVersion, *semver.New("3.5.0"))
+			assert.NoError(t, err)
+		})
+	}
+}
+
 func TestParseAndConvert(t *testing.T) {
 	// Make a new Ign3.2 config
 	testIgn3Config := ign3types.Config{}
