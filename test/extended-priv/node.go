@@ -1211,12 +1211,12 @@ func (n *Node) FlushNftablesMCSBlockingRules() (string, error) {
 		return savedRules, nil
 	}
 
-	// Fail loudly instead of silently returning nil: a missing chain means the MCS port
-	// stays blocked and every caller fails later with an opaque curl error.
-	tables, stderr, _ := n.DebugNodeWithChrootStd("nft", "list", "tables")
-	return "", fmt.Errorf(
-		"no mcs-blocking chain found in any known nftables table (%v) on node %s; nft tables: %q; stderr: %q",
-		mcsBlockingNFTTables, n.GetName(), tables, stderr)
+	// This codepath runs if a nft table error appear. It could not exists (the cluster still uses the old iptables config)
+	// or the lookup may have failed for an unrelated reason. Lets keep the original non-error return behavior and let the callers'
+	// curl surface a genuinely blocked port.
+	logger.Warnf("%s. No mcs-blocking chain found in nftables tables (%v); assuming the port is not nftables-blocked, still using iptables or another unrelated error",
+		n.GetName(), mcsBlockingNFTTables)
+	return "", nil
 }
 
 // RestoreNftablesMCSBlockingRules restores the mcs-blocking chain rules that were saved by FlushNftablesMCSBlockingRules.
