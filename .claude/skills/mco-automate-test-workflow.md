@@ -44,11 +44,7 @@ Known review patterns (from accumulated reviews) — check for these proactively
 
 Before generating or refactoring any test code, build an inventory of the helpers that already exist. Duplicated logic is the most common review finding on new tests: the author writes a fresh function (or inline block) for something the suite already provides. Checking first is cheap; rewriting after review is not.
 
-1. List the available functions:
-
-   ```bash
-   grep -n "^func " test/extended-priv/*.go test/extended-priv/util/*.go
-   ```
+1. Inventory the available functions using whatever discovery method fits your harness. What matters is that the inventory exists before you write code
 
 2. Read the method sets of the resource wrappers the test will touch (`MachineConfigPool`, `MachineConfig`, `Node`, `RemoteFile`, `ManagedMachineResource`, `MachineConfiguration`, `BareMetalHost`, ...) — most operations already exist as methods: `WaitForUpdatedStatus`, `WaitForPoolToBeSettled`, `ScaleTo`, `WaitUntilReady`, `DeleteWithWait`, `GetSortedNodesOrFail`, ...
 3. Check the testdata templates in `test/extended-priv/testdata/files/` before creating a new YAML template.
@@ -134,12 +130,20 @@ g.It("[PolarionID:<id>][OTP] <description> [Disruptive]", g.Label("Platform:aws"
  node := mcp.GetSortedNodesOrFail()[0]
 
  exutil.By("<step 1 from spec>")
- mc := createTestMachineConfig(oc, testID, mcp) // readability function: params in, resource out
- defer mc.DeleteWithWait()                       // defer stays in the body, over the local
+ // trivial calls stay inline — no 2-line wrapper functions
+ mc := NewMachineConfig(oc, testID, MachineConfigPoolWorker).SetMCOTemplate("<template>.yaml")
+ defer mc.DeleteWithWait() // registered BEFORE Create: if anything after creation fails, cleanup still runs
+ err := mc.Create("-p", "NAME="+testID, "-p", "POOL="+MachineConfigPoolWorker, ...)
+ o.Expect(err).NotTo(o.HaveOccurred())
  logger.Infof("OK!\n")
 
  exutil.By("<step 2 from spec>")
- verifyFileInNode(node, testID) // readability function
+ remoteFile := NewRemoteFile(node, "/etc/<path>")
+ o.Expect(remoteFile).To(o.HaveFileContent("<content>")) // single expectation stays inline
+ logger.Infof("OK!\n")
+
+ exutil.By("<step 3 from spec>")
+ CheckCurrentOSImageIsUpdated(...) // real multi-step phase: this is what earns a function
  logger.Infof("OK!\n")
 })
 ```
@@ -154,9 +158,9 @@ Rules:
 
 - **The `g.It` owns the test's variables.** Declare them in the `var` block or as body locals. Data flow stays visible in the test body: the reader sees what is created, what is passed where, and what is cleaned up
 - **Readability functions take explicit parameters and return values** — what they need comes in, what the body needs next comes out. No shared state
-- **No context structs, no interfaces, no method receivers.** Do not bundle the test's variables into a struct to thread them through functions, and do not attach functions to a test type. Both hide data flow and invite accidental reuse
+- **No context structs for test state.** Do not bundle a test's variables into a struct threaded through its functions — that is a global variable in disguise: it hides data flow and invites accidental reuse. Interfaces and method receivers are fine where they earn their keep (abstracting CAPI/MAPI, platforms, or shared behavior) — they are tools of shared helpers, not of bundling one test's state
 - **Do not design readability functions for generality.** They implement one step of one test. If another test wants similar logic, that is a conversation for a shared helper — not a reason to generalize
-- **Defers stay in the `g.It` body**, registered over the returned resources. This keeps cleanup timing and LIFO order exactly where the reviewer can see it, and avoids rewriting plain `defer` into a different cleanup mechanism during refactoring
+- **Defers stay in the `g.It` body**, registered over the returned resources. This keeps cleanup timing and LIFO order exactly where the reviewer can see it, and avoids rewriting plain `defer` into a different cleanup mechanism during refactoring. This is the interim convention — a canonical cluster state-recovery pattern may replace it
 - Place readability functions after all existing functions at the end of the file, outside the `g.Describe` block
 
 ### When to extract — and when not to
@@ -173,11 +177,11 @@ Do not split per-platform functions (`scaleUpAWSTestNode` / `scaleUpSingleTestNo
 
 Exception: when the platform branch changes the test's *flow* — a step that exists only on one platform and has its own `exutil.By` marker (e.g. an AWS-only probe step) — keep the branch visible in the `g.It`. It is part of what is being tested, not how.
 
-Rough threshold: if a `g.It` body exceeds ~50 lines, or a single phase needs more than a few lines of real logic, extract that phase into a readability function.
+When to extract is a judgment call, not a line count: extract a phase when it carries real logic — branching, loops, waits, multi-step sequences; keep trivial calls inline. Let the nature of the code decide, not a threshold.
 
 Distinguish from shared helpers (see Helper Inventory): shared helpers are repo-wide reusable utilities with stable behavior; readability functions belong to a single test and carry its step names.
 
-Reference examples in this repo: `cloneMachineSet` / `removeClonedMachineSet` / `SimpleScaleUPTest` in `mco_scale.go`, and `scaleDownAndDeleteTestMachineSet` in `mco_irreconcilablechanges.go` (teardown function taking everything it needs as parameters).
+Reference examples in this repo: `CheckCurrentOSImageIsUpdated`, `GetValidManagedMachineResource`, `setArchitectureAndCheckStatus`, `cloneMachineSet` / `removeClonedMachineSet` / `SimpleScaleUPTest` in `mco_scale.go`, and `scaleDownAndDeleteTestMachineSet` in `mco_irreconcilablechanges.go` (teardown function taking everything it needs as parameters).
 
 ## Refactoring Existing Tests (Human-Gated)
 
@@ -189,7 +193,7 @@ When asked to encapsulate, restructure, or refactor an existing test, remember: 
 2. Propose a refactoring plan following the **local variables + readability functions** pattern from the Test Readability section:
    - Every variable stays local to the `g.It` (`var` block or body locals)
    - Each extracted function is private and file-local, takes what it needs as explicit parameters, and returns what the body needs next
-   - **No context structs, no test structs with methods, no interfaces, no method receivers** — do not bundle or encapsulate the test's state
+   - **No context structs for test state** — do not bundle the test's variables into a struct to thread them through the extracted functions; interfaces and method receivers remain legitimate tools for shared abstraction
    - Defers stay registered in the `g.It` body, over the returned locals — same mechanism, same order, same timing as before
    - State the granularity decisions explicitly: which phases get a function and which stay inline (trivial single-use logic stays inline), and where platform branching will live (inside the intent-named function, except marker-guarded steps). These are the choices the user is approving — make them visible
 3. Present the plan and **stop. Do not modify any code until the user explicitly agrees to the plan.** A request like "encapsulate test X" is a request for a proposal, not pre-approval to change the code.
@@ -212,7 +216,7 @@ When asked to encapsulate, restructure, or refactor an existing test, remember: 
 When asked to address code review comments on a test, the review-driven change follows the same rules as any other change — a review comment never overrides the conventions in this skill, it rides on top of them:
 
 1. Parse each comment into a concrete change request. If a request conflicts with the skill's rules (e.g. a reviewer asking for a context struct, a per-platform split, or a trivial wrapper), flag the conflict to the user with your recommendation instead of silently complying
-2. Apply the full rulebook: local variables in the `g.It`, readability functions with intent names, platform branching inside them, defers in the body, behavior preserved 1:1
+2. Apply the full rulebook: local variables in the `g.It`, readability functions with intent names, platform branching inside them, defers in the body. Behavior is preserved 1:1 **outside the changes the review requests** — a reviewer asking for a missing assertion or a corrected expected value is requesting a behavior change; route it through the proposal gate in step 3, and once approved, make exactly the requested change
 3. The change is human-gated exactly like a refactoring: propose what you will change (including granularity decisions) and stop for approval; after executing, present the diff and mapping for validation
 4. Check the known review patterns (see Code Review Learning) proactively — if the review reveals one in nearby code, mention it, but do not fix unrequested code without approval
 
