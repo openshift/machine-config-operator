@@ -48,7 +48,7 @@ type ign32FileGroup struct {
 	ID   *int   `json:"id,omitempty"`
 }
 
-// ign32File describes the configuration of a File in ignition 3.0.0, 3.1.0, 3.2.0, 3.3.0 and 3.4.0
+// ign32File describes the configuration of a File in ignition 3.0.0, 3.1.0, 3.2.0, 3.3.0, 3.4.0, 3.5.0 and 3.6.0
 type ign32File struct {
 	Path     string          `json:"path,omitempty"`
 	Contents ign32Contents   `json:"contents,omitempty"`

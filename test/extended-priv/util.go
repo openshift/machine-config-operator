@@ -1100,6 +1100,22 @@ func ConvertOctalPermissionsToDecimalOrFail(octalPerm string) int {
 	return int(iMode)
 }
 
+// ConvertDecimalToOctalPermissions returns a numeric file mode as the 4 digit octal string that RemoteFile reports (0644, 4755)
+func ConvertDecimalToOctalPermissions(mode int) string {
+	return fmt.Sprintf("%04o", mode)
+}
+
+// newIgn32File returns a file definition with the given content, mode and numeric owner ids
+func newIgn32File(path, content string, mode, uid, gid int) ign32File {
+	return ign32File{
+		Path:     path,
+		Contents: ign32Contents{Source: GetBase64EncodedFileSourceContent(content)},
+		Mode:     PtrInt(mode),
+		User:     &ign32FileUser{ID: PtrInt(uid)},
+		Group:    &ign32FileGroup{ID: PtrInt(gid)},
+	}
+}
+
 // RemoveAllMCDPods removes all MCD pods in openshift-machine-config-operator namespace
 func RemoveAllMCDPods(oc *exutil.CLI) error {
 	return removeMCOPods(oc, "-l", "k8s-app=machine-config-daemon")
