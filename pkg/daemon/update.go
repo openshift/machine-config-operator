@@ -3561,35 +3561,41 @@ func (dn *CoreOSDaemon) applyLayeredOSChanges(mcDiff machineConfigDiff, oldConfi
 	}
 
 	// When reverting from OCL, we need to remove package requests before rebasing to stock RHCOS.
-	// These requests were carried over from when packages were layered before OCL, but they
-	// became inactive when the OCL image included them in the base. Now that we're reverting to
-	// stock RHCOS (which doesn't have these packages), the requests would try to layer the
-	// packages again, requiring RHEL repos which aren't available during rebase.
-	// We remove them here so the rebase succeeds, then re-apply them as extensions afterward.
+	// These requests were carried over from when packages were layered before OCL. On the OCL
+	// deployment they are either still layered (active) or baked into the OCL base image
+	// (inactive). Requests that are still layered must be uninstalled so the rebase to stock
+	// RHCOS doesn't try to layer them again from RHEL repos, which are not available during
+	// rebase. Inactive requests cannot be uninstalled — rpm-ostree fails with
+	// "No installed package matches" for packages that are part of the base image — and they
+	// don't need to be: the coreos-extensions repo extracted above allows the rebase to
+	// satisfy them locally. See https://redhat.atlassian.net/browse/OCPBUGS-62479.
 	if mcDiff.revertFromOCL {
-		status, err := dn.NodeUpdaterClient.Peel().QueryStatus()
+		requestedPackages, layeredPackages, err := queryBootedDeploymentPackages()
 		if err != nil {
 			return fmt.Errorf("failed to query rpm-ostree status during OCL revert: %w", err)
 		}
 
-		bootedDeployment, err := status.GetBootedDeployment()
-		if err != nil {
-			return fmt.Errorf("failed to get booted deployment during OCL revert: %w", err)
+		layered := sets.New(layeredPackages...)
+		var packagesToUninstall []string
+		for _, pkg := range requestedPackages {
+			if layered.Has(pkg) {
+				packagesToUninstall = append(packagesToUninstall, pkg)
+			}
 		}
 
-		// RequestedPackages are extension packages that were layered before OCL.
-		// On the OCL image, they're inactive (already in base), but we still need to remove
-		// them from the origin so the rebase to stock RHCOS doesn't try to layer them.
-		if len(bootedDeployment.RequestedPackages) > 0 {
-			klog.Infof("Removing %d package requests before OCL revert: %v", len(bootedDeployment.RequestedPackages), bootedDeployment.RequestedPackages)
+		if len(packagesToUninstall) > 0 {
+			klog.Infof("Removing %d layered package requests before OCL revert: %v", len(packagesToUninstall), packagesToUninstall)
 
 			// Remove layered packages from rpm-ostree origin using rpm-ostree uninstall
 			args := []string{"uninstall"}
-			args = append(args, bootedDeployment.RequestedPackages...)
+			args = append(args, packagesToUninstall...)
 
 			if err := runRpmOstree(args...); err != nil {
 				return fmt.Errorf("failed to remove requested packages during OCL revert: %w", err)
 			}
+		} else if len(requestedPackages) > 0 {
+			klog.Infof("Leaving %d inactive package requests in place before OCL revert (baked into the OCL image; they will be satisfied from the extensions repo): %v",
+				len(requestedPackages), requestedPackages)
 		}
 	}
 
@@ -3747,4 +3753,34 @@ func (dn *Daemon) reportMachineNodeDegradeStatus(err error, pool string) {
 	); applyErr != nil {
 		klog.Errorf("Error updating MCN degraded status condition %v", applyErr)
 	}
+}
+
+// queryBootedDeploymentPackages returns the requested and the actually layered
+// packages of the currently booted rpm-ostree deployment. The rpmostree-client-go
+// Deployment type only exposes RequestedPackages, so this parses the status JSON
+// directly to also get the layered package set.
+func queryBootedDeploymentPackages() (requested, layered []string, err error) {
+	out, err := exec.Command("rpm-ostree", "status", "--json").Output()
+	if err != nil {
+		return nil, nil, fmt.Errorf("error running rpm-ostree status: %w", err)
+	}
+
+	var status struct {
+		Deployments []struct {
+			Booted            bool     `json:"booted"`
+			RequestedPackages []string `json:"requested-packages"`
+			Packages          []string `json:"packages"`
+		} `json:"deployments"`
+	}
+	if err := json.Unmarshal(out, &status); err != nil {
+		return nil, nil, fmt.Errorf("failed to parse rpm-ostree status output: %w", err)
+	}
+
+	for _, deployment := range status.Deployments {
+		if deployment.Booted {
+			return deployment.RequestedPackages, deployment.Packages, nil
+		}
+	}
+
+	return nil, nil, fmt.Errorf("no booted deployment found")
 }
