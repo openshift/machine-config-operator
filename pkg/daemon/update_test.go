@@ -1214,3 +1214,72 @@ func TestStripIrreconcilableStorageSections(t *testing.T) {
 	_, err = reconcilable(emptyMC, mc, nil)
 	assert.Error(t, err, "original MC with storage sections should not be reconcilable against an empty MC")
 }
+
+func TestSkopeoVersionOutputSupportsMultiArchSigstore(t *testing.T) {
+	tests := []struct {
+		name      string
+		output    string
+		expected  bool
+		expectErr bool
+	}{
+		// A complete X.Y.Z-mr<N> vendor build is compared as X.Y.Z (OCPBUGS-149748).
+		{name: "vendor build at minimum", output: "skopeo version 1.22.2-mr45 commit: abcdefg\n", expected: true},
+		// Plain versions keep their existing comparison results.
+		{name: "plain minimum", output: "skopeo version 1.22.2 commit: abcdefg", expected: true},
+		{name: "plain above minimum", output: "skopeo version 1.23.0 commit: abcdefg", expected: true},
+		// Older builds stay below the minimum.
+		{name: "older vendor build", output: "skopeo version 1.22.1-mr45 commit: abcdefg", expected: false},
+		{name: "older plain version", output: "skopeo version 1.22.1 commit: abcdefg", expected: false},
+		// Genuine pre-releases reach semver unchanged.
+		{name: "pre-release", output: "skopeo version 1.22.2-rc1 commit: abcdefg", expected: false},
+		{name: "pre-release with vendor suffix", output: "skopeo version 1.22.2-rc1-mr45 commit: abcdefg", expected: false},
+		// Build metadata and extra suffix forms reach semver unchanged.
+		{name: "vendor suffix with build metadata", output: "skopeo version 1.22.2-mr45+build1 commit: abcdefg", expected: false},
+		{name: "vendor suffix with extra identifier", output: "skopeo version 1.22.2-mr45.1 commit: abcdefg", expected: false},
+		{name: "four-component version with vendor suffix", output: "skopeo version 1.22.2.1-mr45 commit: abcdefg", expectErr: true},
+		// Malformed output keeps the existing error handling.
+		{name: "empty output", output: "", expectErr: true},
+		{name: "missing version", output: "skopeo version", expectErr: true},
+		{name: "unparseable version", output: "skopeo version not-a-version commit: abcdefg", expectErr: true},
+		{name: "vendor suffix only", output: "skopeo version -mr45 commit: abcdefg", expectErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			supported, err := skopeoVersionOutputSupportsMultiArchSigstore(tt.output)
+			if tt.expectErr {
+				assert.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+			assert.Equal(t, tt.expected, supported)
+		})
+	}
+}
+
+func TestNormalizeSkopeoVersionForSemver(t *testing.T) {
+	tests := []struct {
+		version  string
+		expected string
+	}{
+		// Complete X.Y.Z-mr<N> tokens are cut at the first dash.
+		{version: "1.22.2-mr45", expected: "1.22.2"},
+		{version: "1.22.1-mr45", expected: "1.22.1"},
+		// Every other token is returned unchanged.
+		{version: "1.22.2", expected: "1.22.2"},
+		{version: "1.22.2-rc1", expected: "1.22.2-rc1"},
+		{version: "1.22.2-rc1-mr45", expected: "1.22.2-rc1-mr45"},
+		{version: "1.22.2-mr45+build1", expected: "1.22.2-mr45+build1"},
+		{version: "1.22.2-mr45.1", expected: "1.22.2-mr45.1"},
+		{version: "1.22.2.1-mr45", expected: "1.22.2.1-mr45"},
+		{version: "v1.22.2-mr45", expected: "v1.22.2-mr45"},
+		{version: "1.22.2-MR45", expected: "1.22.2-MR45"},
+		{version: "-mr45", expected: "-mr45"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.version, func(t *testing.T) {
+			assert.Equal(t, tt.expected, normalizeSkopeoVersionForSemver(tt.version))
+		})
+	}
+}
