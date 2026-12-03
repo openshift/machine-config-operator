@@ -3,6 +3,7 @@ package extended
 import (
 	"errors"
 	"fmt"
+	"sync"
 
 	g "github.com/onsi/ginkgo/v2"
 	o "github.com/onsi/gomega"
@@ -13,10 +14,12 @@ import (
 var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/disruptive][Disruptive][OCPFeatureGate:IrreconcilableMachineConfig][Serial]", g.Ordered, func() {
 	defer g.GinkgoRecover()
 
-	var (
-		oc       = exutil.NewCLI("mco-irreconcilable-changes", exutil.KubeConfigPath()).AsAdmin()
-		platform = exutil.CheckPlatform(oc)
-	)
+	oc := exutil.NewCLI("mco-irreconcilable-changes", exutil.KubeConfigPath()).AsAdmin()
+
+	// Lazy and single call to get platform. Avoids early calls whose logs break OTE's json
+	platform := sync.OnceValue(func() string {
+		return exutil.CheckPlatform(oc)
+	})
 
 	g.JustBeforeEach(func() {
 		PreChecks(oc)
@@ -46,7 +49,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/disruptive
 		o.Expect(err).NotTo(o.HaveOccurred())
 
 		mc := NewMachineConfig(oc, mcName, MachineConfigPoolWorker).SetMCOTemplate("extra-disks.yaml")
-		disks := platformBasedDisksNames(platform)
+		disks := platformBasedDisksNames(platform())
 
 		defer mc.DeleteWithWait()
 
@@ -92,7 +95,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/disruptive
 			probeNode            *Node
 			workerNodes          []*Node
 		)
-		machineset, bareMetalHost, bareMetalDisks = selectIrreconcilableScaleUpResources(oc, platform)
+		machineset, bareMetalHost, bareMetalDisks = selectIrreconcilableScaleUpResources(oc, platform())
 		if bareMetalHost != nil {
 			defer SafeCleanup(func() {
 				if removeHostLabel != nil {
@@ -124,17 +127,17 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/disruptive
 			hostLabel, removeHostLabel = pinBareMetalHostToMachineSet(bareMetalHost, newMS)
 		}
 
-		err = platformBasedDisksPatch(platform, newMS)
+		err = platformBasedDisksPatch(platform(), newMS)
 		o.Expect(err).NotTo(o.HaveOccurred())
 
 		// On AWS, NVMe device enumeration is non-deterministic. Scale up a probe
 		// node first to discover the stable /dev/disk/by-path/ entries, then use
 		// those paths in the MachineConfig so Ignition can reliably find the disks.
-		disks := platformBasedDisksNames(platform)
+		disks := platformBasedDisksNames(platform())
 		if bareMetalHost != nil {
 			disks = bareMetalDisks
 		}
-		if platform == AWSPlatform {
+		if platform() == AWSPlatform {
 			exutil.By("Step 2.5: Scale up probe node to discover disk paths")
 			probeNode, disks = scaleUpProbeNodeToDiscoverDiskPaths(newMS)
 		}
@@ -158,7 +161,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/disruptive
 		if bareMetalHost != nil {
 			recheckBareMetalHostForScaleUp(bareMetalHost, newMS, hostLabel, bareMetalDisks)
 		}
-		if platform == AWSPlatform {
+		if platform() == AWSPlatform {
 			testNode = scaleUpAWSTestNode(newMS, probeNode)
 		} else {
 			if bareMetalHost != nil {
@@ -223,8 +226,8 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/disruptive
 		err = mcp.WaitForUpdatedStatus()
 		o.Expect(err).NotTo(o.HaveOccurred())
 
-		disks := platformBasedDisksNames(platform)
-		o.Expect(disks).To(o.HaveLen(4), "Expected platform-specific disk names for %s", platform)
+		disks := platformBasedDisksNames(platform())
+		o.Expect(disks).To(o.HaveLen(4), "Expected platform-specific disk names for %s", platform())
 
 		mc := NewMachineConfig(oc, mcName, MachineConfigPoolWorker).SetMCOTemplate("extra-disks-with-files.yaml")
 		defer mc.DeleteWithWait()
@@ -305,7 +308,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/disruptive
 		o.Expect(err).NotTo(o.HaveOccurred())
 
 		mc := NewMachineConfig(oc, mcName, MachineConfigPoolWorker).SetMCOTemplate("extra-disks.yaml")
-		disks := platformBasedDisksNames(platform)
+		disks := platformBasedDisksNames(platform())
 
 		defer func() {
 			// Re-enable the override before deleting mc: without it, SetSpec (which replaces
@@ -404,7 +407,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/disruptive
 		o.Expect(err).NotTo(o.HaveOccurred())
 
 		mc := NewMachineConfig(oc, mcName, MachineConfigPoolWorker).SetMCOTemplate("extra-disks.yaml")
-		disks := platformBasedDisksNames(platform)
+		disks := platformBasedDisksNames(platform())
 
 		defer mc.DeleteWithWait()
 
@@ -452,7 +455,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/disruptive
 
 		mcp := NewMachineConfigPool(oc, MachineConfigPoolWorker)
 		mc := NewMachineConfig(oc, mcName, MachineConfigPoolWorker).SetMCOTemplate("extra-disks.yaml")
-		disks := platformBasedDisksNames(platform)
+		disks := platformBasedDisksNames(platform())
 
 		defer mc.DeleteWithWait()
 
