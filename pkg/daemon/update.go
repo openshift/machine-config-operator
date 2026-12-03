@@ -11,6 +11,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	goruntime "runtime"
 	"slices"
 	"strconv"
@@ -3257,12 +3258,22 @@ func podmanSupportsSigstore() bool {
 	return podmanSigstoreSupportedValue
 }
 
+// minSkopeoVersionForMultiArchSigstore is the minimum host skopeo version used
+// for multi-arch sigstore verification (OCPBUGS-81187).
+const minSkopeoVersionForMultiArchSigstore = "1.22.2"
+
+// skopeoVendorVersionRegexp matches a complete skopeo version token of the form
+// X.Y.Z-mr<N>, as reported by some downstream skopeo builds (OCPBUGS-149748).
+// It is anchored so that only the whole token can match.
+var skopeoVendorVersionRegexp = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+-mr[0-9]+$`)
+
 var (
 	skopeoVersionChecked   sync.Once
 	skopeoVersionNewEnough bool
 )
 
 // skopeoVersionSupportsMultiArchSigstore checks (once) whether the host skopeo is >= 1.22.2.
+// A complete X.Y.Z-mr<N> version token is compared as X.Y.Z (OCPBUGS-149748).
 // Returns false on any version check or parse failure (OCPBUGS-81187).
 func skopeoVersionSupportsMultiArchSigstore() bool {
 	skopeoVersionChecked.Do(func() {
@@ -3273,21 +3284,41 @@ func skopeoVersionSupportsMultiArchSigstore() bool {
 			return
 		}
 		klog.Infof("skopeo version output: %s", strings.TrimSpace(string(out)))
-		// Output format: "skopeo version X.Y.Z commit: abcdefg"
-		fields := strings.Fields(strings.TrimSpace(string(out)))
-		if len(fields) < 3 {
-			klog.Errorf("unexpected skopeo version output format: %s", string(out))
-			return
-		}
-		skopeoVersion, err := semver.NewVersion(fields[2])
+		newEnough, err := skopeoVersionOutputSupportsMultiArchSigstore(string(out))
 		if err != nil {
-			klog.Errorf("failed to parse skopeo version %s: %v", fields[2], err)
+			klog.Errorf("%v", err)
 			return
 		}
-		minVersion := "1.22.2"
-		skopeoVersionNewEnough = skopeoVersion.Compare(*semver.New(minVersion)) >= 0
+		skopeoVersionNewEnough = newEnough
 	})
 	return skopeoVersionNewEnough
+}
+
+// skopeoVersionOutputSupportsMultiArchSigstore parses `skopeo --version` output
+// and reports whether the version is >= minSkopeoVersionForMultiArchSigstore.
+// Output format: "skopeo version X.Y.Z commit: abcdefg"
+func skopeoVersionOutputSupportsMultiArchSigstore(output string) (bool, error) {
+	fields := strings.Fields(strings.TrimSpace(output))
+	if len(fields) < 3 {
+		return false, fmt.Errorf("unexpected skopeo version output format: %s", output)
+	}
+	skopeoVersion, err := semver.NewVersion(normalizeSkopeoVersionForSemver(fields[2]))
+	if err != nil {
+		return false, fmt.Errorf("failed to parse skopeo version %s: %w", fields[2], err)
+	}
+	return skopeoVersion.Compare(*semver.New(minSkopeoVersionForMultiArchSigstore)) >= 0, nil
+}
+
+// normalizeSkopeoVersionForSemver returns X.Y.Z for a complete X.Y.Z-mr<N>
+// skopeo version token, so that the vendor build suffix is not compared as a
+// semver pre-release (OCPBUGS-149748). Any other token, including genuine
+// pre-releases and tokens with build metadata, is returned unchanged.
+func normalizeSkopeoVersionForSemver(version string) string {
+	if !skopeoVendorVersionRegexp.MatchString(version) {
+		return version
+	}
+	prefix, _, _ := strings.Cut(version, "-")
+	return prefix
 }
 
 // skopeoSupportsMultiArchSigstore returns false when skopeo < 1.22.2 and the image is a multi-arch
