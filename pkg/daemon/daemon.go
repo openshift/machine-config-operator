@@ -34,6 +34,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	utilnet "k8s.io/apimachinery/pkg/util/net"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/apimachinery/pkg/util/wait"
 	coreinformersv1 "k8s.io/client-go/informers/core/v1"
@@ -146,6 +147,16 @@ type Daemon struct {
 	booting bool
 	// rebootQueued is true when the node is waiting for graceful shutdown
 	rebootQueued bool
+
+	// apiUnreachableFailures counts consecutive sync failures caused by the API
+	// server being unreachable on single-node (SNO) clusters (for example while
+	// the only node reboots during an upgrade). It drives an exponential backoff
+	// that avoids re-reporting the node's degraded state -- and emitting a
+	// MachineConfigNode failure event -- on every sync attempt during an outage.
+	// On multi-node (HA) clusters the backoff is not applied. It is only
+	// accessed from the single sync worker goroutine, so it needs no additional
+	// locking.
+	apiUnreachableFailures int
 
 	currentConfigPath string
 	currentImagePath  string
@@ -664,6 +675,7 @@ func (dn *Daemon) processNextWorkItem() bool {
 func (dn *Daemon) handleErr(err error, key string) {
 	if err == nil {
 		dn.queue.Forget(key)
+		dn.apiUnreachableFailures = 0
 		return
 	}
 
@@ -673,12 +685,113 @@ func (dn *Daemon) handleErr(err error, key string) {
 		klog.Fatalf("Error handling node sync: %v", err)
 	}
 
-	if err := dn.updateErrorState(err); err != nil {
-		klog.Errorf("Could not update annotation: %v", err)
+	// On single-node (SNO) clusters whose only node reboots during an upgrade,
+	// the API server goes down and every sync attempt fails with "connection
+	// refused" until it comes back. Marking the node Degraded on each of those
+	// attempts emits a MachineConfigNode failure event every time and, over a
+	// multi-minute outage, trips the pathological-events monitor. On SNO we
+	// apply an exponential backoff so we only re-report on the 1st, 2nd, 4th,
+	// 8th, ... consecutive connection failure. On multi-node (HA) clusters
+	// API-unreachable errors are uncommon and actionable, so we always report
+	// them immediately.
+	report := true
+	if isSingleNodeTopology(dn.getControlPlaneTopology()) {
+		report = dn.shouldReportSyncError(err)
+	} else {
+		// On multi-node (HA) clusters we report every sync error immediately, so
+		// clear any API-unreachable backoff state that may have been accumulated
+		// while this node was single-node. The node controller can update the
+		// control-plane topology annotation during the daemon's lifetime; without
+		// this reset a SNO -> HA -> SNO transition could resume the exponential
+		// backoff from a stale failure count and wrongly suppress or delay
+		// legitimate degraded-state reports.
+		dn.apiUnreachableFailures = 0
+	}
+
+	if report {
+		if err := dn.updateErrorState(err); err != nil {
+			klog.Errorf("Could not update annotation: %v", err)
+		}
+	} else {
+		klog.V(2).Infof("API server appears unreachable (%d consecutive failures); backing off before re-reporting node degraded state", dn.apiUnreachableFailures)
 	}
 	// This is at V(2) since the updateErrorState() call above ends up logging too
 	klog.V(2).Infof("Error syncing node %v (retries %d): %v", key, dn.queue.NumRequeues(key), err)
 	dn.queue.AddRateLimited(key)
+}
+
+// shouldReportSyncError is the decision core of handleErr's exponential backoff for
+// API-unreachable errors on single-node (SNO) clusters. It updates the consecutive-
+// failure counter for err and returns whether the caller should (re-)report the
+// error this time.
+//
+// Non-connectivity errors reset the counter and are always reported (they represent
+// real, actionable failures). Connectivity errors increment the counter and are only
+// reported on the exponential schedule defined by shouldReportUnreachable.
+//
+// handleErr gates calls to this function behind an isSingleNodeTopology check so
+// the backoff is never applied on multi-node (HA) clusters.
+//
+// It is only called from the single sync worker goroutine, so the counter needs no
+// additional locking.
+func (dn *Daemon) shouldReportSyncError(err error) bool {
+	if !isAPIServerUnreachableError(err) {
+		dn.apiUnreachableFailures = 0
+		return true
+	}
+	dn.apiUnreachableFailures++
+	return shouldReportUnreachable(dn.apiUnreachableFailures)
+}
+
+// isAPIServerUnreachableError reports whether err indicates that the API server is
+// currently unreachable over the network, as opposed to a genuine, actionable
+// reconcile error.
+//
+// The canonical case is a single-node OpenShift (SNO) cluster whose only node
+// reboots during an upgrade: the kube-apiserver goes away with it, so every sync
+// attempt fails with "dial tcp <service-ip>:443: connect: connection refused" until
+// the API server comes back. Host- and network-unreachable errors show up the same
+// way while the node's networking is still coming up after the reboot. These are
+// transient connectivity failures that should be backed off rather than surfaced as
+// a node-degraded failure event on every single attempt.
+func isAPIServerUnreachableError(err error) bool {
+	if err == nil {
+		return false
+	}
+
+	// client-go surfaces these wrapped in *url.Error/*net.OpError chains; utilnet
+	// unwraps that chain and matches the underlying syscall errno.
+	if utilnet.IsConnectionRefused(err) || utilnet.IsConnectionReset(err) {
+		return true
+	}
+
+	// Host/network unreachable are the other transient forms of "the API server is
+	// not reachable right now" that occur while a rebooted node re-establishes its
+	// networking.
+	var errno syscall.Errno
+	if errors.As(err, &errno) {
+		return errno == syscall.EHOSTUNREACH || errno == syscall.ENETUNREACH
+	}
+
+	return false
+}
+
+// shouldReportUnreachable implements an exponential backoff schedule for
+// re-reporting a node's degraded state while the API server is unreachable. Given
+// the number of consecutive connection failures, it returns true only for the first
+// failure and thereafter on powers of two (1, 2, 4, 8, 16, ...).
+//
+// Combined with the sync queue's own exponential rate limiter (which spaces out the
+// retries themselves), this collapses a multi-minute outage that would otherwise
+// emit one MachineConfigNode failure event per sync attempt (dozens of identical
+// events, tripping the pathological-events monitor) down to a handful of events.
+func shouldReportUnreachable(consecutiveFailures int) bool {
+	if consecutiveFailures <= 1 {
+		return true
+	}
+	// A positive integer is a power of two iff exactly one bit is set, i.e.
+	// n & (n-1) == 0.
+	return consecutiveFailures&(consecutiveFailures-1) == 0
 }
 
 type unreconcilableErr struct {
