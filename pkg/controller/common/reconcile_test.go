@@ -3,6 +3,8 @@ package common
 import (
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+
 	ign3types "github.com/coreos/ignition/v2/config/v3_6/types"
 	opv1 "github.com/openshift/api/operator/v1"
 	"github.com/openshift/machine-config-operator/pkg/daemon/constants"
@@ -190,6 +192,147 @@ func TestIsRenderedConfigReconcilable(t *testing.T) {
 	}
 
 	checkIrreconcilableResults(t, "forcefile", isReconcilable)
+}
+
+// TestIsRenderedConfigReconcilableIgnition36 checks that configs using 3.6 features (special mode
+// bits) keep the same day-2 restrictions as older specs: only file and unit changes are reconcilable.
+func TestIsRenderedConfigReconcilableIgnition36(t *testing.T) {
+	const path = "/etc/mco-reconcile-special-mode.test"
+	withFile := func(mode int) ign3types.Config {
+		cfg := NewIgnConfig()
+		cfg.Storage.Files = []ign3types.File{helpers.CreateUncompressedIgn3File(path, "data:,x", mode)}
+		return cfg
+	}
+
+	testCases := []struct {
+		name    string
+		oldCfg  ign3types.Config
+		newCfg  func() ign3types.Config
+		fips    bool
+		wantErr string
+	}{
+		{
+			name:   "unchanged setuid file",
+			oldCfg: withFile(0o4755),
+			newCfg: func() ign3types.Config { return withFile(0o4755) },
+		},
+		{
+			name:   "special bit added to existing file",
+			oldCfg: withFile(0o755),
+			newCfg: func() ign3types.Config { return withFile(0o4755) },
+		},
+		{
+			name:   "special bit removed from existing file",
+			oldCfg: withFile(0o4755),
+			newCfg: func() ign3types.Config { return withFile(0o755) },
+		},
+		{
+			name:   "old config at 3.5 and new config at 3.6",
+			oldCfg: func() ign3types.Config { c := withFile(0o755); c.Ignition.Version = "3.5.0"; return c }(),
+			newCfg: func() ign3types.Config { return withFile(0o4755) },
+		},
+		{
+			name:    "mode above 07777 is invalid",
+			oldCfg:  withFile(0o755),
+			newCfg:  func() ign3types.Config { return withFile(0o17755) },
+			wantErr: "illegal file mode",
+		},
+		{
+			name:   "file append is not reconcilable",
+			oldCfg: withFile(0o4755),
+			newCfg: func() ign3types.Config {
+				c := withFile(0o4755)
+				c.Storage.Files[0].Append = []ign3types.Resource{{Source: helpers.StrToPtr("data:,y")}}
+				return c
+			},
+			wantErr: "includes append",
+		},
+		{
+			name:   "force file is not reconcilable",
+			oldCfg: withFile(0o4755),
+			newCfg: func() ign3types.Config {
+				c := withFile(0o4755)
+				c.Storage.Files = append(c.Storage.Files, helpers.CreateUncompressedIgn3File(constants.MachineConfigDaemonForceFile, "", 0o644))
+				return c
+			},
+			wantErr: "cannot create",
+		},
+		{
+			name:   "directory change is not reconcilable",
+			oldCfg: withFile(0o4755),
+			newCfg: func() ign3types.Config {
+				c := withFile(0o4755)
+				c.Storage.Directories = []ign3types.Directory{{Node: ign3types.Node{Path: "/etc/mco-reconcile-dir"}}}
+				return c
+			},
+			wantErr: "directories section contains changes",
+		},
+		{
+			name:   "link addition is not reconcilable",
+			oldCfg: withFile(0o4755),
+			newCfg: func() ign3types.Config {
+				c := withFile(0o4755)
+				c.Storage.Links = []ign3types.Link{{
+					Node:          ign3types.Node{Path: "/etc/mco-reconcile-link"},
+					LinkEmbedded1: ign3types.LinkEmbedded1{Target: helpers.StrToPtr("/etc/target")},
+				}}
+				return c
+			},
+			wantErr: "links section contains changes",
+		},
+		{
+			name:   "disk change is not reconcilable",
+			oldCfg: withFile(0o4755),
+			newCfg: func() ign3types.Config {
+				c := withFile(0o4755)
+				c.Storage.Disks = []ign3types.Disk{{Device: "/dev/sdb"}}
+				return c
+			},
+			wantErr: "disks section contains changes",
+		},
+		{
+			name:   "kernel argument change is not reconcilable",
+			oldCfg: withFile(0o4755),
+			newCfg: func() ign3types.Config {
+				c := withFile(0o4755)
+				c.KernelArguments.ShouldExist = []ign3types.KernelArgument{"foo=bar"}
+				return c
+			},
+			wantErr: "kargs section contains changes",
+		},
+		{
+			name:   "passwd group change is not reconcilable",
+			oldCfg: withFile(0o4755),
+			newCfg: func() ign3types.Config {
+				c := withFile(0o4755)
+				c.Passwd.Groups = []ign3types.PasswdGroup{{Name: "testGroup"}}
+				return c
+			},
+			wantErr: "Passwd Groups section contains changes",
+		},
+		{
+			name:    "FIPS change is not reconcilable",
+			oldCfg:  withFile(0o4755),
+			newCfg:  func() ign3types.Config { return withFile(0o4755) },
+			fips:    true,
+			wantErr: "FIPS",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			oldConfig := helpers.CreateMachineConfigFromIgnition(tc.oldCfg)
+			newConfig := helpers.CreateMachineConfigFromIgnition(tc.newCfg())
+			newConfig.Spec.FIPS = tc.fips
+
+			err := IsRenderedConfigReconcilable(oldConfig, newConfig, nil)
+			if tc.wantErr == "" {
+				assert.NoError(t, err)
+				return
+			}
+			assert.ErrorContains(t, err, tc.wantErr)
+		})
+	}
 }
 
 func TestReconcilableSSH(t *testing.T) {
