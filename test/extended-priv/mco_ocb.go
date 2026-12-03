@@ -615,9 +615,9 @@ func RebuildImageAndCheck(mosc *MachineOSConfig) {
 	exutil.By("Rebuild the current image")
 
 	var (
-		mcp                  = exutil.OrFail[*MachineConfigPool](mosc.GetMachineConfigPool())
-		mosb                 = exutil.OrFail[*MachineOSBuild](mosc.GetCurrentMachineOSBuild())
-		currentImagePullSpec = exutil.OrFail[string](mosc.GetStatusCurrentImagePullSpec())
+		mcp                  = OrFail(mosc.GetMachineConfigPool())
+		mosb                 = OrFail(mosc.GetCurrentMachineOSBuild())
+		currentImagePullSpec = OrFail(mosc.GetStatusCurrentImagePullSpec())
 	)
 
 	o.Expect(mosc.Rebuild()).To(o.Succeed(),
@@ -644,7 +644,7 @@ func RebuildImageAndCheck(mosc *MachineOSConfig) {
 		logger.Infof("OK!\n")
 
 		exutil.By("Check that the new image is the one used in the nodes")
-		newImagePullSpec := exutil.OrFail[string](mosc.GetStatusCurrentImagePullSpec())
+		newImagePullSpec := OrFail(mosc.GetStatusCurrentImagePullSpec())
 		o.Expect(newImagePullSpec).NotTo(o.Equal(currentImagePullSpec),
 			"The new image after the rebuild operation should be different fron the initial image")
 		o.Expect(node.GetCurrentBootOSImage()).To(o.Equal(newImagePullSpec),

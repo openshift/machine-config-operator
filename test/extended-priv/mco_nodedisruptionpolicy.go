@@ -132,7 +132,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		ndp := NewNodeDisruptionPolicy(oc)
 		var (
 			filePath    = generateTempFilePath(e2e.TestContext.OutputDir, "invalidmc-*")
-			fileContent = strings.ReplaceAll(exutil.OrFail[string](ndp.GetCleanJSON()), "cluster", "iminvalid")
+			fileContent = strings.ReplaceAll(OrFail(ndp.GetCleanJSON()), "cluster", "iminvalid")
 		)
 
 		exutil.By("Create machineconfiguration.operator.openshift.io with invalid name")

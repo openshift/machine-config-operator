@@ -48,9 +48,9 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 			silentOC = oc.AsAdmin()
 
 			password          = exutil.GetRandomString()
-			passwordHash      = OrFail[string](getHashPasswd(password))
+			passwordHash      = OrFail(getHashPasswd(password))
 			updatedPassword   = password + "-2"
-			updatedPasswdHash = OrFail[string](getHashPasswd(updatedPassword))
+			updatedPasswdHash = OrFail(getHashPasswd(updatedPassword))
 
 			expectedReboot = false
 		)
@@ -278,7 +278,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		var (
 			mcName       = "tc-62533-test-passwd-ssh-login"
 			password     = exutil.GetRandomString()
-			passwordHash = OrFail[string](getHashPasswd(password))
+			passwordHash = OrFail(getHashPasswd(password))
 			silentOC     = oc.AsAdmin()
 		)
 		silentOC.NotShowInfo()
@@ -430,14 +430,14 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 			silentOC = oc.AsAdmin()
 
 			password          = exutil.GetRandomString()
-			passwordHash      = OrFail[string](getHashPasswd(password))
+			passwordHash      = OrFail(getHashPasswd(password))
 			updatedPassword   = password + "-2"
-			updatedPasswdHash = OrFail[string](getHashPasswd(updatedPassword))
+			updatedPasswdHash = OrFail(getHashPasswd(updatedPassword))
 
 			_, sshPubKey = GenerateSSHKeyPairOrFail()
 
 			pwdConfiguredLogMsg = "Password has been configured"
-			expectedReboot     = false
+			expectedReboot      = false
 		)
 		silentOC.NotShowInfo()
 		sshPubKey = strings.TrimSpace(sshPubKey)

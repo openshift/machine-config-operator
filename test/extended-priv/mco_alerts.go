@@ -122,7 +122,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		node := sortNodeList(coMcp.GetCoreOsNodesOrFail())[0]
 		defer func() {
 			defer coMcp.WaitForUpdatedStatus()
-			if OrFail[string](coMcp.GetDegradedStatus()) == TrueString {
+			if OrFail(coMcp.GetDegradedStatus()) == TrueString {
 				o.Expect(FixRebaseInNode(node)).To(o.Succeed())
 			}
 		}()
