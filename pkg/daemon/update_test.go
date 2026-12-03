@@ -92,27 +92,27 @@ func TestSkopeoVersionSupportsMultiArchSigstore(t *testing.T) {
 		expected bool
 	}{
 		{
-			name:     "downstream merge request build is supported",
+			name:     "downstream build meets 1.22.2 minimum",
 			version:  "1.22.2-mr45",
 			expected: true,
 		},
 		{
-			name:     "minimum release is supported",
+			name:     "release meets 1.22.2 minimum",
 			version:  "1.22.2",
 			expected: true,
 		},
 		{
-			name:     "older release is not supported",
+			name:     "release is below 1.22.2",
 			version:  "1.22.1",
 			expected: false,
 		},
 		{
-			name:     "downstream build of an older release is not supported",
+			name:     "downstream build is below 1.22.2",
 			version:  "1.22.1-mr45",
 			expected: false,
 		},
 		{
-			name:     "newer release is supported",
+			name:     "release is above 1.22.2",
 			version:  "1.23.0",
 			expected: true,
 		},
