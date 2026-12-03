@@ -368,19 +368,28 @@ nulla pariatur.`
 	// TODO-TESTID: replace with real Polarion ID once assigned
 	g.It("[TODO-TESTID][MCO-2685][OTP] Ignition 3.6 special mode bits are applied to files on nodes [Disruptive]", func() {
 		var (
-			setuidMode = PtrInt(2541) // 0o4755: setuid + rwxr-xr-x
 			setuidPath = "/etc/mc-special-mode-setuid.test"
-			setgidMode = PtrInt(1517) // 0o2755: setgid + rwxr-xr-x
 			setgidPath = "/etc/mc-special-mode-setgid.test"
+
+			setuidMode   = 0o4755 // setuid + rwxr-xr-x
+			setgidMode   = 0o2755 // setgid + rwxr-xr-x
+			ordinaryMode = 0o755
+			setuidOwner  = [2]int{1000, 1000} // uid, gid
+			setgidOwner  = [2]int{0, 1000}
+			initialText  = "special mode test v1"
+			replacedText = "special mode test v2"
 		)
 
 		mcp, cleanup, err := GetCompactCompatibleOrCustomPool(oc.AsAdmin(), 1)
 		defer cleanup()
 		o.Expect(err).NotTo(o.HaveOccurred(), "Error getting pool for testing")
 
+		node := mcp.GetNodesOrFail()[0]
+		setuidRF := NewRemoteFile(node, setuidPath)
+		setgidRF := NewRemoteFile(node, setgidPath)
+
 		mc := NewMachineConfig(oc.AsAdmin(), "mc-tc-special-mode-bits", mcp.GetName())
-		defer mcp.waitForComplete()
-		defer func() { o.Expect(mc.Delete()).NotTo(o.HaveOccurred()) }()
+		defer mc.DeleteWithWait()
 
 		ndp := NewNodeDisruptionPolicy(oc)
 		defer ndp.Rollback()
@@ -390,43 +399,54 @@ nulla pariatur.`
 				Apply(),
 		).To(o.Succeed(), "Failed to apply NodeDisruptionPolicy")
 
-		exutil.By("Create 3.6.0 MC with setuid and setgid files")
-		setuidFile := ign32File{
-			Path:     setuidPath,
-			Contents: ign32Contents{Source: GetBase64EncodedFileSourceContent("setuid test")},
-			Mode:     setuidMode,
-		}
-		setgidFile := ign32File{
-			Path:     setgidPath,
-			Contents: ign32Contents{Source: GetBase64EncodedFileSourceContent("setgid test")},
-			Mode:     setgidMode,
-		}
-
-		filesJSON := string(MarshalOrFail([]ign32File{setuidFile, setgidFile}))
-		mc.parameters = []string{fmt.Sprintf("FILES=%s", filesJSON), "IGNITION_VERSION=3.6.0"}
-		mc.skipWaitForMcp = true
+		exutil.By("Create 3.6.0 MC with setuid and setgid files that have explicit owners")
+		filesJSON := string(MarshalOrFail([]ign32File{
+			newIgn32File(setuidPath, initialText, setuidMode, setuidOwner[0], setuidOwner[1]),
+			newIgn32File(setgidPath, initialText, setgidMode, setgidOwner[0], setgidOwner[1]),
+		}))
+		mc.parameters = []string{"FILES=" + filesJSON, "IGNITION_VERSION=3.6.0"}
 		mc.create()
+
+		exutil.By("Verify special mode bits, content and ownership after creation")
+		o.Expect(setuidRF.Read()).To(o.And(
+			HaveContent(initialText),
+			HaveOctalPermissions(ConvertDecimalToOctalPermissions(setuidMode)),
+			HaveOwnerID(fmt.Sprintf("%d", setuidOwner[0])),
+			HaveGroupID(fmt.Sprintf("%d", setuidOwner[1])),
+		))
+		o.Expect(setgidRF.Read()).To(o.And(
+			HaveContent(initialText),
+			HaveOctalPermissions(ConvertDecimalToOctalPermissions(setgidMode)),
+			HaveOwnerID(fmt.Sprintf("%d", setgidOwner[0])),
+			HaveGroupID(fmt.Sprintf("%d", setgidOwner[1])),
+		))
 		logger.Infof("OK!\n")
 
-		exutil.By("Wait for pool to be updated")
+		exutil.By("In one update, replace the content of the setuid file and make the setgid file ordinary")
+		o.Expect(mc.PatchFiles(
+			newIgn32File(setuidPath, replacedText, setuidMode, setuidOwner[0], setuidOwner[1]),
+			newIgn32File(setgidPath, initialText, ordinaryMode, setgidOwner[0], setgidOwner[1]),
+		)).To(o.Succeed(), "Error patching %s", mc)
 		mcp.waitForComplete()
+
+		o.Expect(setuidRF.Read()).To(o.And(
+			HaveContent(replacedText),
+			HaveOctalPermissions(ConvertDecimalToOctalPermissions(setuidMode)),
+			HaveOwnerID(fmt.Sprintf("%d", setuidOwner[0])),
+			HaveGroupID(fmt.Sprintf("%d", setuidOwner[1])),
+		))
+		o.Expect(setgidRF.Read()).To(o.And(
+			HaveContent(initialText),
+			HaveOctalPermissions(ConvertDecimalToOctalPermissions(ordinaryMode)),
+			HaveOwnerID(fmt.Sprintf("%d", setgidOwner[0])),
+			HaveGroupID(fmt.Sprintf("%d", setgidOwner[1])),
+		))
 		logger.Infof("OK!\n")
 
-		exutil.By("Verify special mode bits on the node")
-		node := mcp.GetNodesOrFail()[0]
-		logger.Infof("Checking node %s", node.GetName())
-
-		setuidRF := NewRemoteFile(node, setuidPath)
-		o.Expect(setuidRF.Fetch()).NotTo(o.HaveOccurred(),
-			"Cannot stat %s on node %s", setuidPath, node.GetName())
-		o.Expect(setuidRF.GetOctalPermissions()).To(o.Equal("4755"),
-			"setuid bit not set on %s on node %s", setuidPath, node.GetName())
-
-		setgidRF := NewRemoteFile(node, setgidPath)
-		o.Expect(setgidRF.Fetch()).NotTo(o.HaveOccurred(),
-			"Cannot stat %s on node %s", setgidPath, node.GetName())
-		o.Expect(setgidRF.GetOctalPermissions()).To(o.Equal("2755"),
-			"setgid bit not set on %s on node %s", setgidPath, node.GetName())
+		exutil.By("Delete the MC and check both files are removed")
+		mc.DeleteWithWait()
+		o.Expect(setuidRF).NotTo(Exist(), "%s was not removed after the MC was deleted", setuidPath)
+		o.Expect(setgidRF).NotTo(Exist(), "%s was not removed after the MC was deleted", setgidPath)
 		logger.Infof("OK!\n")
 	})
 
