@@ -24,7 +24,7 @@ func TestNodeIPConfigurationStackFlags(t *testing.T) {
 		vips                               []string
 		preferIPv6, dualStack, singleStack bool
 	}{
-		{mcfgv1.IPFamiliesIPv4, []string{"192.0.2.1"}, false, false, false},
+		{mcfgv1.IPFamiliesIPv4, []string{"192.0.2.1"}, false, false, true},
 		{mcfgv1.IPFamiliesIPv6, []string{"2001:db8::1"}, true, false, true},
 		{mcfgv1.IPFamiliesDualStack, []string{"192.0.2.1", "2001:db8::1"}, false, true, false},
 		{mcfgv1.IPFamiliesDualStackIPv6Primary, []string{"2001:db8::1", "192.0.2.1"}, true, true, false},
