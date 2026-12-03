@@ -695,8 +695,11 @@ func (c *CLI) Args(args ...string) *CLI {
 	return c
 }
 
+// printCmd returns the full command line, with any credentials embedded in URLs
+// (e.g. proxy usernames and passwords) and PEM blocks (certificates, private
+// keys) redacted, so that it is safe to log
 func (c *CLI) printCmd() string {
-	return strings.Join(c.finalArgs, " ")
+	return Sanitize(strings.Join(c.finalArgs, " "))
 }
 
 // ExitError struct
@@ -714,7 +717,7 @@ func (c *CLI) Output() (string, error) {
 	cmd := exec.Command(c.execPath, c.finalArgs...)
 	cmd.Stdin = c.stdin
 	if c.showInfo {
-		e2e.Logf("Running '%s %s'", c.execPath, strings.Join(c.finalArgs, " "))
+		e2e.Logf("Running '%s %s'", c.execPath, c.printCmd())
 	}
 	out, err := cmd.CombinedOutput()
 	trimmed := strings.TrimSpace(string(out))
@@ -723,8 +726,8 @@ func (c *CLI) Output() (string, error) {
 		c.stdout = bytes.NewBuffer(out)
 		return trimmed, nil
 	case *exec.ExitError:
-		e2e.Logf("Error running %v:\n%s", cmd, trimmed)
-		return trimmed, &ExitError{ExitError: val, Cmd: c.execPath + " " + strings.Join(c.finalArgs, " "), StdErr: trimmed}
+		e2e.Logf("Error running %s:\n%s", Sanitize(cmd.String()), Sanitize(trimmed))
+		return trimmed, &ExitError{ExitError: val, Cmd: c.execPath + " " + c.printCmd(), StdErr: Sanitize(trimmed)}
 	default:
 		e2e.Failf("unable to execute %q: %v", c.execPath, err)
 		// unreachable code
@@ -741,7 +744,7 @@ func (c *CLI) Outputs() (string, string, error) {
 	cmd.Stdin = c.stdin
 	e2e.Logf("showInfo is %v", c.showInfo)
 	if c.showInfo {
-		e2e.Logf("Running '%s %s'", c.execPath, strings.Join(c.finalArgs, " "))
+		e2e.Logf("Running '%s %s'", c.execPath, c.printCmd())
 	}
 
 	var stdErrBuff, stdOutBuff bytes.Buffer
@@ -759,8 +762,8 @@ func (c *CLI) Outputs() (string, string, error) {
 		c.stderr = bytes.NewBuffer(stdErrBytes)
 		return stdOut, stdErr, nil
 	case *exec.ExitError:
-		e2e.Logf("Error running %v:\nStdOut>\n%s\nStdErr>\n%s\n", cmd, stdOut, stdErr)
-		return stdOut, stdErr, &ExitError{ExitError: val, Cmd: c.execPath + " " + strings.Join(c.finalArgs, " "), StdErr: stdErr}
+		e2e.Logf("Error running %s:\nStdOut>\n%s\nStdErr>\n%s\n", Sanitize(cmd.String()), Sanitize(stdOut), Sanitize(stdErr))
+		return stdOut, stdErr, &ExitError{ExitError: val, Cmd: c.execPath + " " + c.printCmd(), StdErr: Sanitize(stdErr)}
 	default:
 		e2e.Failf("unable to execute %q: %v", c.execPath, err)
 		// unreachable code
@@ -782,7 +785,7 @@ func (c *CLI) Background() (*exec.Cmd, *bytes.Buffer, *bytes.Buffer, error) {
 	cmd.Stdout = bufio.NewWriter(&stdout)
 	cmd.Stderr = bufio.NewWriter(&stderr)
 
-	e2e.Logf("Running '%s %s'", c.execPath, strings.Join(c.finalArgs, " "))
+	e2e.Logf("Running '%s %s'", c.execPath, c.printCmd())
 
 	err := cmd.Start()
 	return cmd, &stdout, &stderr, err
@@ -803,7 +806,7 @@ func (c *CLI) BackgroundRC() (*exec.Cmd, io.ReadCloser, error) {
 		return nil, nil, err
 	}
 
-	e2e.Logf("Running '%s %s'", c.execPath, strings.Join(c.finalArgs, " "))
+	e2e.Logf("Running '%s %s'", c.execPath, c.printCmd())
 
 	err = cmd.Start()
 	return cmd, stdout, err
@@ -846,9 +849,12 @@ func (c *CLI) OutputsToFiles(fileName string) (string, string, error) {
 
 // Execute executes the current command and return error if the execution failed
 // This function will set the default output to Ginkgo writer.
+// The output is sanitized here (credentials in URLs, PEM blocks) because the
+// ginkgo writer cannot be wrapped centrally: OTE reassigns ginkgo.GinkgoWriter
+// before every spec and buffers the raw bytes into the spec report.
 func (c *CLI) Execute() error {
 	out, err := c.Output()
-	if _, err := io.Copy(g.GinkgoWriter, strings.NewReader(out+"\n")); err != nil {
+	if _, err := io.Copy(g.GinkgoWriter, strings.NewReader(Sanitize(out)+"\n")); err != nil {
 		fmt.Fprintln(os.Stderr, "ERROR: Unable to copy the output to ginkgo writer")
 	}
 	os.Stdout.Sync()
@@ -1003,7 +1009,7 @@ func (c *CLI) SilentOutput() (string, error) {
 	cmd := exec.Command(c.execPath, c.finalArgs...)
 	cmd.Stdin = c.stdin
 	if c.showInfo {
-		e2e.Logf("Running '%s %s'", c.execPath, strings.Join(c.finalArgs, " "))
+		e2e.Logf("Running '%s %s'", c.execPath, c.printCmd())
 	}
 	out, err := cmd.CombinedOutput()
 	trimmed := strings.TrimSpace(string(out))
@@ -1012,8 +1018,8 @@ func (c *CLI) SilentOutput() (string, error) {
 		c.stdout = bytes.NewBuffer(out)
 		return trimmed, nil
 	case *exec.ExitError:
-		e2e.Logf("Error running %v", cmd)
-		return trimmed, &ExitError{ExitError: val, Cmd: c.execPath + " " + strings.Join(c.finalArgs, " "), StdErr: trimmed}
+		e2e.Logf("Error running %s", Sanitize(cmd.String()))
+		return trimmed, &ExitError{ExitError: val, Cmd: c.execPath + " " + c.printCmd(), StdErr: Sanitize(trimmed)}
 	default:
 		e2e.Failf("unable to execute %q: %v", c.execPath, err)
 		return "", nil
