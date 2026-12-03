@@ -595,19 +595,13 @@ func OCCreate(oc *exutil.CLI, fileName string) error {
 	return oc.Run("create").Args("-f", fileName).Execute()
 }
 
-// OrFail function will process another function's return values and fail if any of those returned values is an error != nil and returns the first value
+// OrFail function will process another function's return values and fail if the returned error is not nil and returns the first value
 // example: if we have: func getValue() (string, error)
 //
-//	we can do:  value := OrFail[string](getValue())
-func OrFail[T any](vals ...any) T {
-	for _, val := range vals {
-		err, ok := val.(error)
-		if ok {
-			o.ExpectWithOffset(1, err).NotTo(o.HaveOccurred())
-		}
-	}
-
-	return vals[0].(T)
+//	we can do:  value := OrFail(getValue())
+func OrFail[T any](val T, err error) T {
+	o.ExpectWithOffset(1, err).NotTo(o.HaveOccurred())
+	return val
 }
 
 // QuoteIfNotJSON quotes a string if it's not valid JSON
@@ -1381,7 +1375,7 @@ func skipTestIfOsIsNotCoreOs(oc *exutil.CLI) *Node {
 
 // IsSNO returns true if the cluster is a SNO cluster
 func IsSNO(oc *exutil.CLI) bool {
-	return len(exutil.OrFail[[]*Node](NewNodeList(oc.AsAdmin()).GetAll())) == 1
+	return len(OrFail(NewNodeList(oc.AsAdmin()).GetAll())) == 1
 }
 
 // IsExecShellError returns true if the error is due to a failure in the command execution, and not a failue elsewhere (for example, a system failure previous to the shell command execution)
@@ -1442,7 +1436,7 @@ func filterTimestampFromLogs(logs string, numberOfTimestamp int) []string {
 
 // AddToAllMachineSets adds a delta to all ManagedMachineResources replicas and wait for them to be ready
 func AddToAllMachineSets(oc *exutil.CLI, delta int) error {
-	allMs := OrFail[[]ManagedMachineResource](GetAllManagedMachineResources(oc))
+	allMs := OrFail(GetAllManagedMachineResources(oc))
 
 	var addErr error
 	modifiedMSs := []ManagedMachineResource{}

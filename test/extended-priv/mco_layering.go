@@ -1310,10 +1310,10 @@ RUN echo '%s' > %s && chmod 0644 %s && ostree container commit
 		o.Expect(err).NotTo(o.HaveOccurred(),
 			"Error getting current boot OS image from node %s", node.GetName())
 
-		originalRegistry := OrFail[string](GetRegistryFromImageName(osImage))
+		originalRegistry := OrFail(GetRegistryFromImageName(osImage))
 		logger.Infof("Registry extracted from node OS image: %s", originalRegistry)
 
-		newRegistry := OrFail[string](GetRegistryFromImageName(digestedImage))
+		newRegistry := OrFail(GetRegistryFromImageName(digestedImage))
 		logger.Infof("Registry extracted from node OS image: %s", newRegistry)
 
 		allowedRegistriesPatch := fmt.Sprintf(`{

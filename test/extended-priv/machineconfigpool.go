@@ -1940,7 +1940,7 @@ func SkipOrPrepareForMachineSetScaleUp(oc *exutil.CLI, numNodes int) {
 			len(workerNodes), len(freeBMHs), minWorkers, needed))
 	}
 
-	originalReplicas, err := strconv.Atoi(OrFail[string](source.GetReplicaOfSpec()))
+	originalReplicas, err := strconv.Atoi(OrFail(source.GetReplicaOfSpec()))
 	o.Expect(err).NotTo(o.HaveOccurred(), "Error parsing replicas for %s", source.GetName())
 	if originalReplicas < needed {
 		g.Skip(fmt.Sprintf("Baremetal source %s has %d replicas, need at least %d to scale down", source.GetName(), originalReplicas, needed))
