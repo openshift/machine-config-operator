@@ -3284,7 +3284,10 @@ func skopeoVersionSupportsMultiArchSigstore() bool {
 			klog.Errorf("unexpected skopeo version output format: %s", string(out))
 			return
 		}
-		skopeoVersion, err := semver.NewVersion(fields[2])
+		// Downstream release builds append suffixes such as -mr45. Compare the
+		// upstream release version to determine whether the Sigstore fix is included.
+		version, _, _ := strings.Cut(fields[2], "-")
+		skopeoVersion, err := semver.NewVersion(version)
 		if err != nil {
 			klog.Errorf("failed to parse skopeo version %s: %v", fields[2], err)
 			return
