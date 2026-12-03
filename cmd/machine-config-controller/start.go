@@ -168,11 +168,13 @@ func runStartCmd(_ *cobra.Command, _ []string) {
 				ctrlctx.ClientBuilder.OperatorClientOrDie(componentName),
 				ctrlctx.OperatorInformerFactory.Operator().V1().MachineConfigurations(),
 				ctrlctx.ConfigInformerFactory.Config().V1().ClusterVersions(),
+				ctrlctx.InformerFactory.Machineconfiguration().V1().ControllerConfigs(),
 				ctrlctx.FeatureGatesHandler,
 			)
 			go bootImageController.Run(ctrlctx.Stop)
 			// start the informers again to enable feature gated types.
 			// see comments in SharedInformerFactory interface.
+			ctrlctx.InformerFactory.Start(ctrlctx.Stop)
 			ctrlctx.KubeNamespacedInformerFactory.Start(ctrlctx.Stop)
 			ctrlctx.MachineInformerFactory.Start(ctrlctx.Stop)
 			ctrlctx.ConfigInformerFactory.Start(ctrlctx.Stop)
