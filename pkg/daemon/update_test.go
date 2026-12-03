@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"runtime"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -82,6 +83,59 @@ func TestRunCmdSync(t *testing.T) {
 
 	err = runCmdSync("false", "something")
 	assert.NotNil(t, err)
+}
+
+func TestSkopeoVersionSupportsMultiArchSigstore(t *testing.T) {
+	tests := []struct {
+		name     string
+		version  string
+		expected bool
+	}{
+		{
+			name:     "downstream merge request build is supported",
+			version:  "1.22.2-mr45",
+			expected: true,
+		},
+		{
+			name:     "minimum release is supported",
+			version:  "1.22.2",
+			expected: true,
+		},
+		{
+			name:     "older release is not supported",
+			version:  "1.22.1",
+			expected: false,
+		},
+		{
+			name:     "downstream build of an older release is not supported",
+			version:  "1.22.1-mr45",
+			expected: false,
+		},
+		{
+			name:     "newer release is supported",
+			version:  "1.23.0",
+			expected: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			binDir := t.TempDir()
+			skopeoPath := filepath.Join(binDir, "skopeo")
+			script := fmt.Sprintf("#!/bin/sh\nprintf 'skopeo version %s commit: deadbeef\\n'\n", tt.version)
+			require.NoError(t, os.WriteFile(skopeoPath, []byte(script), 0o755))
+			t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+			skopeoVersionChecked = sync.Once{}
+			skopeoVersionNewEnough = false
+			t.Cleanup(func() {
+				skopeoVersionChecked = sync.Once{}
+				skopeoVersionNewEnough = false
+			})
+
+			assert.Equal(t, tt.expected, skopeoVersionSupportsMultiArchSigstore())
+		})
+	}
 }
 
 func TestMachineConfigDiff(t *testing.T) {
