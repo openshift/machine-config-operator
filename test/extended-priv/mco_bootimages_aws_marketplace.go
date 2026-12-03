@@ -116,7 +116,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/disruptive
 // It runs against the machine management API selected by apiType.
 func testMarketplaceBootImagesProductLine(oc *exutil.CLI, apiType MachineAPIType) {
 	var (
-		testMS = OrFail[ManagedMachineResource](GetValidManagedMachineResource(oc, apiType))
+		testMS = OrFail(GetValidManagedMachineResource(oc, apiType))
 
 		region = getCurrentRegionOrFail(oc.AsAdmin())
 	)

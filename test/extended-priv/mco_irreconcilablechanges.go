@@ -553,7 +553,7 @@ func selectIrreconcilableScaleUpResources(oc *exutil.CLI, platform string) (Mana
 		}
 	} else {
 		SkipTestIfWorkersCannotBeScaled(oc)
-		machineset = OrFail[ManagedMachineResource](GetValidManagedMachineResource(oc.AsAdmin()))
+		machineset = OrFail(GetValidManagedMachineResource(oc.AsAdmin()))
 	}
 	return machineset, bareMetalHost, bareMetalDisks
 }
