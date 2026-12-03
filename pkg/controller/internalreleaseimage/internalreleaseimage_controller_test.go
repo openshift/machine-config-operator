@@ -2,6 +2,9 @@ package internalreleaseimage
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -349,6 +352,7 @@ func (f *fixture) newController() *Controller {
 	c.infraListerSynced = alwaysReady
 	c.nodeListerSynced = alwaysReady
 	c.eventRecorder = &record.FakeRecorder{}
+	c.ctx = context.Background()
 
 	stopCh := make(chan struct{})
 	defer close(stopCh)
@@ -619,4 +623,67 @@ func TestNewWithAlreadyStartedInformers(t *testing.T) {
 		return c.queue.Len() > 0
 	}, 5*time.Second, 10*time.Millisecond,
 		"expected replayed MachineConfigNode Add to be handled and enqueue the IRI without panicking")
+}
+
+func TestSyncMergesIRICredentialsIntoGlobalPullSecret(t *testing.T) {
+	baseDomain := "example.com"
+	password := "testpassword"
+	expectedAPIIntHost := fmt.Sprintf("api-int.%s:%d", baseDomain, ctrlcommon.IRIRegistryPort)
+	expectedLocalHost := fmt.Sprintf("localhost:%d", ctrlcommon.IRIRegistryPort)
+	expectedAuth := base64.StdEncoding.EncodeToString([]byte(ctrlcommon.IRIRegistryUsername + ":" + password))
+
+	f := newFixture(t, objs(
+		iri(), clusterVersion(), cconfig().withDNS(baseDomain),
+		iriCertSecret(), iriRegistryCredentialsSecret(), pullSecret(),
+	)())
+	f.run(ctrlcommon.InternalReleaseImageInstanceName)
+
+	updatedSecret, err := f.k8sClient.CoreV1().Secrets(ctrlcommon.OpenshiftConfigNamespace).Get(
+		context.TODO(), ctrlcommon.GlobalPullSecretName, v1.GetOptions{})
+	assert.NoError(t, err)
+
+	var dockerConfig map[string]interface{}
+	err = json.Unmarshal(updatedSecret.Data[corev1.DockerConfigJsonKey], &dockerConfig)
+	assert.NoError(t, err)
+
+	auths := dockerConfig["auths"].(map[string]interface{})
+
+	apiIntEntry, ok := auths[expectedAPIIntHost].(map[string]interface{})
+	assert.True(t, ok, "expected api-int auth entry in pull secret")
+	assert.Equal(t, expectedAuth, apiIntEntry["auth"])
+
+	localEntry, ok := auths[expectedLocalHost].(map[string]interface{})
+	assert.True(t, ok, "expected localhost auth entry in pull secret")
+	assert.Equal(t, expectedAuth, localEntry["auth"])
+
+	quayEntry, ok := auths["quay.io"].(map[string]interface{})
+	assert.True(t, ok, "existing quay.io entry should be preserved")
+	assert.Equal(t, "dGVzdDp0ZXN0", quayEntry["auth"])
+}
+
+func TestSyncDoesNotUpdatePullSecretWhenAlreadyCurrent(t *testing.T) {
+	baseDomain := "example.com"
+	password := "testpassword"
+	authValue := base64.StdEncoding.EncodeToString([]byte(ctrlcommon.IRIRegistryUsername + ":" + password))
+	apiIntHost := fmt.Sprintf("api-int.%s:%d", baseDomain, ctrlcommon.IRIRegistryPort)
+	localHost := fmt.Sprintf("localhost:%d", ctrlcommon.IRIRegistryPort)
+
+	premergedPullSecret := fmt.Sprintf(
+		`{"auths":{"quay.io":{"auth":"dGVzdDp0ZXN0"},"%s":{"auth":"%s"},"%s":{"auth":"%s"}}}`,
+		apiIntHost, authValue, localHost, authValue)
+
+	ps := pullSecret()
+	ps.obj.Data[corev1.DockerConfigJsonKey] = []byte(premergedPullSecret)
+
+	f := newFixture(t, objs(
+		iri(), clusterVersion(), cconfig().withDNS(baseDomain),
+		iriCertSecret(), iriRegistryCredentialsSecret(), ps,
+	)())
+	f.run(ctrlcommon.InternalReleaseImageInstanceName)
+
+	updatedSecret, err := f.k8sClient.CoreV1().Secrets(ctrlcommon.OpenshiftConfigNamespace).Get(
+		context.TODO(), ctrlcommon.GlobalPullSecretName, v1.GetOptions{})
+	assert.NoError(t, err)
+	assert.Equal(t, premergedPullSecret, string(updatedSecret.Data[corev1.DockerConfigJsonKey]),
+		"pull secret should not be modified when IRI credentials are already present")
 }
