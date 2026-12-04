@@ -245,10 +245,8 @@ func (ctrl *Controller) Run(ctx context.Context, workers int) {
 	ctrl.addImagePolicyObservers()
 	klog.Info("added image policy observers")
 
-	if ctrl.criocpEnabled() {
-		ctrl.addCRIOCPObservers()
-		klog.Info("added CRIOCredentialProviderConfig observers with CRIOCredentialProviderConfig featuregate enabled")
-	}
+	ctrl.addCRIOCPObservers()
+	klog.Info("added CRIOCredentialProviderConfig observers")
 
 	if ctrl.addedPolicyObservers || ctrl.addedCRIOCPObservers {
 		ctrl.configInformerFactory.Start(ctx.Done())
@@ -408,10 +406,6 @@ func (ctrl *Controller) imagePolicyDeleted(_ interface{}) {
 
 func (ctrl *Controller) additionalStorageConfigEnabled() bool {
 	return ctrl.fgHandler.Enabled(features.FeatureGateAdditionalStorageConfig)
-}
-
-func (ctrl *Controller) criocpEnabled() bool {
-	return ctrl.fgHandler.Enabled(features.FeatureGateCRIOCredentialProviderConfig)
 }
 
 func (ctrl *Controller) updateContainerRuntimeConfig(oldObj, newObj interface{}) {
@@ -1075,7 +1069,7 @@ func (ctrl *Controller) syncCRIOCredentialProviderConfig(key string) error {
 		klog.V(4).Infof("Finished syncing CRIOCredentialProvider config %q (%v)", key, time.Since(startTime))
 	}()
 
-	if !ctrl.criocpEnabled() || !ctrl.addedCRIOCPObservers {
+	if !ctrl.addedCRIOCPObservers {
 		klog.V(2).Infof("CRIOCredentialProviderConfig observer not added, skipping sync")
 		return nil
 	}
