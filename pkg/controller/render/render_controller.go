@@ -172,6 +172,7 @@ func New(
 				icspInformer.Lister(),
 				idmsInformer.Lister(),
 				itmsInformer.Lister(),
+				featureGatesHandler,
 			))
 		ctrl.secretListerSynced = secretInformer.Informer().HasSynced
 		ctrl.icspListerSynced = icspInformer.Informer().HasSynced

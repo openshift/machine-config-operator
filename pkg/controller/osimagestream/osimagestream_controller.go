@@ -138,6 +138,7 @@ func New(
 	ctrl.sysCtxFactory = ctrlcommon.NewSysContextFactory(
 		ccInformer.Lister(), secretInformer.Lister(), imgInformer.Lister(),
 		icspInformer.Lister(), idmsInformer.Lister(), itmsInformer.Lister(),
+		fgHandler,
 	)
 
 	return ctrl
