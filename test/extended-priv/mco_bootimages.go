@@ -84,7 +84,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 
 		var (
 			duplicatedMachinesetName = fmt.Sprintf("cloned-tc-%s", GetCurrentTestPolarionIDNumber())
-			firstMachineSet          = OrFail[ManagedMachineResource](GetValidManagedMachineResource(oc))
+			firstMachineSet          = OrFail(GetValidManagedMachineResource(oc))
 			backdatedImageName       = getBackdatedBootImage(oc.AsAdmin(), firstMachineSet)
 			fakeImageNameNoUpdate    = getFakeNoUpdateBootImage(oc.AsAdmin(), "81403")
 		)
@@ -242,7 +242,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 			clonedSecretName = fmt.Sprintf("cloned-user-data-%s-copy", GetCurrentTestPolarionIDNumber())
 
 			machineConfiguration = GetMachineConfiguration(oc.AsAdmin())
-			machineSet           = OrFail[ManagedMachineResource](GetValidManagedMachineResource(oc))
+			machineSet           = OrFail(GetValidManagedMachineResource(oc))
 			backdatedImageName   = getBackdatedBootImage(oc.AsAdmin(), machineSet)
 			labelName            = "test"
 			labelValue           = "update"
@@ -349,7 +349,7 @@ func bootimagesCloneName(suffix string) string {
 // are restored when the test finishes.
 func relabelRhel10MachineSetsAsRhel9(oc *exutil.CLI) {
 	exutil.By("Relabeling the rhel-10 machinesets as rhel-9")
-	for _, item := range OrFail[[]ManagedMachineResource](GetAllManagedMachineResources(oc)) {
+	for _, item := range OrFail(GetAllManagedMachineResources(oc)) {
 		ms := item
 		stream, err := ms.GetOSStreamLabel()
 		if err != nil || stream != OSImageStreamRHEL10 {
@@ -374,7 +374,7 @@ func testManagedBootImagesRestoreAll(oc *exutil.CLI, apiType MachineAPIType) {
 	var (
 		machineConfiguration       = GetMachineConfiguration(oc.AsAdmin())
 		wMcp                       = NewMachineConfigPool(oc.AsAdmin(), MachineConfigPoolWorker)
-		machineSet                 = OrFail[ManagedMachineResource](GetValidManagedMachineResource(oc, apiType))
+		machineSet                 = OrFail(GetValidManagedMachineResource(oc, apiType))
 		backdatedImageName         = getBackdatedBootImage(oc.AsAdmin(), machineSet)
 		fakeImageNameNoUpdate      = getFakeNoUpdateBootImage(oc.AsAdmin(), GetCurrentTestPolarionIDNumber())
 		clonedMSName               = bootimagesCloneName("")
@@ -384,7 +384,7 @@ func testManagedBootImagesRestoreAll(oc *exutil.CLI, apiType MachineAPIType) {
 	)
 
 	exutil.By("Prepare to restore the original Machinesets")
-	for _, item := range OrFail[[]ManagedMachineResource](GetAllManagedMachineResources(oc, apiType)) {
+	for _, item := range OrFail(GetAllManagedMachineResources(oc, apiType)) {
 		ms := item
 		logger.Infof("Preparing to restore machineset %s", ms.GetName())
 		defer ms.SetSpec(ms.GetSpecOrFail())
@@ -419,7 +419,7 @@ func testManagedBootImagesRestoreAll(oc *exutil.CLI, apiType MachineAPIType) {
 	logger.Infof("OK!\n")
 
 	exutil.By("All machinesets should use the right boot image")
-	for _, ms := range OrFail[[]ManagedMachineResource](GetAllManagedMachineResources(oc, apiType)) {
+	for _, ms := range OrFail(GetAllManagedMachineResources(oc, apiType)) {
 		logger.Infof("Checking boot image in machineset %s", ms.GetName())
 		// Check that the current boot image is the right one.
 		// Original machinesets were never set to backdatedImageName, so pass empty string.
@@ -447,7 +447,7 @@ func testManagedBootImagesRestoreAll(oc *exutil.CLI, apiType MachineAPIType) {
 
 	exutil.By("All machinesets should use the right boot image except the one with an owner")
 	clonedNames := map[string]bool{clonedMSName: true, clonedWrongBootImageMSName: true, clonedOwnedMSName: true}
-	for _, ms := range OrFail[[]ManagedMachineResource](GetAllManagedMachineResources(oc, apiType)) {
+	for _, ms := range OrFail(GetAllManagedMachineResources(oc, apiType)) {
 		logger.Infof("Checking boot image in machineset %s", ms.GetName())
 
 		switch name := ms.GetName(); {
@@ -493,7 +493,7 @@ func testManagedBootImagesRestorePartial(oc *exutil.CLI, apiType MachineAPIType)
 	var (
 		machineConfiguration   = GetMachineConfiguration(oc.AsAdmin())
 		wMcp                   = NewMachineConfigPool(oc.AsAdmin(), MachineConfigPoolWorker)
-		machineSet             = OrFail[ManagedMachineResource](GetValidManagedMachineResource(oc, apiType))
+		machineSet             = OrFail(GetValidManagedMachineResource(oc, apiType))
 		backdatedImageName     = getBackdatedBootImage(oc.AsAdmin(), machineSet)
 		fakeImageNameNoUpdate  = getFakeNoUpdateBootImage(oc.AsAdmin(), GetCurrentTestPolarionIDNumber())
 		clonedMSLabelName      = bootimagesCloneName("-label")
@@ -593,7 +593,7 @@ func testManagedBootImagesRestorePartial(oc *exutil.CLI, apiType MachineAPIType)
 func testManagedBootImagesFixErrors(oc *exutil.CLI, apiType MachineAPIType) {
 	var (
 		machineConfiguration = GetMachineConfiguration(oc.AsAdmin())
-		machineSet           = OrFail[ManagedMachineResource](GetValidManagedMachineResource(oc, apiType))
+		machineSet           = OrFail(GetValidManagedMachineResource(oc, apiType))
 		backdatedImageName   = getBackdatedBootImage(oc.AsAdmin(), machineSet)
 		clonedMSName         = bootimagesCloneName("")
 		labelName            = "test"
@@ -693,7 +693,7 @@ func testCorrectlyHandleMarketplaceBootimages(oc *exutil.CLI, apiType MachineAPI
 		fakeImageName = "fake-image" // not updateable
 
 		machineConfiguration = GetMachineConfiguration(oc.AsAdmin())
-		machineSet           = OrFail[ManagedMachineResource](GetValidManagedMachineResource(oc, apiType))
+		machineSet           = OrFail(GetValidManagedMachineResource(oc, apiType))
 		labelName            = "test"
 		labelValue           = "update"
 
@@ -755,7 +755,7 @@ func testCorrectlyHandleMarketplaceBootimages(oc *exutil.CLI, apiType MachineAPI
 func testBootImageControllerMultipleLabels(oc *exutil.CLI, apiType MachineAPIType) {
 	var (
 		clonedMSName         = bootimagesCloneName("")
-		machineSet           = OrFail[ManagedMachineResource](GetValidManagedMachineResource(oc, apiType))
+		machineSet           = OrFail(GetValidManagedMachineResource(oc, apiType))
 		machineConfiguration = GetMachineConfiguration(oc.AsAdmin())
 		arch                 = machineSet.GetArchitectureOrFail()
 	)
@@ -785,7 +785,7 @@ func testBootImageControllerMultipleLabels(oc *exutil.CLI, apiType MachineAPITyp
 func testVerifyDefaultBootImageUpdateOptIn(oc *exutil.CLI, apiType MachineAPIType) {
 	var (
 		machineConfiguration = GetMachineConfiguration(oc.AsAdmin())
-		machineSet           = OrFail[ManagedMachineResource](GetValidManagedMachineResource(oc, apiType))
+		machineSet           = OrFail(GetValidManagedMachineResource(oc, apiType))
 
 		apiGroup = machineSet.GetAPIGroup()
 	)
@@ -1009,7 +1009,7 @@ func testUserDataUpdateFailure(oc *exutil.CLI, clonedMSName, clonedSecretName, e
 
 	var (
 		machineConfiguration   = GetMachineConfiguration(oc.AsAdmin())
-		machineSet             = OrFail[ManagedMachineResource](GetValidManagedMachineResource(oc))
+		machineSet             = OrFail(GetValidManagedMachineResource(oc))
 		backdatedImageName     = getBackdatedBootImage(oc.AsAdmin(), machineSet)
 		labelName              = "test"
 		labelValue             = "update"

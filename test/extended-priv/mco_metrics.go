@@ -25,7 +25,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 	})
 
 	g.It("[PolarionID:77356][OTP] Test mcd_local_unsupported_packages metric [Disruptive]", func() {
-		majorVersion := GetOSImageStreamMajorVersion(exutil.OrFail[string](GetEffectiveOsImageStream(mcp)))
+		majorVersion := GetOSImageStreamMajorVersion(OrFail(GetEffectiveOsImageStream(mcp)))
 
 		var (
 			node                        = mcp.GetSortedNodesOrFail()[0]
@@ -93,7 +93,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		logger.Infof("OK!\n")
 
 		exutil.By("Replace an existing package in the OS")
-		if exutil.OrFail[bool](node.CanUseDnfDownload()) {
+		if OrFail(node.CanUseDnfDownload()) {
 			replacedPackage := "nano"
 			pkgPath, err := node.DnfDownload(replacedPackage, "/tmp")
 			o.Expect(err).NotTo(o.HaveOccurred(), "Error downloading %s package", replacedPackage)

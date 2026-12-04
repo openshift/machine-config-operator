@@ -37,13 +37,13 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 			exutil.By(fmt.Sprintf("Check MachineConfigNode properties for %s", node.GetName()))
 
 			logger.Infof("Check spec.configVersion.desired")
-			desiredOfNode := OrFail[string](node.GetDesiredMachineConfig())
+			desiredOfNode := OrFail(node.GetDesiredMachineConfig())
 			desiredOfMCNSpec := mcn.GetDesiredMachineConfigOfSpec()
 			o.Expect(desiredOfNode).Should(o.Equal(desiredOfMCNSpec), "desired config of node is not same as machineconfignode.spec")
 
 			logger.Infof("Check spec.pool")
 			poolOfNode := node.GetPrimaryPoolOrFail().GetName()
-			poolOfMCNSpec := OrFail[string](mcn.GetPoolName())
+			poolOfMCNSpec := OrFail(mcn.GetPoolName())
 			o.Expect(poolOfNode).Should(o.Equal(poolOfMCNSpec), "pool of node is not same as machineconfignode.spec")
 
 			logger.Infof("Check spec.node")
@@ -51,7 +51,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 			o.Expect(node.GetName()).Should(o.Equal(nodeOfMCNSpec), "node name is not same as machineconfignode.spec")
 
 			logger.Infof("Check status.configVersion.current")
-			currentOfNode := OrFail[string](node.GetCurrentMachineConfig())
+			currentOfNode := OrFail(node.GetCurrentMachineConfig())
 			currentOfMCNStatus := mcn.GetCurrentMachineConfigOfStatus()
 			o.Expect(currentOfNode).Should(o.Equal(currentOfMCNStatus), "current config of node is not same as machineconfignode.status")
 
@@ -157,7 +157,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		exutil.By("Get degraded node")
 		allNodes := mcp.GetNodesOrFail()
 		for _, node := range allNodes {
-			if OrFail[string](node.GetMachineConfigState()) == expectedMCState {
+			if OrFail(node.GetMachineConfigState()) == expectedMCState {
 				degradedNode = node
 				break
 			}
@@ -241,11 +241,11 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		SkipTestIfWorkersCannotBeScaled(oc.AsAdmin())
 
 		exutil.By("Get one machineset for testing")
-		ms := OrFail[ManagedMachineResource](GetValidManagedMachineResource(oc.AsAdmin()))
+		ms := OrFail(GetValidManagedMachineResource(oc.AsAdmin()))
 		logger.Infof("Machineset %s will be used for testing", ms.GetName())
 		logger.Infof("OK\n")
 
-		replica, cerr := strconv.Atoi(OrFail[string](ms.GetReplicaOfSpec()))
+		replica, cerr := strconv.Atoi(OrFail(ms.GetReplicaOfSpec()))
 		o.Expect(cerr).NotTo(o.HaveOccurred(), "Convert string to int error")
 		originalReplica := replica
 
@@ -261,14 +261,14 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		o.Expect(ms.ScaleTo(replica)).NotTo(o.HaveOccurred(), "Machineset %s scale up error", ms.GetName())
 
 		exutil.By("Find new machine")
-		provisioningMachine = OrFail[[]ManagedMachine](ms.GetMachinesByPhase(MachinePhaseProvisioning))[0]
+		provisioningMachine = OrFail(ms.GetMachinesByPhase(MachinePhaseProvisioning))[0]
 		o.Expect(provisioningMachine).NotTo(o.BeNil(), "Cannot find provisioning machine")
 		logger.Infof("New machine %s is provisioning", provisioningMachine.GetName())
 		o.Eventually(ms.GetIsReady, "20m", "2m").Should(o.BeTrue(), "MachineSet %s is not ready", ms.GetName())
 		logger.Infof("OK\n")
 
 		exutil.By("Check new MCN")
-		nodeToBeProvisioned := OrFail[*Node](provisioningMachine.GetNode())
+		nodeToBeProvisioned := OrFail(provisioningMachine.GetNode())
 		newMCN := NewMachineConfigNode(oc.AsAdmin(), nodeToBeProvisioned.GetName())
 		o.Eventually(newMCN.Exists, "2m", "5s").Should(o.BeTrue(), "new MCN does not exist")
 		o.Eventually(newMCN.GetDesiredMachineConfigOfSpec, "2m", "5s").Should(o.Equal(mcp.getConfigNameOfSpecOrFail()), "desired config of mcn.spec is not same as same property value in worker pool")
@@ -279,10 +279,10 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		exutil.By("Scale down machineset to remove node")
 		replica--
 		o.Expect(ms.ScaleTo(replica)).NotTo(o.HaveOccurred(), "Machineset %s scale down error", ms.GetName())
-		deletingMachine = OrFail[[]ManagedMachine](ms.GetMachinesByPhase(MachinePhaseDeleting))[0]
+		deletingMachine = OrFail(ms.GetMachinesByPhase(MachinePhaseDeleting))[0]
 		o.Expect(deletingMachine).ShouldNot(o.BeNil(), "Cannot find deleting machine")
 		logger.Infof("Machine %s is being deleted", deletingMachine.GetName())
-		nodeToBeDeleted := OrFail[*Node](deletingMachine.GetNode())
+		nodeToBeDeleted := OrFail(deletingMachine.GetNode())
 		o.Eventually(ms.GetIsReady, "20m", "2m").Should(o.BeTrue(), "MachineSet %s is not ready", ms.GetName())
 		logger.Infof("OK\n")
 
@@ -297,7 +297,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 	g.It("[PolarionID:74644][OTP] Scope each MCN object to only be accessible from its associated MCD [apigroup:machineconfiguration.openshift.io]", func() {
 		exutil.SkipOnSingleNodeTopology(oc.AsAdmin())
 		var (
-			nodes              = OrFail[[]*Node](NewNodeList(oc.AsAdmin()).GetAllLinux())
+			nodes              = OrFail(NewNodeList(oc.AsAdmin()).GetAllLinux())
 			node0              = nodes[0]
 			node1              = nodes[1]
 			machineConfigNode0 = nodes[0].GetMachineConfigNode()
@@ -452,7 +452,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		logger.Infof("OK!\n")
 
 		exutil.By("Verify rpm-ostree status shows correct OCL image on node")
-		currentImagePullSpec := OrFail[string](mosc.GetStatusCurrentImagePullSpec())
+		currentImagePullSpec := OrFail(mosc.GetStatusCurrentImagePullSpec())
 		o.Expect(node.GetCurrentBootOSImage()).To(o.Equal(currentImagePullSpec),
 			"Node is not using the expected OCL image")
 		logger.Infof("OK!\n")
@@ -494,9 +494,9 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		logger.Infof("Testing with node %s\n", nodeToTest.GetName())
 
 		exutil.By("Record the pool machine counts before the manual action")
-		readyMachineCountBefore, readyErr := strconv.Atoi(OrFail[string](mcp.GetReadyMachineCountStatus()))
+		readyMachineCountBefore, readyErr := strconv.Atoi(OrFail(mcp.GetReadyMachineCountStatus()))
 		o.Expect(readyErr).NotTo(o.HaveOccurred(), "Error getting the readyMachineCount of pool %s", mcp.GetName())
-		updatedMachineCountBefore := OrFail[int](mcp.GetUpdatedMachineCountStatusAsInt())
+		updatedMachineCountBefore := OrFail(mcp.GetUpdatedMachineCountStatusAsInt())
 
 		// poolStateUnchanged checks that the pool stays updated and that only the ready machine
 		// count moved to the expected value after the manual node action
