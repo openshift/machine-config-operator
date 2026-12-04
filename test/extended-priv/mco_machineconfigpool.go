@@ -188,14 +188,16 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		exutil.By("Verify that the proxy configuration was applied to the MCD daemonset and the MCC deployment")
 		// it should never take longer than 5 minutes to apply the proxy config under any circumstance,
 		// it should be considered a bug.
+		// URL credentials in gomega failure messages are sanitized automatically
+		// by the custom formatter registered in AddBeforeAll (see main.go)
 		o.Eventually(mcoMCD.GetSpec, "5m", "30s").Should(o.ContainSubstring(proxyValue),
-			"machine-config-daemon is not using the new proxy configuration: %s", proxyValue)
+			"machine-config-daemon is not using the new proxy configuration")
 		o.Eventually(mcoMCD.GetSpec, "5m", "30s").Should(o.ContainSubstring(noProxyValue),
-			"machine-config-daemon is not using the new no-proxy value: %s", noProxyValue)
+			"machine-config-daemon is not using the new no-proxy value")
 		o.Eventually(mcoMCC.GetSpec, "5m", "30s").Should(o.ContainSubstring(proxyValue),
-			"machine-config-controller is not using the new proxy configuration: %s", proxyValue)
+			"machine-config-controller is not using the new proxy configuration")
 		o.Eventually(mcoMCC.GetSpec, "5m", "30s").Should(o.ContainSubstring(noProxyValue),
-			"machine-config-controller is not using the new no-proxy value: %s", noProxyValue)
+			"machine-config-controller is not using the new no-proxy value")
 		logger.Infof("OK!\n")
 
 		exutil.By("Check that the operator has been marked as degraded")

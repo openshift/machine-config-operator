@@ -27,8 +27,17 @@ type ginkgoWriterWrapper struct {
 // Write is a wrapper to redirect all logs to the current Ginkgo writer.
 // The Ginkgo writer may change at any given time (e.g. the OTE framework changes it between tests) so it's required
 // to always point to the global GinkgoWriter variable to write to the current writer and not an old one.
+// All output is sanitized to redact credentials embedded in URLs (e.g. proxy usernames and passwords)
+// and PEM blocks (certificates, private keys) so that they are never leaked into the test logs.
 func (w *ginkgoWriterWrapper) Write(p []byte) (n int, err error) {
-	return ginkgo.GinkgoWriter.Write(p)
+	sanitized := Sanitize(string(p))
+	n, err = ginkgo.GinkgoWriter.Write([]byte(sanitized))
+	// Return the original length so callers don't see a short write when
+	// sanitization changed the byte count.
+	if err == nil {
+		n = len(p)
+	}
+	return n, err
 }
 
 var logger zerolog.Logger
