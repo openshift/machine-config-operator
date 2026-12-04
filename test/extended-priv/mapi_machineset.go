@@ -65,8 +65,8 @@ func (ms MachineSet) RemoveOSStreamLabel() error {
 }
 
 // GetReplicaOfSpec return replica number of spec
-func (ms MachineSet) GetReplicaOfSpec() string {
-	return ms.GetOrFail(`{.spec.replicas}`)
+func (ms MachineSet) GetReplicaOfSpec() (string, error) {
+	return ms.Get(`{.spec.replicas}`)
 }
 
 // GetOSStream returns the OS stream used by this MachineSet.
@@ -164,8 +164,8 @@ func (ms MachineSet) GetMachines() ([]*Machine, error) {
 }
 
 // GetMachinesByPhase get machine by phase e.g. Running, Provisioning, Provisioned, Deleting etc.
-func (ms MachineSet) GetMachinesByPhase(phase string) ([]*Machine, error) {
-	machines := []*Machine{}
+func (ms MachineSet) GetMachinesByPhase(phase string) ([]ManagedMachine, error) {
+	var machines []ManagedMachine
 	pollerr := wait.PollUntilContextTimeout(context.TODO(), 1*time.Second, 20*time.Second, true, func(_ context.Context) (bool, error) {
 		ml := NewMachineList(ms.oc, ms.GetNamespace())
 		ml.ByLabel("machine.openshift.io/cluster-api-machineset=" + ms.GetName())
@@ -174,20 +174,16 @@ func (ms MachineSet) GetMachinesByPhase(phase string) ([]*Machine, error) {
 		if err != nil {
 			return false, err
 		}
-		machines = allMachines
+		machines = make([]ManagedMachine, len(allMachines))
+		for i, m := range allMachines {
+			machines[i] = m
+		}
 		return len(machines) > 0, nil
 	})
 
 	return machines, pollerr
 }
 
-// GetMachinesByPhaseOrFail call GetMachineByPhase or fail the test if any error occurred
-func (ms MachineSet) GetMachinesByPhaseOrFail(phase string) []*Machine {
-	ml, err := ms.GetMachinesByPhase(phase)
-	o.Expect(err).NotTo(o.HaveOccurred(), "Get machine by phase %s failed", phase)
-	o.Expect(ml).ShouldNot(o.BeEmpty(), "No machine found by phase %s in machineset %s", phase, ms.GetName())
-	return ml
-}
 
 // GetNodes returns a slice with all nodes that have been created for this MachineSet
 func (ms MachineSet) GetNodes() ([]*Node, error) {
@@ -237,9 +233,10 @@ func (ms MachineSet) WaitUntilReady(duration string) error {
 // newMs := ms.Duplicate("newname")
 // err = newMs.Patch("json", `[{ "op": "replace", "path": "/spec/template/spec/providerSpec/value/userDataSecret/name", "value": "newSecretName" }]`)
 // newMs.ScaleTo(1)
-func (ms MachineSet) Duplicate(newName string) (*MachineSet, error) {
+func (ms MachineSet) Duplicate(newName string) (ManagedMachineResource, error) {
+	newMs := NewMachineSet(ms.oc, ms.GetNamespace(), newName)
 
-	res, err := CloneResource(&ms, newName, ms.GetNamespace(),
+	_, err := CloneResource(&ms, newName, ms.GetNamespace(),
 		// Extra modifications to
 		// 1. Create the resource with 0 replicas
 		// 2. modify the selector matchLabels
@@ -265,11 +262,68 @@ func (ms MachineSet) Duplicate(newName string) (*MachineSet, error) {
 	)
 
 	if err != nil {
-		return nil, err
+		return newMs, err
 	}
 
-	logger.Infof("A new machineset %s has been created by cloning %s", res.GetName(), ms.GetName())
-	return NewMachineSet(ms.oc, res.GetNamespace(), res.GetName()), nil
+	logger.Infof("A new machineset %s has been created by cloning %s", newMs.GetName(), ms.GetName())
+	return newMs, nil
+}
+
+// DuplicateWithBootImage creates a new MachineSet by cloning, with the boot image set atomically during creation.
+// This ensures the controller sees the machineset created with the desired boot image from the start,
+// rather than seeing a create followed by an update.
+func (ms MachineSet) DuplicateWithBootImage(newName, bootImage string) (ManagedMachineResource, error) {
+	newMs := NewMachineSet(ms.oc, ms.GetNamespace(), newName)
+
+	platform := exutil.CheckPlatform(ms.oc)
+	coreOSBootImagePath, err := ms.GetCoreOSBootImagePath(platform)
+	if err != nil {
+		return newMs, err
+	}
+
+	// Transform the JSON patch path to sjson dot-notation
+	// Patch is given like /spec/template/spec/providerSpec/value/ami/id
+	// but in sjson library we need the path like spec.template.spec.providerSpec.value.ami.id
+	// so we transform the string
+	jsonCoreOSBootImagePath := strings.ReplaceAll(strings.TrimPrefix(coreOSBootImagePath, "/"), "/", ".")
+
+	_, err = CloneResource(&ms, newName, ms.GetNamespace(),
+		// Extra modifications to
+		// 1. Create the resource with 0 replicas
+		// 2. modify the selector matchLabels
+		// 3. modify the selector template metadata labels
+		// 4. set the provided boot image
+		func(resString string) (string, error) {
+			newResString, err := sjson.Set(resString, "spec.replicas", 0)
+			if err != nil {
+				return "", err
+			}
+
+			newResString, err = sjson.Set(newResString, `spec.selector.matchLabels.machine\.openshift\.io/cluster-api-machineset`, newName)
+			if err != nil {
+				return "", err
+			}
+
+			newResString, err = sjson.Set(newResString, `spec.template.metadata.labels.machine\.openshift\.io/cluster-api-machineset`, newName)
+			if err != nil {
+				return "", err
+			}
+
+			newResString, err = sjson.SetRaw(newResString, jsonCoreOSBootImagePath, QuoteIfNotJSON(bootImage))
+			if err != nil {
+				return "", err
+			}
+
+			return newResString, nil
+		},
+	)
+
+	if err != nil {
+		return newMs, err
+	}
+
+	logger.Infof("A new machineset %s has been created by cloning %s with boot image %s", newMs.GetName(), ms.GetName(), bootImage)
+	return newMs, nil
 }
 
 // SetCoreOsBootImage sets the value of the configured coreos boot image
@@ -339,23 +393,41 @@ func (ms MachineSet) SetArchitecture(arch string) error {
 	return ms.SetAutoscalerLabels("kubernetes.io/arch=" + arch)
 }
 
-// GetUserDataSecretName returns the name of the user-data secret
-func (ms MachineSet) GetUserDataSecretName() (string, error) {
-	return ms.Get(`{.spec.template.spec.providerSpec.value.userDataSecret.name}`)
-}
-
 // GetUserDataSecret returns the secret used for user-data
 func (ms MachineSet) GetUserDataSecret() (*Secret, error) {
-	secretName, err := ms.GetUserDataSecretName()
-	if err != nil {
-		return nil, err
+	secretName, err := ms.Get(`{.spec.template.spec.providerSpec.value.userDataSecret.name}`)
+	if err != nil || secretName == "" {
+		logger.Infof("Retrying with userData path (baremetal uses userData instead of userDataSecret)")
+		secretName, err = ms.Get(`{.spec.template.spec.providerSpec.value.userData.name}`)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return NewSecret(ms.GetOC(), MachineAPINamespace, secretName), nil
 }
 
+// GetManagedUserDataSecret returns the user-data secret wrapped in a ManagedUserDataSecret for MAPI
+func (ms MachineSet) GetManagedUserDataSecret() (ManagedUserDataSecret, error) {
+	secret, err := ms.GetUserDataSecret()
+	if err != nil {
+		return nil, err
+	}
+	return NewMAPIUserDataSecret(secret), nil
+}
+
 // SetUserDataSecret configures the machineset to use the provided user-data secret in the machine-config-api namespace
 func (ms MachineSet) SetUserDataSecret(userDataSecretName string) error {
-	return ms.Patch("json", `[{ "op": "replace", "path": "/spec/template/spec/providerSpec/value/userDataSecret/name", "value": "`+userDataSecretName+`" }]`)
+	err := ms.Patch("json", `[{ "op": "replace", "path": "/spec/template/spec/providerSpec/value/userDataSecret/name", "value": "`+userDataSecretName+`" }]`)
+	if err != nil {
+		logger.Infof("Retrying with userData path (baremetal uses userData instead of userDataSecret)")
+		err = ms.Patch("json", `[{ "op": "replace", "path": "/spec/template/spec/providerSpec/value/userData/name", "value": "`+userDataSecretName+`" }]`)
+	}
+	return err
+}
+
+// SetPool configures the machineset so that new machines boot directly into the given MCP
+func (ms MachineSet) SetPool(poolName string) error {
+	return ms.SetUserDataSecret(fmt.Sprintf("%s-user-data-managed", poolName))
 }
 
 // GetCoreOsBootImage returns the configured coreOsBootImage in this machineset
@@ -377,8 +449,10 @@ func (ms MachineSet) GetCoreOsBootImage() (string, error) {
 		coreOsBootImagePath = `{.spec.template.spec.providerSpec.value.template}`
 	case AzurePlatform:
 		coreOsBootImagePath = `{.spec.template.spec.providerSpec.value.image}`
+	case BaremetalPlatform:
+		coreOsBootImagePath = `{.spec.template.spec.providerSpec.value.image}`
 	default:
-		e2e.Failf("Machineset.GetCoreOsBootImage method is only supported for GCP and AWS infrastructure")
+		e2e.Failf("Machineset.GetCoreOsBootImage method is only supported for GCP, AWS, Vsphere, Azure and Baremetal infrastructure")
 	}
 
 	return ms.Get(coreOsBootImagePath)
@@ -439,7 +513,7 @@ func (msl *MachineSetList) GetReplicas(comparison string, replicas int) ([]*Mach
 			comparison, allowedComparisson)
 	}
 
-	filter := fmt.Sprintf(`?(@.spec.replicas%s%d0)`, comparison, replicas)
+	filter := fmt.Sprintf(`?(@.spec.replicas%s%d)`, comparison, replicas)
 	msl.SetItemsFilter(filter)
 
 	return msl.GetAll()
@@ -488,53 +562,7 @@ func (ms MachineSet) WaitForRunningMachines(expectedReplicas int, timeout, pollI
 	return runningMachines
 }
 
-// duplicateMachinesetSecret duplicates a userData secret and uses the provided functions to modify the userData and the disableTemplating data if they are not nil
-//
-//nolint:unparam // modifyDisableTemplating may be nil, kept for flexibility
-func duplicateMachinesetSecret(oc *exutil.CLI, secretName, newName string,
-	modifyUserData func(userData string) (string, error), modifyDisableTemplating func(disableTemplating string) (string, error)) (*Secret, error) {
-	var (
-		currentSecret = NewSecret(oc, MachineAPINamespace, secretName)
-		err           error
-	)
-	userData, udErr := currentSecret.GetDataValue("userData")
-	if udErr != nil {
-		logger.Errorf("Error getting userData info from secret %s -n %s.\n%s", secretName, MachineAPINamespace, udErr)
-		return nil, udErr
-	}
 
-	disableTemplating, dtErr := currentSecret.GetDataValue("disableTemplating")
-	if dtErr != nil {
-		logger.Errorf("Error getting disableTemplating info from secret %s -n %s.\n%s", secretName, MachineAPINamespace, dtErr)
-		return nil, dtErr
-	}
-
-	if modifyUserData != nil {
-		userData, err = modifyUserData(userData)
-		if err != nil {
-			logger.Errorf("Error modifying the userData content with the provided modification function")
-			return nil, err
-		}
-	}
-
-	if modifyDisableTemplating != nil {
-		disableTemplating, err = modifyDisableTemplating(disableTemplating)
-		if err != nil {
-			logger.Errorf("Error modifying the disableTemplating content with the provided modification function")
-			return nil, err
-		}
-	}
-
-	logger.Debugf("New userData info:\n%s", userData)
-	oc.NotShowInfo()
-	defer oc.SetShowInfo()
-
-	_, err = oc.AsAdmin().WithoutNamespace().Run("create").Args("secret", "generic", newName, "-n", MachineAPINamespace,
-		"--from-literal", fmt.Sprintf("userData=%s", userData),
-		"--from-literal", fmt.Sprintf("disableTemplating=%s", disableTemplating)).Output()
-
-	return NewSecret(oc.AsAdmin(), MachineAPINamespace, newName), err
-}
 
 // convertUserDataToNewVersion converts the provided userData ignition config into the provided version format
 //
@@ -659,11 +687,55 @@ func (ms MachineSet) GetCoreOSBootImagePath(platform string) (string, error) {
 		patchCoreOsBootImagePath = "/spec/template/spec/providerSpec/value/template"
 	case AzurePlatform:
 		patchCoreOsBootImagePath = "/spec/template/spec/providerSpec/value/image"
+	case BaremetalPlatform:
+		patchCoreOsBootImagePath = "/spec/template/spec/providerSpec/value/image"
 	default:
-		return "", fmt.Errorf("Machineset.GetCoreOSBootImagePath method is only supported for GCP, Vsphere, Azure and AWS platforms")
+		return "", fmt.Errorf("Machineset.GetCoreOSBootImagePath method is only supported for GCP, Vsphere, Azure, AWS and Baremetal platforms")
 	}
 
 	return patchCoreOsBootImagePath, nil
+}
+
+// getDisksPath returns the JSON patch path for the disks field in the machineset's providerSpec
+func (ms MachineSet) getDisksPath(platform string) (string, error) {
+	switch platform {
+	case AWSPlatform:
+		return "/spec/template/spec/providerSpec/value/blockDevices", nil
+	case GCPPlatform:
+		return "/spec/template/spec/providerSpec/value/disks", nil
+	case AzurePlatform:
+		return "/spec/template/spec/providerSpec/value/dataDisks", nil
+	case VspherePlatform:
+		return "/spec/template/spec/providerSpec/value/dataDisks", nil
+	case BaremetalPlatform:
+		return "", nil
+	default:
+		return "", fmt.Errorf("getDisksPath is not supported for platform %s", platform)
+	}
+}
+
+// PatchDisks sets the disks field in the machineset's providerSpec. disksJSON is a raw JSON array.
+func (ms MachineSet) PatchDisks(platform, disksJSON string) error {
+	path, err := ms.getDisksPath(platform)
+	if err != nil || path == "" {
+		return err
+	}
+	return ms.Patch("json", fmt.Sprintf(`[{"op":"add","path":"%s","value":%s}]`, path, disksJSON))
+}
+
+// AppendDisks appends disk objects to the existing disks array in the machineset's providerSpec.
+// Each disk is a raw JSON string representing a single disk object.
+func (ms MachineSet) AppendDisks(platform string, disks ...string) error {
+	path, err := ms.getDisksPath(platform)
+	if err != nil || path == "" {
+		return err
+	}
+	appendPath := path + "/-"
+	var ops []string
+	for _, disk := range disks {
+		ops = append(ops, fmt.Sprintf(`{"op":"add","path":"%s","value":%s}`, appendPath, disk))
+	}
+	return ms.Patch("json", "["+strings.Join(ops, ",")+"]")
 }
 
 // GCPGetMachineSetBootDiskIndex returns the index of the boot disk in the GCP disks array
@@ -707,20 +779,6 @@ func (ms MachineSet) AllNodesUpdated() (bool, error) {
 	return true, nil
 }
 
-// GetScalableMachineSet return a machineset that can be scaled to add new nodes to the cluster. We select a machineset that already has node to make sure that it is safe to scale it up
-func GetScalableMachineSet(oc *exutil.CLI) (*MachineSet, error) {
-	machinesets, err := NewMachineSetList(oc.AsAdmin(), MachineAPINamespace).GetReplicas(">", 0)
-	if err != nil {
-		return nil, err
-	}
-
-	if len(machinesets) == 0 {
-		return nil, fmt.Errorf("there is no machineset that can be used to scale nodes safely")
-	}
-
-	return machinesets[0], nil
-}
-
 // SetAutoscalerLabels sets the capacity.cluster-autoscaler.kubernetes.io/labels annotation
 // for this MachineSet. The value may contain multiple comma-separated labels
 // (e.g. "kubernetes.io/arch=amd64,topology.ebs.csi.aws.com/zone=eu-central-1a").
@@ -735,10 +793,10 @@ func (ms MachineSet) SetAutoscalerLabels(labels string) error {
 }
 
 // GetVSphereFailureDomain returns the failure domain from the infrastructure resource that matches
-// the given MachineSet's workspace. Two failure domains can share the same server/datacenter but use
+// the MachineSet's workspace. Two failure domains can share the same server/datacenter but use
 // different datastore/resourcePool values, so all four are compared — mirroring the matching logic in
 // createNewVMTemplate (pkg/controller/bootimage/vsphere_helpers.go) — to avoid picking the wrong domain.
-func GetVSphereFailureDomain(ms *MachineSet) (string, error) {
+func (ms MachineSet) GetVSphereFailureDomain() (string, error) {
 	workspace, err := ms.Get(`{.spec.template.spec.providerSpec.value.workspace}`)
 	if err != nil {
 		return "", fmt.Errorf("error getting workspace from MachineSet %s: %w", ms.GetName(), err)
@@ -770,13 +828,17 @@ func GetVSphereFailureDomain(ms *MachineSet) (string, error) {
 	return "", fmt.Errorf("no failure domain found matching server=%s datacenter=%s datastore=%s resourcePool=%s for MachineSet %s", wsServer, wsDataCenter, wsDatastore, wsResourcePool, ms.GetName())
 }
 
-// GetVSphereConnectionInfoForMachineSet returns the vSphere connection info for the failure domain
-// that matches the given MachineSet's workspace.
-func GetVSphereConnectionInfoForMachineSet(ms *MachineSet) (*exutil.VSphereConnectionInfo, error) {
-	fd, err := GetVSphereFailureDomain(ms)
+// GetVSphereConnectionInfo returns the vSphere connection info for the failure domain
+// that matches the MachineSet's workspace.
+func (ms MachineSet) GetVSphereConnectionInfo() (*exutil.VSphereConnectionInfo, error) {
+	fd, err := ms.GetVSphereFailureDomain()
 	if err != nil {
 		return nil, err
 	}
 
 	return exutil.GetVSphereConnectionInfoFromFailureDomain(ms.GetOC().AsAdmin(), fd)
+}
+
+func (ms MachineSet) GetAPIGroup() string {
+	return MAPIApiGroup
 }

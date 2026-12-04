@@ -216,7 +216,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 
 	g.It("[PolarionID:85843][OTP][Skipped:Disconnected] InternalRegistry OCB Verify new nodes boot directly with OCL image without unnecessary reboots [Disruptive]", func() {
 		SkipIfCompactOrSNO(oc.AsAdmin())                  // This test requires scaling, which doesn't make sense in SNO or Compact
-		skipTestIfWorkersCannotBeScaled(oc.AsAdmin())     // Skip test if worker node cannot be scaled
+		SkipTestIfWorkersCannotBeScaled(oc.AsAdmin())     // Skip test if worker node cannot be scaled
 		SkipTestIfCannotUseInternalRegistry(oc.AsAdmin()) // Skip test if cannot use internal registry
 
 		var (
@@ -682,7 +682,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 
 	g.It("[PolarionID:88801][OTP][Skipped:Disconnected] ExternalRegistry OCB Verify new nodes boot directly with OCL image without unnecessary reboots [Disruptive]", g.Label("Exclude: excluded until OCPBUGS-99751 is fixed"), func() {
 		SkipIfCompactOrSNO(oc.AsAdmin())              // This test requires scaling, which doesn't make sense in SNO or Compact
-		skipTestIfWorkersCannotBeScaled(oc.AsAdmin()) // Skip test if worker node cannot be scaled
+		SkipTestIfWorkersCannotBeScaled(oc.AsAdmin()) // Skip test if worker node cannot be scaled
 
 		var (
 			mcp      = GetCompactCompatiblePool(oc.AsAdmin())
@@ -936,35 +936,35 @@ func ValidateNewNodesBootDirectlyWithOCLImage(oc *exutil.CLI, mosc *MachineOSCon
 	logger.Infof("OCL image: %s\n", oclImage)
 
 	isInternalRegistry := OrFail[bool](mosc.IsUsingInternalRegistry())
+	initialNodeCount := len(mcp.GetNodesOrFail())
 
-	exutil.By("Check able to scale the node from existing Machineset")
-	msl, err := NewMachineSetList(oc.AsAdmin(), MachineAPINamespace).GetAll()
-	o.Expect(err).NotTo(o.HaveOccurred(), "Get machinesets failed")
-	o.Expect(msl).ShouldNot(o.BeEmpty(), "Machineset list is empty")
-	existingMS := msl[0]
+	exutil.By("Check able to scale the node from existing ManagedMachineResource")
+	existingMS := OrFail[ManagedMachineResource](GetValidManagedMachineResource(oc.AsAdmin()))
 
 	o.Expect(existingMS.AddToScale(1)).NotTo(o.HaveOccurred())
 
-	defer func() {
+	defer SafeCleanup(func() {
 		exutil.By("Scale down the node from existing Machineset")
-		existingMS.AddToScale(-1)
-		mcp.waitForComplete()
-	}()
+		o.Expect(existingMS.AddToScale(-1)).NotTo(o.HaveOccurred(),
+			"Error scaling down MachineSet %s", existingMS.GetName())
+		o.Expect(mcp.WaitForPoolToBeSettled(initialNodeCount)).To(o.Succeed(),
+			"MCP counts did not settle after scale-down.\n%s", mcp.PrettyString())
+	})
 
 	exutil.By("Create duplicate machineset and scale new node")
-	machineset := OrFail[*MachineSet](GetScalableMachineSet(oc.AsAdmin()))
+	machineset := existingMS
 	duplicateMSName := machineset.GetName() + "-ocl"
 	duplicateMS, err := machineset.Duplicate(duplicateMSName)
 	o.Expect(err).NotTo(o.HaveOccurred())
 
-	defer func() {
+	defer SafeCleanup(func() {
 		if duplicateMS.Exists() {
 			logger.Infof("Deleting duplicate machineset %s and scale down the node", duplicateMS.GetName())
 			o.Expect(duplicateMS.ScaleTo(0)).To(o.Succeed())
 			o.Expect(duplicateMS.WaitUntilReady("10m")).To(o.Succeed())
 			o.Expect(duplicateMS.Delete()).To(o.Succeed())
 		}
-	}()
+	})
 	o.Expect(duplicateMS.ScaleTo(1)).To(o.Succeed())
 
 	exutil.By("Wait for both existing new node added and for duplicate new node added to get ready")
@@ -973,6 +973,9 @@ func ValidateNewNodesBootDirectlyWithOCLImage(oc *exutil.CLI, mosc *MachineOSCon
 		gm.Expect(existingMS.GetIsReady()).To(o.BeTrue(), "MachineSet %s is not ready", existingMS.GetName())
 		gm.Expect(duplicateMS.GetIsReady()).To(o.BeTrue(), "MachineSet %s is not ready", duplicateMS.GetName())
 	}, "30m", "2m").Should(o.Succeed(), "MachineSets are not ready")
+
+	o.Expect(mcp.WaitForPoolToBeSettled(initialNodeCount+2)).To(o.Succeed(),
+		"MCP counts did not settle after scale-up.\n%s", mcp.PrettyString())
 
 	if isInternalRegistry {
 		logger.Infof("Internal registry detected, waiting for MCP to complete (requires 2 reboots)")
