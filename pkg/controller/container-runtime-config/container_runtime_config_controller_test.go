@@ -96,9 +96,7 @@ func newFixture(t *testing.T) *fixture {
 	f.t = t
 	f.objects = []runtime.Object{}
 	f.fgHandler = ctrlcommon.NewFeatureGatesHardcodedHandler(
-		[]apicfgv1.FeatureGateName{
-			features.FeatureGateCRIOCredentialProviderConfig,
-		},
+		[]apicfgv1.FeatureGateName{},
 		[]apicfgv1.FeatureGateName{},
 	)
 	return f
