@@ -60,6 +60,11 @@ const (
 	mcsTLSKeyRefresh = mcsCARefresh
 	iriTLSKeyExpiry  = mcsCAExpiry
 	workQueueKey     = "key"
+
+	// iriCertificateName is the well-known PKI registry name of the IRI serving
+	// certificate (internal-release-image-tls). It is matched exactly against
+	// namedCertificates entries in the cluster PKI resource.
+	iriCertificateName = "openshift.io/machine-config.internal-release-image-server"
 )
 
 type CertRotationController struct {
@@ -78,6 +83,11 @@ type CertRotationController struct {
 
 	hostnamesRotation *DynamicServingRotation
 	hostnamesQueue    workqueue.TypedRateLimitingInterface[string]
+
+	// pkiConfigProvider is non-nil only when ConfigurablePKI is enabled; it
+	// supplies the cluster PKI configuration that drives key generation for
+	// internally-generated certificates, including the IRI serving certificate.
+	pkiConfigProvider pki.ConfigProvider
 
 	certRotators []factory.Controller
 
@@ -131,6 +141,7 @@ func New(
 		cachesToSync:        cachesToSync,
 
 		hostnamesRotation: &DynamicServingRotation{hostnamesChanged: make(chan struct{}, 10)},
+		pkiConfigProvider: pkiConfigProvider,
 		hostnamesQueue: workqueue.NewTypedRateLimitingQueueWithConfig(
 			workqueue.DefaultTypedControllerRateLimiter[string](),
 			workqueue.TypedRateLimitingQueueConfig[string]{Name: "Hostnames"}),
@@ -538,7 +549,28 @@ func (c *CertRotationController) reconcileIRICertificate() {
 		return
 	}
 
-	certPEM, keyPEM, err := c.generateIRICert(ca, hostnames)
+	// Resolve the key generator from the cluster PKI configuration only when a
+	// rotation is actually needed, so no-op reconciles do not surface errors
+	// from a missing or invalid PKI resource. A missing resource is an error,
+	// never a signal to fall back to defaults (the provider's contract).
+	var keyGen crypto.KeyPairGenerator
+	if c.pkiConfigProvider != nil {
+		spec, err := c.pkiConfigProvider.Config()
+		if err != nil {
+			klog.Errorf("Cannot read cluster PKI configuration for IRI certificate: %v", err)
+			c.recorder.Warningf("IRICertRotationPKIConfigReadFailed", "cannot read cluster PKI configuration: %v", err)
+			return
+		}
+		cfg, err := pki.ResolveCertificateConfig(spec.Certificates, pki.CertificateTypeServer, iriCertificateName)
+		if err != nil {
+			klog.Errorf("Cannot resolve PKI configuration for IRI certificate %q: %v", iriCertificateName, err)
+			c.recorder.Warningf("IRICertRotationPKIConfigResolveFailed", "cannot resolve PKI configuration for IRI certificate %q: %v", iriCertificateName, err)
+			return
+		}
+		keyGen = cfg.Key
+	}
+
+	certPEM, keyPEM, err := c.generateIRICert(ca, hostnames, keyGen)
 	if err != nil {
 		klog.Errorf("Cannot generate IRI TLS certificate: %v", err)
 		return
@@ -605,8 +637,21 @@ func (c *CertRotationController) getIRIHostnames() ([]string, error) {
 }
 
 // generateIRICert generates a new IRI TLS certificate signed by the given CA.
-func (c *CertRotationController) generateIRICert(ca *crypto.CA, hostnames []string) (certPEM, keyPEM []byte, err error) {
-	certConfig, err := ca.MakeServerCert(sets.New(hostnames...), iriTLSKeyExpiry)
+// When keyGen is non-nil (ConfigurablePKI enabled), the leaf key is generated
+// per the cluster PKI configuration via the PKI-aware constructor, which
+// derives the signature algorithm from the CA signer key. Otherwise the legacy
+// RSA path is used; its template hardcodes SHA256WithRSA, so the signature
+// algorithm is cleared to keep the legacy path working under a non-RSA CA.
+func (c *CertRotationController) generateIRICert(ca *crypto.CA, hostnames []string, keyGen crypto.KeyPairGenerator) (certPEM, keyPEM []byte, err error) {
+	var certConfig *crypto.TLSCertificateConfig
+	if keyGen != nil {
+		certConfig, err = ca.NewServerCertificate(sets.New(hostnames...), keyGen, crypto.WithLifetime(iriTLSKeyExpiry))
+	} else {
+		certConfig, err = ca.MakeServerCert(sets.New(hostnames...), iriTLSKeyExpiry, func(template *x509.Certificate) error {
+			template.SignatureAlgorithm = 0
+			return nil
+		})
+	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("cannot generate IRI TLS certificate: %w", err)
 	}
@@ -666,7 +711,7 @@ func (c *CertRotationController) isIRICertValid(iriSecret *corev1.Secret, ca *cr
 
 	// Verify the cert SANs exactly match the expected hostname set; any drift
 	// (missing or extra SANs) means the cert must be rotated.
-	// MakeServerCert adds all hostnames to DNSNames and also adds IP strings to
+	// The certificate constructors add all hostnames to DNSNames and also add IP strings to
 	// IPAddresses, so compare a unified set of all SAN strings.
 	certSANs := sets.New(iriCert.DNSNames...)
 	for _, ip := range iriCert.IPAddresses {

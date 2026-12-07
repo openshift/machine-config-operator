@@ -2,8 +2,12 @@ package certrotationcontroller
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net"
 	"testing"
@@ -18,6 +22,7 @@ import (
 	"github.com/openshift/library-go/pkg/controller/factory"
 	"github.com/openshift/library-go/pkg/crypto"
 	"github.com/openshift/library-go/pkg/operator/certrotation"
+	"github.com/openshift/library-go/pkg/pki"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/sets"
@@ -689,4 +694,222 @@ func (f *fixture) syncListers(t *testing.T) {
 	require.NoError(t, err)
 	f.k8sI.Core().V1().Secrets().Informer().GetIndexer().Add(tlsSecret)
 
+}
+
+// erroringConfigProvider simulates a cluster PKI provider that cannot return
+// a configuration, for example when the PKI resource is missing.
+type erroringConfigProvider struct {
+	err error
+}
+
+func (p erroringConfigProvider) Config() (configv1alpha1.PKISpec, error) {
+	return configv1alpha1.PKISpec{}, p.err
+}
+
+func ecdsaKeyConfig(curve configv1alpha1.PKIECDSACurve) configv1alpha1.PKIKeyConfig {
+	return configv1alpha1.PKIKeyConfig{
+		Algorithm: configv1alpha1.PKIKeyAlgorithmECDSA,
+		ECDSA:     configv1alpha1.PKIECDSAKeyConfig{Curve: curve},
+	}
+}
+
+func TestGenerateIRICert(t *testing.T) {
+	hostnames := []string{"api-int.example.com", "localhost", "127.0.0.1", "::1"}
+
+	newCA := func(t *testing.T, keyGen crypto.KeyPairGenerator) *crypto.CA {
+		t.Helper()
+		caConfig, err := crypto.NewSigningCertificate("test-ca", keyGen, crypto.WithLifetime(24*time.Hour))
+		require.NoError(t, err)
+		certPEM, keyPEM, err := caConfig.GetPEMBytes()
+		require.NoError(t, err)
+		ca, err := crypto.GetCAFromBytes(certPEM, keyPEM)
+		require.NoError(t, err)
+		return ca
+	}
+
+	rsaKeyGen, err := crypto.NewRSAKeyPairGenerator(2048)
+	require.NoError(t, err)
+	rsaCA := newCA(t, rsaKeyGen)
+	ecdsaCAKeyGen, err := crypto.NewECDSAKeyPairGenerator(crypto.P384)
+	require.NoError(t, err)
+	ecdsaCA := newCA(t, ecdsaCAKeyGen)
+
+	p256KeyGen, err := crypto.NewECDSAKeyPairGenerator(crypto.P256)
+	require.NoError(t, err)
+
+	testCases := []struct {
+		name                string
+		ca                  *crypto.CA
+		keyGen              crypto.KeyPairGenerator
+		expectedLeafKeyType string
+	}{
+		{
+			name:                "RSA CA with nil key generator keeps legacy RSA leaf",
+			ca:                  rsaCA,
+			keyGen:              nil,
+			expectedLeafKeyType: "*rsa.PublicKey",
+		},
+		{
+			name:                "ECDSA CA with nil key generator falls back to legacy RSA leaf",
+			ca:                  ecdsaCA,
+			keyGen:              nil,
+			expectedLeafKeyType: "*rsa.PublicKey",
+		},
+		{
+			name:                "ECDSA CA with PKI key generator produces ECDSA leaf",
+			ca:                  ecdsaCA,
+			keyGen:              p256KeyGen,
+			expectedLeafKeyType: "*ecdsa.PublicKey",
+		},
+		{
+			name:                "RSA CA with PKI key generator produces ECDSA leaf",
+			ca:                  rsaCA,
+			keyGen:              p256KeyGen,
+			expectedLeafKeyType: "*ecdsa.PublicKey",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := &CertRotationController{}
+			certPEM, keyPEM, err := ctrl.generateIRICert(tc.ca, hostnames, tc.keyGen)
+			require.NoError(t, err)
+
+			// Cert and key must form a valid pair
+			_, err = tls.X509KeyPair(certPEM, keyPEM)
+			require.NoError(t, err)
+
+			block, _ := pem.Decode(certPEM)
+			require.NotNil(t, block, "should be able to decode IRI PEM certificate")
+			leaf, err := x509.ParseCertificate(block.Bytes)
+			require.NoError(t, err)
+
+			require.Equal(t, tc.expectedLeafKeyType, fmt.Sprintf("%T", leaf.PublicKey),
+				"leaf key type should match the expected type")
+			require.NoError(t, leaf.CheckSignatureFrom(tc.ca.Config.Certs[0]),
+				"leaf certificate should verify under the CA")
+		})
+	}
+}
+
+func TestReconcileIRICertificateWithPKIConfig(t *testing.T) {
+	defaultSpec := configv1alpha1.PKISpec{
+		Certificates: configv1alpha1.PKICertificatePolicy{
+			Defaults: configv1alpha1.PKIDefaultCertificateConfig{
+				Key: ecdsaKeyConfig(configv1alpha1.PKIECDSACurveP256),
+			},
+		},
+	}
+	namedOverrideSpec := configv1alpha1.PKISpec{
+		Certificates: configv1alpha1.PKICertificatePolicy{
+			Defaults: configv1alpha1.PKIDefaultCertificateConfig{
+				Key: ecdsaKeyConfig(configv1alpha1.PKIECDSACurveP256),
+			},
+			NamedCertificates: []configv1alpha1.PKINamedCertificateConfig{
+				{
+					Name: iriCertificateName,
+					PKICertificateConfig: configv1alpha1.PKICertificateConfig{
+						Key: ecdsaKeyConfig(configv1alpha1.PKIECDSACurveP384),
+					},
+				},
+			},
+		},
+	}
+
+	testCases := []struct {
+		name                string
+		provider            pki.ConfigProvider
+		expectedLeafKeyType string
+		expectedCurve       elliptic.Curve
+		expectUnchanged     bool
+	}{
+		{
+			name:                "ECDSA CA with default PKI config issues ECDSA leaf",
+			provider:            pki.NewStaticConfigProvider(defaultSpec),
+			expectedLeafKeyType: "*ecdsa.PublicKey",
+			expectedCurve:       elliptic.P256(),
+		},
+		{
+			name:                "named override for IRI certificate wins over defaults",
+			provider:            pki.NewStaticConfigProvider(namedOverrideSpec),
+			expectedLeafKeyType: "*ecdsa.PublicKey",
+			expectedCurve:       elliptic.P384(),
+		},
+		{
+			name:            "failing provider leaves the secret untouched",
+			provider:        erroringConfigProvider{err: errors.New("PKI resource not found")},
+			expectUnchanged: true,
+		},
+		{
+			name:                "nil provider falls back to the legacy RSA path",
+			provider:            nil,
+			expectedLeafKeyType: "*rsa.PublicKey",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			f := newFixture(t)
+			f.objects = append(f.objects, getGoodMAOSecret("test-user-data"))
+			f.machineObjects = append(f.machineObjects, getMachineSet("test-machine"))
+			f.mcfgObjects = append(f.mcfgObjects, getIRIClusterResource())
+			f.controller = f.newController()
+			f.runController()
+
+			// Replace the MCS CA with an ECDSA one, as the rotator would
+			// produce under PKI configuration.
+			ecdsaCAKeyGen, err := crypto.NewECDSAKeyPairGenerator(crypto.P384)
+			require.NoError(t, err)
+			caConfig, err := crypto.NewSigningCertificate("test-ecdsa-ca",
+				ecdsaCAKeyGen, crypto.WithLifetime(24*time.Hour))
+			require.NoError(t, err)
+			caCertPEM, caKeyPEM, err := caConfig.GetPEMBytes()
+			require.NoError(t, err)
+			caSecret, err := f.kubeClient.CoreV1().Secrets(ctrlcommon.MCONamespace).Get(context.TODO(), ctrlcommon.MachineConfigServerCAName, metav1.GetOptions{})
+			require.NoError(t, err)
+			updatedCA := caSecret.DeepCopy()
+			updatedCA.Data[corev1.TLSCertKey] = caCertPEM
+			updatedCA.Data[corev1.TLSPrivateKeyKey] = caKeyPEM
+			_, err = f.kubeClient.CoreV1().Secrets(ctrlcommon.MCONamespace).Update(context.TODO(), updatedCA, metav1.UpdateOptions{})
+			require.NoError(t, err)
+
+			f.createIRISecret(t)
+			iriSecret, err := f.kubeClient.CoreV1().Secrets(ctrlcommon.MCONamespace).Get(context.TODO(), ctrlcommon.InternalReleaseImageTLSSecretName, metav1.GetOptions{})
+			require.NoError(t, err)
+			originalResourceVersion := iriSecret.ResourceVersion
+
+			f.controller.pkiConfigProvider = tc.provider
+			f.controller.reconcileIRICertificate()
+
+			iriSecret, err = f.kubeClient.CoreV1().Secrets(ctrlcommon.MCONamespace).Get(context.TODO(), ctrlcommon.InternalReleaseImageTLSSecretName, metav1.GetOptions{})
+			require.NoError(t, err)
+
+			if tc.expectUnchanged {
+				require.Equal(t, originalResourceVersion, iriSecret.ResourceVersion,
+					"IRI secret should not have been updated when the provider fails")
+				require.Empty(t, iriSecret.Data[corev1.TLSCertKey],
+					"IRI certificate data should be untouched when the provider fails")
+				return
+			}
+
+			block, _ := pem.Decode(iriSecret.Data[corev1.TLSCertKey])
+			require.NotNil(t, block, "should be able to decode IRI PEM certificate")
+			leaf, err := x509.ParseCertificate(block.Bytes)
+			require.NoError(t, err)
+
+			require.Equal(t, tc.expectedLeafKeyType, fmt.Sprintf("%T", leaf.PublicKey),
+				"leaf key type should match the expected type")
+			if tc.expectedCurve != nil {
+				ecdsaKey, ok := leaf.PublicKey.(*ecdsa.PublicKey)
+				require.True(t, ok, "leaf public key should be ECDSA")
+				require.Equal(t, tc.expectedCurve, ecdsaKey.Curve, "leaf curve should match the resolved override")
+			}
+			require.NoError(t, leaf.CheckSignatureFrom(caConfig.Certs[0]),
+				"leaf certificate should verify under the ECDSA CA")
+		})
+	}
 }
