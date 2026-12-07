@@ -24,10 +24,13 @@ import (
 	"github.com/openshift/library-go/pkg/operator/certrotation"
 	"github.com/openshift/library-go/pkg/pki"
 	corev1 "k8s.io/api/core/v1"
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/sets"
+	"k8s.io/apimachinery/pkg/util/wait"
 
 	"k8s.io/apimachinery/pkg/runtime"
+	fakedynamic "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
 
 	kubeinformers "k8s.io/client-go/informers"
@@ -50,6 +53,7 @@ type fixture struct {
 	kubeClient    *fake.Clientset
 	configClient  *fakeconfigv1client.Clientset
 	machineClient *fakemachineclientset.Clientset
+	dynamicClient *fakedynamic.FakeDynamicClient
 	mcfgClient    *fakemcfgclientset.Clientset
 	aroClient     *fakearoclientset.Clientset
 
@@ -61,12 +65,15 @@ type fixture struct {
 	objects        []runtime.Object
 	configObjects  []runtime.Object
 	machineObjects []runtime.Object
+	capiObjects    []runtime.Object
 	mcfgObjects    []runtime.Object
 	aroObjects     []runtime.Object
 	k8sI           kubeinformers.SharedInformerFactory
 	infraInformer  configinformers.SharedInformerFactory
 
 	controller *CertRotationController
+	// skipMachineManagementProbe leaves adding the MCS cert rotator to Run()
+	skipMachineManagementProbe bool
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -75,6 +82,7 @@ func newFixture(t *testing.T) *fixture {
 	f.objects = []runtime.Object{}
 	f.configObjects = []runtime.Object{}
 	f.machineObjects = []runtime.Object{}
+	f.capiObjects = []runtime.Object{}
 	f.mcfgObjects = []runtime.Object{}
 	f.aroObjects = []runtime.Object{}
 	return f
@@ -103,34 +111,39 @@ func (f *fixture) newController() *CertRotationController {
 	f.kubeClient = fake.NewSimpleClientset(f.objects...)
 	f.configClient = fakeconfigv1client.NewSimpleClientset(f.configObjects...)
 	f.machineClient = fakemachineclientset.NewSimpleClientset(f.machineObjects...)
+	f.dynamicClient = newFakeDynamicClient(f.capiObjects...)
 	f.mcfgClient = fakemcfgclientset.NewSimpleClientset(f.mcfgObjects...)
 	f.aroClient = fakearoclientset.NewSimpleClientset(f.aroObjects...)
 	f.k8sI = kubeinformers.NewSharedInformerFactory(f.kubeClient, noResyncPeriodFunc())
 	f.infraInformer = configinformers.NewSharedInformerFactory(f.configClient, noResyncPeriodFunc())
 
 	for _, secret := range f.maoSecretLister {
-		f.k8sI.Core().V1().Secrets().Informer().GetIndexer().Add(secret)
+		require.NoError(f.t, f.k8sI.Core().V1().Secrets().Informer().GetIndexer().Add(secret))
 	}
 
 	for _, secret := range f.mcoSecretLister {
-		f.k8sI.Core().V1().Secrets().Informer().GetIndexer().Add(secret)
+		require.NoError(f.t, f.k8sI.Core().V1().Secrets().Informer().GetIndexer().Add(secret))
 	}
 
 	for _, configMap := range f.mcoConfigMapLister {
-		f.k8sI.Core().V1().ConfigMaps().Informer().GetIndexer().Add(configMap)
+		require.NoError(f.t, f.k8sI.Core().V1().ConfigMaps().Informer().GetIndexer().Add(configMap))
 	}
 
 	for _, infra := range f.configObjects {
-		f.infraInformer.Config().V1().Infrastructures().Informer().GetIndexer().Add(infra)
+		require.NoError(f.t, f.infraInformer.Config().V1().Infrastructures().Informer().GetIndexer().Add(infra))
 		f.infraLister = append(f.infraLister, infra.(*configv1.Infrastructure))
 	}
 
 	fgHandler := ctrlcommon.NewFeatureGatesHardcodedHandler(nil, nil)
-	c, err := New(f.kubeClient, f.configClient, f.machineClient, f.aroClient, f.k8sI.Core().V1().Secrets(), f.k8sI.Core().V1().Secrets(), f.k8sI.Core().V1().ConfigMaps(), f.infraInformer.Config().V1().Infrastructures(), nil, fgHandler, f.mcfgClient)
+	c, err := New(f.kubeClient, f.configClient, f.machineClient, f.dynamicClient, f.aroClient, f.k8sI.Core().V1().Secrets(), f.k8sI.Core().V1().Secrets(), f.k8sI.Core().V1().ConfigMaps(), f.infraInformer.Config().V1().Infrastructures(), nil, fgHandler, f.mcfgClient)
 	require.NoError(f.t, err)
 
-	c.StartInformers()
-	require.NoError(f.t, err)
+	require.NoError(f.t, c.StartInformers())
+
+	// Like Run(), only add the MCS cert rotator if the cluster has MachineSets
+	if !f.skipMachineManagementProbe && c.probeMachineManagement(context.TODO()) {
+		c.addMCSCertRotator()
+	}
 
 	return c
 }
@@ -232,7 +245,7 @@ func TestInfraUpdateTriggersCertResync(t *testing.T) {
 	require.NoError(t, err)
 
 	// Update the informer with the new Infrastructure object
-	f.infraInformer.Config().V1().Infrastructures().Informer().GetIndexer().Update(infraObj)
+	require.NoError(t, f.infraInformer.Config().V1().Infrastructures().Informer().GetIndexer().Update(infraObj))
 
 	// Trigger the sync after Infrastructure update
 	f.syncListers(t)
@@ -276,6 +289,7 @@ func TestMCSCARotation(t *testing.T) {
 		name                      string
 		forceRotation             bool
 		machineObjects            []runtime.Object
+		capiObjects               []runtime.Object
 		maoSecrets                []runtime.Object
 		aroObjects                []runtime.Object
 		expectedSecretUpdateCount int
@@ -310,6 +324,27 @@ func TestMCSCARotation(t *testing.T) {
 			expectedSecretUpdateCount: 0,
 		},
 		{
+			name:                      "cluster-api MachineSets only, creation and no rotation expected",
+			maoSecrets:                []runtime.Object{getGoodMAOSecret("test-user-data")},
+			capiObjects:               []runtime.Object{getCAPIMachineSet("test-machine")},
+			forceRotation:             false,
+			expectedSecretUpdateCount: 1,
+		},
+		{
+			name:                      "cluster-api MachineSets only, creation and rotation expected",
+			maoSecrets:                []runtime.Object{getGoodMAOSecret("test-user-data")},
+			capiObjects:               []runtime.Object{getCAPIMachineSet("test-machine")},
+			forceRotation:             true,
+			expectedSecretUpdateCount: 2,
+		},
+		{
+			name:                      "cluster-api MachineDeployments only, creation and rotation expected",
+			maoSecrets:                []runtime.Object{getGoodMAOSecret("test-user-data")},
+			capiObjects:               []runtime.Object{getCAPIMachineDeployment("test-machine")},
+			forceRotation:             true,
+			expectedSecretUpdateCount: 2,
+		},
+		{
 			name:                      "ARO cluster with APIIntIP, creation and no rotation expected",
 			maoSecrets:                []runtime.Object{getGoodMAOSecret("test-user-data")},
 			machineObjects:            []runtime.Object{getMachineSet("test-machine")},
@@ -325,6 +360,7 @@ func TestMCSCARotation(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			f.machineObjects = append(f.machineObjects, test.machineObjects...)
+			f.capiObjects = append(f.capiObjects, test.capiObjects...)
 			f.aroObjects = append(f.aroObjects, test.aroObjects...)
 			f.objects = append(f.objects, test.maoSecrets...)
 			for _, obj := range test.maoSecrets {
@@ -345,8 +381,8 @@ func TestMCSCARotation(t *testing.T) {
 				require.NoError(t, err)
 			}
 
-			// No need to sync listers if there are no machine-api objects
-			if len(f.machineObjects) > 0 {
+			// No need to sync listers if the MCS cert rotator did not run
+			if len(f.controller.certRotators) > 0 {
 				f.syncListers(t)
 			}
 			f.runController()
@@ -361,6 +397,248 @@ func TestMCSCARotation(t *testing.T) {
 
 		})
 	}
+}
+
+// waitForCAPIListCall blocks until the controller has checked for Cluster API resources at least
+// once since the dynamic client actions were last cleared.
+func (f *fixture) waitForCAPIListCall(t *testing.T) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		for _, action := range f.dynamicClient.Actions() {
+			if action.GetVerb() == "list" {
+				return true
+			}
+		}
+		return false
+	}, wait.ForeverTestTimeout, 10*time.Millisecond, "the controller should check for Cluster API resources")
+}
+
+func (f *fixture) createCAPIMachineSet(t *testing.T, name string) {
+	t.Helper()
+	_, err := f.dynamicClient.Resource(capiMachineSetGVR).Namespace(ctrlcommon.ClusterAPINamespace).Create(context.TODO(), getCAPIMachineSet(name), metav1.CreateOptions{})
+	require.NoError(t, err)
+}
+
+// newControllerWithoutMachineSets returns a controller for a cluster that has no MachineSets yet
+// and that re-checks for them quickly.
+func newControllerWithoutMachineSets(t *testing.T) *fixture {
+	t.Helper()
+	f := newFixture(t)
+	f.objects = append(f.objects, getGoodMAOSecret("test-user-data"))
+	f.maoSecretLister = append(f.maoSecretLister, getGoodMAOSecret("test-user-data"))
+	f.controller = f.newController()
+	f.controller.machineManagementCheckInterval = 10 * time.Millisecond
+	require.Empty(t, f.controller.certRotators, "no MachineSets exist yet, so the MCS cert rotator should not be added")
+	// Forget the check done when creating the controller so that waitForCAPIListCall only sees later checks
+	f.dynamicClient.ClearActions()
+	return f
+}
+
+func TestWaitForMachineManagementProbeDeadline(t *testing.T) {
+	t.Parallel()
+	f := newControllerWithoutMachineSets(t)
+	f.createCAPIMachineSet(t, "test-machine")
+	stallingClient := newStallingDynamicClient(f.dynamicClient)
+	f.controller.dynamicClient = stallingClient
+	f.controller.machineManagementListTimeout = 50 * time.Millisecond
+
+	// A check that gets no response times out on its own, so the next check finds the MachineSet
+	// instead of waiting being blocked
+	ctx, cancel := context.WithTimeout(context.Background(), wait.ForeverTestTimeout)
+	defer cancel()
+	require.True(t, f.controller.waitForMachineManagement(ctx))
+	require.True(t, (<-stallingClient.stalled).hadDeadline, "each list should have its own deadline")
+	require.NoError(t, ctx.Err(), "the stalled check should not have used up the whole context")
+}
+
+func TestProbeMachineManagementListDeadlines(t *testing.T) {
+	newStallingController := func(t *testing.T, listTimeout time.Duration) (*fixture, *stallingDynamicClient) {
+		t.Helper()
+		f := newFixture(t)
+		f.capiObjects = append(f.capiObjects, getCAPIMachineDeployment("test-machine"))
+		f.skipMachineManagementProbe = true
+		f.controller = f.newController()
+		stallingClient := newStallingDynamicClient(f.dynamicClient)
+		f.controller.dynamicClient = stallingClient
+		f.controller.machineManagementListTimeout = listTimeout
+		return f, stallingClient
+	}
+
+	t.Run("stalled MachineSet list does not starve the MachineDeployment list", func(t *testing.T) {
+		t.Parallel()
+		f, stallingClient := newStallingController(t, 50*time.Millisecond)
+
+		ctx, cancel := context.WithTimeout(context.Background(), wait.ForeverTestTimeout)
+		defer cancel()
+		require.True(t, f.controller.probeMachineManagement(ctx), "the MachineDeployment should be found")
+		stalled := <-stallingClient.stalled
+		require.Equal(t, "machinesets", stalled.resource)
+		require.True(t, stalled.hadDeadline, "the MachineSet list should have its own deadline")
+		require.NoError(t, ctx.Err(), "the stalled list should not have used up the whole context")
+	})
+
+	t.Run("cancelling the Run context ends a stalled check", func(t *testing.T) {
+		t.Parallel()
+		f, stallingClient := newStallingController(t, time.Hour)
+
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		defer cancel()
+		probeDone := make(chan bool, 1)
+		go func() { probeDone <- f.controller.probeMachineManagement(ctx) }()
+		select {
+		case found := <-probeDone:
+			require.False(t, found, "lists after the cancellation should fail")
+		case <-time.After(wait.ForeverTestTimeout):
+			t.Fatal("the check did not end when its context was cancelled")
+		}
+		require.Equal(t, "machinesets", (<-stallingClient.stalled).resource)
+	})
+}
+
+func TestWaitForMachineManagement(t *testing.T) {
+	t.Run("returns true once Cluster API MachineSets are created", func(t *testing.T) {
+		t.Parallel()
+		f := newControllerWithoutMachineSets(t)
+
+		ctx, cancel := context.WithTimeout(context.Background(), wait.ForeverTestTimeout)
+		defer cancel()
+		found := make(chan bool, 1)
+		go func() { found <- f.controller.waitForMachineManagement(ctx) }()
+
+		// Only create the MachineSet after a check has found none, as when the CAPI MachineSets
+		// are created after the controller started
+		f.waitForCAPIListCall(t)
+		f.createCAPIMachineSet(t, "test-machine")
+
+		require.True(t, <-found)
+	})
+
+	t.Run("returns false if the context is cancelled before MachineSets appear", func(t *testing.T) {
+		t.Parallel()
+		f := newControllerWithoutMachineSets(t)
+
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		defer cancel()
+		require.False(t, f.controller.waitForMachineManagement(ctx))
+	})
+}
+
+func TestRunWaitsForMachineSets(t *testing.T) {
+	t.Run("MCS cert rotator starts right away when MachineSets exist at startup", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		f.objects = append(f.objects, getGoodMAOSecret("test-user-data"))
+		f.maoSecretLister = append(f.maoSecretLister, getGoodMAOSecret("test-user-data"))
+		f.machineObjects = append(f.machineObjects, getMachineSet("test-machine"))
+		f.skipMachineManagementProbe = true
+		f.controller = f.newController()
+		require.Empty(t, f.controller.certRotators, "Run() should add the MCS cert rotator")
+		// Only the immediate check can find the MachineSets before the test times out
+		f.controller.machineManagementCheckInterval = time.Hour
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		f.k8sI.Start(ctx.Done())
+		f.infraInformer.Start(ctx.Done())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			f.controller.Run(ctx, 1)
+		}()
+
+		require.Eventually(t, func() bool {
+			_, err := f.kubeClient.CoreV1().Secrets(ctrlcommon.MCONamespace).Get(context.TODO(), ctrlcommon.MachineConfigServerTLSSecretName, metav1.GetOptions{})
+			return err == nil
+		}, wait.ForeverTestTimeout, 10*time.Millisecond, "the MCS cert rotator should create the MCS TLS secret")
+
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(wait.ForeverTestTimeout):
+			t.Fatal("Run did not return after the context was cancelled")
+		}
+		require.True(t, f.controller.mcsCertRotatorAdded)
+	})
+
+	t.Run("returns without checking anything when cancelled before the caches sync", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		f.machineObjects = append(f.machineObjects, getMachineSet("test-machine"))
+		f.skipMachineManagementProbe = true
+		f.controller = f.newController()
+
+		// The informers are not started, so the caches can only stop waiting through cancellation
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		f.controller.Run(ctx, 1)
+
+		require.False(t, f.controller.mcsCertRotatorAdded)
+		require.Empty(t, f.machineClient.Actions(), "MachineSets should not be checked")
+		for _, action := range f.kubeClient.Actions() {
+			require.NotEqual(t, "secrets", action.GetResource().Resource, "preflight checks should not run, got %s %s", action.GetVerb(), action.GetResource().Resource)
+		}
+	})
+
+	t.Run("MCS cert rotator starts once Cluster API MachineSets are created", func(t *testing.T) {
+		t.Parallel()
+		f := newControllerWithoutMachineSets(t)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		f.k8sI.Start(ctx.Done())
+		f.infraInformer.Start(ctx.Done())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			f.controller.Run(ctx, 1)
+		}()
+
+		// Run should keep waiting for MachineSets instead of returning, without rotating anything
+		f.waitForCAPIListCall(t)
+		_, err := f.kubeClient.CoreV1().Secrets(ctrlcommon.MCONamespace).Get(context.TODO(), ctrlcommon.MachineConfigServerCAName, metav1.GetOptions{})
+		require.True(t, k8serrors.IsNotFound(err), "the MCS CA should not be managed before MachineSets exist, got: %v", err)
+
+		f.createCAPIMachineSet(t, "test-machine")
+
+		require.Eventually(t, func() bool {
+			_, err := f.kubeClient.CoreV1().Secrets(ctrlcommon.MCONamespace).Get(context.TODO(), ctrlcommon.MachineConfigServerTLSSecretName, metav1.GetOptions{})
+			return err == nil
+		}, wait.ForeverTestTimeout, 10*time.Millisecond, "the MCS cert rotator should create the MCS TLS secret")
+
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(wait.ForeverTestTimeout):
+			t.Fatal("Run did not return after the context was cancelled")
+		}
+		require.True(t, f.controller.mcsCertRotatorAdded)
+		require.Len(t, f.controller.certRotators, 1)
+	})
+
+	t.Run("returns when cancelled while waiting for MachineSets", func(t *testing.T) {
+		t.Parallel()
+		f := newControllerWithoutMachineSets(t)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		f.k8sI.Start(ctx.Done())
+		f.infraInformer.Start(ctx.Done())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			f.controller.Run(ctx, 1)
+		}()
+
+		f.waitForCAPIListCall(t)
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(wait.ForeverTestTimeout):
+			t.Fatal("Run did not return after the context was cancelled")
+		}
+		require.False(t, f.controller.mcsCertRotatorAdded)
+		require.Empty(t, f.controller.certRotators)
+	})
 }
 
 func TestIRICertificateRotation(t *testing.T) {
@@ -492,9 +770,9 @@ func TestNewWithConfigurablePKI(t *testing.T) {
 			infraInformer := configinformers.NewSharedInformerFactory(configClient, noResyncPeriodFunc())
 
 			for _, obj := range tc.maoSecrets {
-				k8sI.Core().V1().Secrets().Informer().GetIndexer().Add(obj)
+				require.NoError(t, k8sI.Core().V1().Secrets().Informer().GetIndexer().Add(obj))
 			}
-			infraInformer.Config().V1().Infrastructures().Informer().GetIndexer().Add(infraObj)
+			require.NoError(t, infraInformer.Config().V1().Infrastructures().Informer().GetIndexer().Add(infraObj))
 
 			var enabledGates []configv1.FeatureGateName
 			if tc.enablePKI {
@@ -521,7 +799,7 @@ func TestNewWithConfigurablePKI(t *testing.T) {
 				configInformerFactory.Config().V1alpha1().PKIs().Informer().GetIndexer().Add(pkiObj)
 			}
 
-			c, err := New(kubeClient, configClient, machineClient, aroClient,
+			c, err := New(kubeClient, configClient, machineClient, newFakeDynamicClient(), aroClient,
 				k8sI.Core().V1().Secrets(), k8sI.Core().V1().Secrets(),
 				k8sI.Core().V1().ConfigMaps(), infraInformer.Config().V1().Infrastructures(),
 				configInformerFactory, fgHandler, mcfgClient)
@@ -537,6 +815,10 @@ func TestNewWithConfigurablePKI(t *testing.T) {
 
 			err = c.StartInformers()
 			require.NoError(t, err)
+
+			// Like Run(), add the MCS cert rotator once MachineSets are found
+			require.True(t, c.probeMachineManagement(context.TODO()))
+			c.addMCSCertRotator()
 
 			// Verify the controller can perform a cert sync
 			syncCtx := factory.NewSyncContext("test-sync", c.recorder)
@@ -684,16 +966,22 @@ func (f *fixture) verifyIRICertificate(t *testing.T) {
 func (f *fixture) syncListers(t *testing.T) {
 	signingSecret, err := f.kubeClient.CoreV1().Secrets(ctrlcommon.MCONamespace).Get(context.TODO(), ctrlcommon.MachineConfigServerCAName, metav1.GetOptions{})
 	require.NoError(t, err)
-	f.k8sI.Core().V1().Secrets().Informer().GetIndexer().Add(signingSecret)
+	require.NoError(t, f.k8sI.Core().V1().Secrets().Informer().GetIndexer().Add(signingSecret))
 
 	configMap, err := f.kubeClient.CoreV1().ConfigMaps(ctrlcommon.MCONamespace).Get(context.TODO(), ctrlcommon.MachineConfigServerCAName, metav1.GetOptions{})
 	require.NoError(t, err)
-	f.k8sI.Core().V1().ConfigMaps().Informer().GetIndexer().Add(configMap)
+	require.NoError(t, f.k8sI.Core().V1().ConfigMaps().Informer().GetIndexer().Add(configMap))
 
 	tlsSecret, err := f.kubeClient.CoreV1().Secrets(ctrlcommon.MCONamespace).Get(context.TODO(), ctrlcommon.MachineConfigServerTLSSecretName, metav1.GetOptions{})
 	require.NoError(t, err)
-	f.k8sI.Core().V1().Secrets().Informer().GetIndexer().Add(tlsSecret)
+	require.NoError(t, f.k8sI.Core().V1().Secrets().Informer().GetIndexer().Add(tlsSecret))
 
+	// Pick up the user-data secret updates made by the controller, as the informer would
+	userDataSecrets, err := f.kubeClient.CoreV1().Secrets(ctrlcommon.MachineAPINamespace).List(context.TODO(), metav1.ListOptions{})
+	require.NoError(t, err)
+	for i := range userDataSecrets.Items {
+		require.NoError(t, f.k8sI.Core().V1().Secrets().Informer().GetIndexer().Add(&userDataSecrets.Items[i]))
+	}
 }
 
 // erroringConfigProvider simulates a cluster PKI provider that cannot return
