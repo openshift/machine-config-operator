@@ -170,6 +170,7 @@ func runStartCmd(_ *cobra.Command, _ []string) {
 			ctrlctx.ClientBuilder.DynamicClientOrDie("cert-rotation-controller"),
 			ctrlctx.ClientBuilder.AROClientOrDie("cert-rotation-controller"),
 			ctrlctx.KubeMAOSharedInformer.Core().V1().Secrets(),
+			ctrlctx.KubeCAPISharedInformer.Core().V1().Secrets(),
 			ctrlctx.KubeNamespacedInformerFactory.Core().V1().Secrets(),
 			ctrlctx.KubeNamespacedInformerFactory.Core().V1().ConfigMaps(),
 			ctrlctx.ConfigInformerFactory.Config().V1().Infrastructures(),
@@ -189,6 +190,7 @@ func runStartCmd(_ *cobra.Command, _ []string) {
 		ctrlctx.ConfigInformerFactory.Start(ctrlctx.Stop)
 		ctrlctx.KubeNamespacedInformerFactory.Start(ctrlctx.Stop)
 		ctrlctx.KubeMAOSharedInformer.Start(ctrlctx.Stop)
+		ctrlctx.KubeCAPISharedInformer.Start(ctrlctx.Stop)
 		ctrlctx.OCLInformerFactory.Start(ctrlctx.Stop)
 		ctrlctx.MCOPodInformerFactory.Start(ctrlctx.Stop)
 

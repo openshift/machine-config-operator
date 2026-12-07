@@ -36,6 +36,44 @@ func getGoodMAOSecret(name string) *corev1.Secret {
 	}
 }
 
+// getGoodCAPISecret returns a Cluster API user-data secret, as synced by cluster-capi-operator from
+// the Machine API user-data secret of the same name.
+func getGoodCAPISecret(name string) *corev1.Secret {
+	maoSecret := getGoodMAOSecret(name)
+	return &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      name,
+			Namespace: ctrlcommon.ClusterAPINamespace,
+		},
+		Data: map[string][]byte{
+			ctrlcommon.CAPIUserDataKey:       maoSecret.Data[ctrlcommon.UserDataKey],
+			ctrlcommon.CAPIUserDataFormatKey: []byte(ctrlcommon.CAPIUserDataFormatIgnition),
+		},
+	}
+}
+
+// getManagedCAPISecret returns a <pool>-user-data-managed secret in the Cluster API namespace, as the
+// operator writes it: a copy of the Machine API managed secret that keeps its managed-by-configmap
+// label, with the ignition config under the Cluster API keys. The operator keeps these up to date.
+func getManagedCAPISecret(name string) *corev1.Secret {
+	secret := getGoodCAPISecret(name)
+	secret.Labels = map[string]string{ctrlcommon.MachineConfigServerCAManagedByConfigMapKey: ""}
+	return secret
+}
+
+// getCAPIKubeconfigSecret returns a Cluster API kubeconfig secret, which uses the same data key as the
+// Cluster API user-data secrets but is not one.
+func getCAPIKubeconfigSecret() *corev1.Secret {
+	return &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "test-cluster-kubeconfig",
+			Namespace: ctrlcommon.ClusterAPINamespace,
+		},
+		Type: "cluster.x-k8s.io/secret",
+		Data: map[string][]byte{ctrlcommon.CAPIUserDataKey: []byte("apiVersion: v1\nkind: Config\n")},
+	}
+}
+
 func getBadMAOSecret(name string) *corev1.Secret {
 	return &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
@@ -212,6 +250,55 @@ func TestHasFunctionalClusterAPI(t *testing.T) {
 				dynamicClient.PrependReactor("list", resource, failListReactor(err))
 			}
 			require.Equal(t, test.expected, hasFunctionalClusterAPI(context.TODO(), dynamicClient, testListTimeout))
+		})
+	}
+}
+
+func TestIsUserDataSecret(t *testing.T) {
+	managedSecret := getGoodMAOSecret("worker-user-data-managed")
+	managedSecret.Labels = map[string]string{ctrlcommon.MachineConfigServerCAManagedByConfigMapKey: ""}
+
+	cloudConfigCAPISecret := getGoodCAPISecret("cloud-config-user-data")
+	cloudConfigCAPISecret.Data[ctrlcommon.CAPIUserDataFormatKey] = []byte("cloud-config")
+
+	noFormatCAPISecret := getGoodCAPISecret("no-format-user-data")
+	delete(noFormatCAPISecret.Data, ctrlcommon.CAPIUserDataFormatKey)
+
+	// Secrets that hold an ignition stub under the key used by the other API
+	mapiStyleCAPISecret := getGoodMAOSecret("worker-user-data")
+	mapiStyleCAPISecret.Namespace = ctrlcommon.ClusterAPINamespace
+	capiStyleMAOSecret := getGoodCAPISecret("worker-user-data")
+	capiStyleMAOSecret.Namespace = ctrlcommon.MachineAPINamespace
+
+	otherNamespaceSecret := getGoodMAOSecret("worker-user-data")
+	otherNamespaceSecret.Namespace = ctrlcommon.MCONamespace
+
+	notAnIgnitionObject := getGoodMAOSecret("worker-user-data")
+	notAnIgnitionObject.Data[ctrlcommon.UserDataKey] = []byte(`["not","an","object"]`)
+
+	tests := []struct {
+		name     string
+		secret   *corev1.Secret
+		expected bool
+	}{
+		{name: "Machine API user-data secret", secret: getGoodMAOSecret("worker-user-data"), expected: true},
+		{name: "Machine API managed user-data secret", secret: managedSecret, expected: false},
+		{name: "Machine API secret with invalid user data", secret: getBadMAOSecret("worker-user-data"), expected: false},
+		{name: "Machine API secret with non-object user data", secret: notAnIgnitionObject, expected: false},
+		{name: "Machine API secret with the Cluster API data key", secret: capiStyleMAOSecret, expected: false},
+		{name: "Cluster API user-data secret", secret: getGoodCAPISecret("worker-user-data"), expected: true},
+		{name: "Cluster API managed user-data secret written by the operator", secret: getManagedCAPISecret("worker-user-data-managed"), expected: false},
+		{name: "Cluster API kubeconfig secret", secret: getCAPIKubeconfigSecret(), expected: false},
+		{name: "Cluster API cloud-config bootstrap secret", secret: cloudConfigCAPISecret, expected: false},
+		{name: "Cluster API secret without a format", secret: noFormatCAPISecret, expected: false},
+		{name: "Cluster API secret with the Machine API data key", secret: mapiStyleCAPISecret, expected: false},
+		{name: "user-data secret in another namespace", secret: otherNamespaceSecret, expected: false},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, test.expected, isUserDataSecret(*test.secret))
 		})
 	}
 }
