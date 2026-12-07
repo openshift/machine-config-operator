@@ -13,6 +13,7 @@ import (
 	machinev1beta1 "github.com/openshift/api/machine/v1beta1"
 	opv1 "github.com/openshift/api/operator/v1"
 	ctrlcommon "github.com/openshift/machine-config-operator/pkg/controller/common"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	kubeErrs "k8s.io/apimachinery/pkg/util/errors"
@@ -131,7 +132,8 @@ func (ctrl *Controller) syncMAPIMachineSets(reason string) string {
 // boot image update that requires manual intervention; rather than returning an
 // error immediately, the condition is surfaced via skew enforcement.
 // reconcileSkipped=false means a patch was applied, the MachineSet was already up to
-// date, or it is out of scope for the MAPI path (e.g. migrated to CAPI authority).
+// date, it was deleted before it could be patched, or it is out of scope for the MAPI
+// path (e.g. migrated to CAPI authority).
 func (ctrl *Controller) syncMAPIMachineSet(machineSet *machinev1beta1.MachineSet, configMap *corev1.ConfigMap) (bool, string, error) {
 
 	startTime := time.Now()
@@ -231,6 +233,14 @@ func (ctrl *Controller) syncMAPIMachineSet(machineSet *machinev1beta1.MachineSet
 		}
 		klog.Infof("Patching MAPI machineset %s", machineSet.Name)
 		if err := ctrl.patchMachineSet(machineSet, newMachineSet); err != nil {
+			// The lister can return a MachineSet that has already been deleted from the API
+			// server. The PATCH is the only API call in patchMachineSet, so NotFound means the
+			// object is gone: there is nothing to update, and its delete event triggers a fresh
+			// sync. Do not record boot image state or report a version for it.
+			if apierrors.IsNotFound(err) {
+				klog.Infof("MAPI machineset %s was not found while patching, it was likely deleted; no boot image update applied", machineSet.Name)
+				return false, "", nil
+			}
 			return false, "", err
 		}
 		ctrl.recordMAPIBootImageState(newMachineSet, configMap, infra, arch)
