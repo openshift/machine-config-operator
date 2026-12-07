@@ -217,6 +217,15 @@ func (optr *Operator) clearDegradedStatus(co *configv1.ClusterOperator, syncFn s
 	return optr.updateClusterOperatorStatus(co, &newCO.Status, nil)
 }
 
+// degradedEvent identifies an OperatorDegraded warning event by the reason and
+// message it carries, so that syncDegradedStatus can deduplicate consecutive
+// identical warnings across sync loops. The zero value means "no degraded
+// warning has been emitted", which is also the state restored on recovery.
+type degradedEvent struct {
+	reason  string
+	message string
+}
+
 // syncDegradedStatus applies the new condition to the mco's ClusterOperator object.
 func (optr *Operator) syncDegradedStatus(co *configv1.ClusterOperator, ierr syncError) {
 
@@ -258,9 +267,27 @@ func (optr *Operator) syncDegradedStatus(co *configv1.ClusterOperator, ierr sync
 	}
 
 	oldCODegradedCondition := cov1helpers.FindStatusCondition(co.Status.Conditions, configv1.OperatorDegraded)
-	// Only post an event if there is a change in the degraded condition message/reason and the status is being set to true
-	// Otherwise, this is not a new condition, and posting an event will just spam the operator log/events every sync loop
-	if ((oldCODegradedCondition == nil) || (oldCODegradedCondition.Message != coDegradedCondition.Message) || (oldCODegradedCondition.Reason != coDegradedCondition.Reason)) && degraded == configv1.ConditionTrue {
+	// Only post an event if there is a change in the degraded condition message/reason and the status is being set to true.
+	// Otherwise, this is not a new condition, and posting an event will just spam the operator log/events every sync loop.
+	conditionChanged := (oldCODegradedCondition == nil) || (oldCODegradedCondition.Message != coDegradedCondition.Message) || (oldCODegradedCondition.Reason != coDegradedCondition.Reason)
+
+	// newDegradedEvent is the warning we would emit this sync. We additionally
+	// deduplicate against the warning we last emitted (tracked in-process,
+	// independent of whether the status write below is ever persisted). The
+	// persisted-condition guard above compares against co, which is re-read from
+	// the cluster-operator lister each sync; when the status write cannot be
+	// persisted -- for example on a single-node cluster whose API server is
+	// unreachable while its only node reboots during an upgrade, where
+	// syncMachineConfigNodes keeps failing with "connection refused" and the
+	// ClusterOperator UpdateStatus call fails too -- the lister never observes
+	// the new degraded condition. conditionChanged would then stay true on every
+	// sync and the same warning would be re-emitted on every attempt, tripping
+	// the pathological-events monitor. Suppressing a warning identical to the
+	// last one we emitted collapses that burst to a single event, while still
+	// re-emitting when the reason/message actually changes.
+	newDegradedEvent := degradedEvent{reason: coDegradedCondition.Reason, message: coDegradedCondition.Message}
+	switch {
+	case degraded == configv1.ConditionTrue && conditionChanged && newDegradedEvent != optr.lastDegradedEvent:
 		degradedReason := fmt.Sprintf("OperatorDegraded: %s", reason)
 		mcoObjectRef := &corev1.ObjectReference{
 			Kind:      co.Kind,
@@ -269,7 +296,13 @@ func (optr *Operator) syncDegradedStatus(co *configv1.ClusterOperator, ierr sync
 			UID:       co.GetUID(),
 		}
 		optr.eventRecorder.Eventf(mcoObjectRef, corev1.EventTypeWarning, degradedReason, "%s", message)
-
+		optr.lastDegradedEvent = newDegradedEvent
+	case degraded != configv1.ConditionTrue:
+		// The operator is no longer degraded. Forget the last warning so that the
+		// next distinct degraded outage is reported immediately as a new event,
+		// rather than being suppressed as a duplicate of a warning from before the
+		// recovery.
+		optr.lastDegradedEvent = degradedEvent{}
 	}
 	cov1helpers.SetStatusCondition(&co.Status.Conditions, coDegradedCondition, clock.RealClock{})
 }
