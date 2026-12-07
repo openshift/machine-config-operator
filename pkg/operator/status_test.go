@@ -1374,3 +1374,135 @@ func TestSyncRelatedObjectsContainsMachineConfigurationTypes(t *testing.T) {
 		assert.True(t, have[want], "relatedObjects must include %s for oc adm inspect to collect it", want)
 	}
 }
+
+// TestSyncDegradedStatusDeduplicatesWarningEvents verifies that syncDegradedStatus
+// emits the OperatorDegraded warning event once per distinct degraded condition,
+// even when the status write never persists, while still writing the degraded
+// condition on every sync.
+//
+// This is the regression guard for the SNO-upgrade event spam (OCPBUGS-115146):
+// while a single node reboots during an upgrade its API server is unreachable, so
+// syncMachineConfigNodes keeps failing with "connection refused" AND the
+// ClusterOperator status write keeps failing. Because the write never persists,
+// the operator re-reads the pre-degraded ClusterOperator from its lister every
+// sync, so the persisted-condition guard alone sees a "changed" condition on every
+// attempt and would re-emit the identical "OperatorDegraded: MachineConfigNodeFailed"
+// warning dozens of times, tripping the pathological-events monitor.
+func TestSyncDegradedStatusDeduplicatesWarningEvents(t *testing.T) {
+	const version = "test-version"
+
+	newOperator := func(recorder record.EventRecorder) *Operator {
+		optr := &Operator{
+			name:          "machine-config",
+			eventRecorder: recorder,
+		}
+		optr.vStore = newVersionStore()
+		optr.vStore.Set("operator", version)
+		return optr
+	}
+
+	// staleCO returns the ClusterOperator as the operator re-reads it from its
+	// lister when the previous sync's status write did not persist: it still
+	// carries a non-degraded Degraded condition and the current version, so the
+	// persisted-condition guard treats each degraded sync as a change and the
+	// message uses the "Failed to resync" wording seen in the failing jobs.
+	staleCO := func() *configv1.ClusterOperator {
+		co := &configv1.ClusterOperator{ObjectMeta: metav1.ObjectMeta{Name: "machine-config"}}
+		co.Status.Versions = []configv1.OperandVersion{{Name: "operator", Version: version}}
+		cov1helpers.SetStatusCondition(&co.Status.Conditions, configv1.ClusterOperatorStatusCondition{
+			Type:   configv1.OperatorDegraded,
+			Status: configv1.ConditionFalse,
+		}, clock.RealClock{})
+		return co
+	}
+
+	drain := func(recorder *record.FakeRecorder) []string {
+		var events []string
+		for {
+			select {
+			case e := <-recorder.Events:
+				events = append(events, e)
+			default:
+				return events
+			}
+		}
+	}
+
+	apiUnreachable := syncError{
+		task: "MachineConfigNode",
+		err:  errors.New(`Get "https://172.30.0.1:443/apis/machineconfiguration.openshift.io/v1/machineconfignodes": dial tcp 172.30.0.1:443: connect: connection refused`),
+	}
+
+	t.Run("repeated identical outage emits one warning but writes the condition every sync", func(t *testing.T) {
+		recorder := record.NewFakeRecorder(100)
+		optr := newOperator(recorder)
+
+		var lastCO *configv1.ClusterOperator
+		for i := 0; i < 10; i++ {
+			lastCO = staleCO()
+			optr.syncDegradedStatus(lastCO, apiUnreachable)
+		}
+
+		events := drain(recorder)
+		// Before the event-source dedup fix this emitted one warning per sync (10);
+		// the fix collapses the burst to a single warning.
+		assert.Len(t, events, 1, "repeated identical degraded sync that never persists must emit exactly one warning")
+		if len(events) == 1 {
+			assert.Contains(t, events[0], "OperatorDegraded: MachineConfigNodeFailed")
+		}
+
+		// Event suppression must not gate the status write: the degraded condition
+		// is still set on the ClusterOperator on the suppressed syncs.
+		cond := cov1helpers.FindStatusCondition(lastCO.Status.Conditions, configv1.OperatorDegraded)
+		if assert.NotNil(t, cond, "degraded condition must still be written while the warning is suppressed") {
+			assert.Equal(t, configv1.ConditionTrue, cond.Status)
+			assert.Equal(t, "MachineConfigNodeFailed", cond.Reason)
+		}
+	})
+
+	t.Run("a changed message or reason emits a new warning", func(t *testing.T) {
+		recorder := record.NewFakeRecorder(100)
+		optr := newOperator(recorder)
+
+		optr.syncDegradedStatus(staleCO(), apiUnreachable)
+		// Same reason, different error text -> different message -> new warning.
+		optr.syncDegradedStatus(staleCO(), syncError{
+			task: "MachineConfigNode",
+			err:  errors.New(`Get "https://172.30.0.1:443/apis/machineconfiguration.openshift.io/v1/machineconfignodes": dial tcp 172.30.0.1:443: connect: no route to host`),
+		})
+		// Different task -> different reason -> new warning.
+		optr.syncDegradedStatus(staleCO(), syncError{
+			task: "MachineConfiguration",
+			err:  errors.New("some unrelated reconcile failure"),
+		})
+
+		events := drain(recorder)
+		assert.Len(t, events, 3, "each distinct degraded reason/message must emit its own warning")
+		if len(events) == 3 {
+			assert.Contains(t, events[2], "OperatorDegraded: MachineConfigurationFailed")
+		}
+	})
+
+	t.Run("recovery then the same failure is reported as a new outage", func(t *testing.T) {
+		recorder := record.NewFakeRecorder(100)
+		optr := newOperator(recorder)
+
+		optr.syncDegradedStatus(staleCO(), apiUnreachable) // first warning
+		optr.syncDegradedStatus(staleCO(), apiUnreachable) // suppressed duplicate
+
+		// The outage ends and the operator clears its degraded condition.
+		recovered := staleCO()
+		optr.syncDegradedStatus(recovered, syncError{}) // no warning; resets dedup state
+		recoveredCond := cov1helpers.FindStatusCondition(recovered.Status.Conditions, configv1.OperatorDegraded)
+		if assert.NotNil(t, recoveredCond) {
+			assert.Equal(t, configv1.ConditionFalse, recoveredCond.Status)
+		}
+
+		// The same failure returns after recovery: it is a new outage and must be
+		// reported again rather than suppressed as a stale duplicate.
+		optr.syncDegradedStatus(staleCO(), apiUnreachable)
+
+		events := drain(recorder)
+		assert.Len(t, events, 2, "the first outage and the post-recovery recurrence must each emit a warning")
+	})
+}
