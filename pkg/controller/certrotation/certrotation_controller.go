@@ -5,18 +5,14 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"net/url"
 	"time"
 
-	"github.com/vincent-petithory/dataurl"
-
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/apimachinery/pkg/util/sets"
@@ -76,6 +72,11 @@ const (
 	defaultMachineManagementListTimeout = 30 * time.Second
 )
 
+// capiMirroredUserDataSecrets are the user-data secrets that cluster-capi-operator copies, under the
+// same name, from the Machine API namespace into the Cluster API namespace, overwriting the copy
+// whenever it differs from its source.
+var capiMirroredUserDataSecrets = sets.New("worker-user-data")
+
 type CertRotationController struct {
 	kubeClient    kubernetes.Interface
 	configClient  configclientset.Interface
@@ -86,11 +87,13 @@ type CertRotationController struct {
 
 	mcoConfigMapInfomer coreinformersv1.ConfigMapInformer
 	maoSecretInformer   coreinformersv1.SecretInformer
+	capiSecretInformer  coreinformersv1.SecretInformer
 	infraInformer       configinformers.InfrastructureInformer
 
-	mcoSecretLister corelisterv1.SecretLister
-	maoSecretLister corelisterv1.SecretLister
-	infraLister     configlisterv1.InfrastructureLister
+	mcoSecretLister  corelisterv1.SecretLister
+	maoSecretLister  corelisterv1.SecretLister
+	capiSecretLister corelisterv1.SecretLister
+	infraLister      configlisterv1.InfrastructureLister
 
 	hostnamesRotation *DynamicServingRotation
 	hostnamesQueue    workqueue.TypedRateLimitingInterface[string]
@@ -126,6 +129,7 @@ func New(
 	dynamicClient dynamic.Interface,
 	aroClient aroclientset.Interface,
 	maoSecretInformer coreinformersv1.SecretInformer,
+	capiSecretInformer coreinformersv1.SecretInformer,
 	mcoSecretInformer coreinformersv1.SecretInformer,
 	mcoConfigMapInfomer coreinformersv1.ConfigMapInformer,
 	infraInformer configinformers.InfrastructureInformer,
@@ -138,6 +142,7 @@ func New(
 
 	cachesToSync := []cache.InformerSynced{
 		maoSecretInformer.Informer().HasSynced,
+		capiSecretInformer.Informer().HasSynced,
 		mcoSecretInformer.Informer().HasSynced,
 		mcoConfigMapInfomer.Informer().HasSynced,
 		infraInformer.Informer().HasSynced,
@@ -158,9 +163,11 @@ func New(
 		dynamicClient:       dynamicClient,
 		recorder:            recorder,
 		maoSecretInformer:   maoSecretInformer,
+		capiSecretInformer:  capiSecretInformer,
 		mcoConfigMapInfomer: mcoConfigMapInfomer,
 		mcoSecretLister:     mcoSecretInformer.Lister(),
 		maoSecretLister:     maoSecretInformer.Lister(),
+		capiSecretLister:    capiSecretInformer.Lister(),
 		cachesToSync:        cachesToSync,
 
 		hostnamesRotation: &DynamicServingRotation{hostnamesChanged: make(chan struct{}, 10)},
@@ -177,7 +184,8 @@ func New(
 	}
 
 	// The cert controller will begin creating "machine-config-server-ca" configmap & secret in the MCO namespace.
-	// The *-user-data secrets will be updated based on these configmap/secrets.
+	// The *-user-data secrets in the Machine API namespace, and the Cluster API user-data secrets, will be
+	// updated based on these configmap/secrets.
 	// For the *-user-data-managed secrets, the operator will begin to use "machine-config-server-ca" configmap
 	// instead of root-CA bundle configmap
 
@@ -381,6 +389,12 @@ func (c *CertRotationController) StartInformers() error {
 	}); err != nil {
 		return fmt.Errorf("unable to attach secret handler: %w", err)
 	}
+	if _, err := c.capiSecretInformer.Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
+		AddFunc:    c.addSecret,
+		UpdateFunc: c.updateSecret,
+	}); err != nil {
+		return fmt.Errorf("unable to attach Cluster API secret handler: %w", err)
+	}
 	if _, err := c.infraInformer.Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
 		AddFunc:    func(_ any) { c.hostnamesQueue.Add(workQueueKey) },
 		UpdateFunc: func(_, _ any) { c.hostnamesQueue.Add(workQueueKey) },
@@ -474,14 +488,14 @@ func (c *CertRotationController) addSecret(obj interface{}) {
 
 	secret := obj.(*corev1.Secret)
 
-	// Take no action if this is not a *-user-data secret
+	// Take no action if this is not a user-data secret
 	if !isUserDataSecret(*secret) {
 		return
 	}
 
-	klog.Infof("secret %s added, ensuring CA is up to date", secret.Name)
+	klog.Infof("secret %s/%s added, ensuring CA is up to date", secret.Namespace, secret.Name)
 
-	go func() { c.reconcileSecret(*secret) }()
+	go c.reconcileAndLogSecret(*secret)
 }
 
 func (c *CertRotationController) updateSecret(oldS, newS interface{}) {
@@ -489,95 +503,147 @@ func (c *CertRotationController) updateSecret(oldS, newS interface{}) {
 	oldSecret := oldS.(*corev1.Secret)
 	newSecret := newS.(*corev1.Secret)
 
-	// Take no action if this is not a *-user-data secret
-	if !isUserDataSecret(*oldSecret) {
-		return
-	}
-
-	// Only take action if the there is an actual change in the secret
+	// Only take action if there is an actual change in the secret, not on resyncs
 	if oldSecret.ResourceVersion == newSecret.ResourceVersion {
 		return
 	}
 
-	klog.Infof("secret %s updated, ensuring CA is up to date", newSecret.Name)
+	// Take no action if this is not a user-data secret. Check the new secret, as an update can turn
+	// a secret into one (e.g. a Cluster API secret that gains an ignition format) or out of one
+	// (e.g. a secret that gains the managed-by-configmap label).
+	if !isUserDataSecret(*newSecret) {
+		return
+	}
 
-	go func() { c.reconcileSecret(*newSecret) }()
+	klog.Infof("secret %s/%s updated, ensuring CA is up to date", newSecret.Namespace, newSecret.Name)
+
+	go c.reconcileAndLogSecret(*newSecret)
 }
 
 func (c *CertRotationController) reconcileUserDataSecrets() {
-
-	mapiSecrets, err := c.maoSecretLister.List(labels.Everything())
-	if err != nil {
-		klog.Errorf("cannot list MAO secrets: %v", err)
-		return
+	// Reconcile the Machine API secrets before the Cluster API ones: Cluster API user-data secrets
+	// that are copies of a Machine API secret are only updated once their source is (see
+	// reconcileSecret), so this lets both be updated in a single pass.
+	userDataSecretSources := []struct {
+		namespace string
+		lister    corelisterv1.SecretLister
+	}{
+		{namespace: ctrlcommon.MachineAPINamespace, lister: c.maoSecretLister},
+		{namespace: ctrlcommon.ClusterAPINamespace, lister: c.capiSecretLister},
 	}
-	for _, secret := range mapiSecrets {
-		// Only reconcile *-user-data secrets
-		if !isUserDataSecret(*secret) {
+	for _, src := range userDataSecretSources {
+		secrets, err := src.lister.Secrets(src.namespace).List(labels.Everything())
+		if err != nil {
+			klog.Errorf("cannot list secrets in namespace %s: %v", src.namespace, err)
 			continue
 		}
-		klog.V(4).Infof("Reconciling secret %s", secret.Name)
-		if err := c.reconcileSecret(*secret); err != nil {
-			klog.Errorf("error reconciling secret: %s %v", secret.Name, err)
+		for _, secret := range secrets {
+			// Only reconcile user-data secrets
+			if !isUserDataSecret(*secret) {
+				continue
+			}
+			klog.V(4).Infof("Reconciling secret %s/%s", secret.Namespace, secret.Name)
+			c.reconcileAndLogSecret(*secret)
 		}
 	}
-
 }
 
+func (c *CertRotationController) reconcileAndLogSecret(secret corev1.Secret) {
+	if err := c.reconcileSecret(secret); err != nil {
+		klog.Errorf("error reconciling secret %s/%s: %v", secret.Namespace, secret.Name, err)
+	}
+}
+
+// reconcileSecret updates the ignition stub of a user-data secret to trust the current MCS CA bundle.
 func (c *CertRotationController) reconcileSecret(secret corev1.Secret) error {
-	// Do a fresh get here since the lister will be likely out of date
-	mcsCABundle, err := c.kubeClient.CoreV1().ConfigMaps(ctrlcommon.MCONamespace).Get(context.TODO(), ctrlcommon.MachineConfigServerCAName, metav1.GetOptions{})
-	if err != nil {
-		return fmt.Errorf("cannot read MCS CA bundle configmap: %w", err)
-
+	userDataKey, ok := userDataKeyForSecret(&secret)
+	if !ok {
+		return fmt.Errorf("not a user-data secret")
 	}
 
-	// Extract the CAs from the machine-config-server-ca configmap bundle
-	caData, err := ctrlcommon.GetCAsFromConfigMap(mcsCABundle, "ca-bundle.crt")
+	caData, err := c.getMCSCABundle()
 	if err != nil {
-		return fmt.Errorf("could not find MCS CA bundle at %s", ctrlcommon.MachineConfigServerCAName)
-	}
-
-	// Extract user data field from *-user-data secret
-	userData := secret.Data[ctrlcommon.UserDataKey]
-	var userDataIgn interface{}
-	if err := json.Unmarshal(userData, &userDataIgn); err != nil {
-		return fmt.Errorf("failed to unmarshal decoded user-data to json (secret %s): %w, skipping secret", secret.Name, err)
+		return err
 	}
 
 	// Check if a content update to security.tls.certificateAuthorities is required
-	ignCAPath := []string{ctrlcommon.IgnFieldIgnition, "security", "tls", "certificateAuthorities"}
-	caSlice, isSlice, err := unstructured.NestedFieldNoCopy(userDataIgn.(map[string]interface{}), ignCAPath...)
-	if !isSlice || err != nil {
-		return fmt.Errorf("failed to find certificateauthorities field in ignition (secret %s): %w", secret.Name, err)
-	}
-	if len(caSlice.([]interface{})) > 1 {
-		return fmt.Errorf("additional CAs detected, cannot modify automatically. Aborting")
-	}
-	caSlice.([]interface{})[0].(map[string]interface{})[ctrlcommon.IgnFieldSource] = dataurl.EncodeBytes(caData)
-
-	updatedIgnition, err := json.Marshal(userDataIgn)
+	userData := secret.Data[userDataKey]
+	updatedIgnition, err := setIgnitionCA(userData, caData)
 	if err != nil {
-		return fmt.Errorf("failed to marshal updated ignition back to json (secret %s): %w", secret.Name, err)
+		return err
+	}
+	if bytes.Equal(userData, updatedIgnition) {
+		klog.V(4).Infof("Secret %s/%s already updated to use the latest CA, nothing to do", secret.Namespace, secret.Name)
+		return nil
 	}
 
-	if bytes.Equal(userData, updatedIgnition) {
-		klog.V(4).Infof("Secret %s already updated to use the latest CA, nothing to do", secret.Name)
-		return nil
+	if secret.Namespace == ctrlcommon.ClusterAPINamespace && capiMirroredUserDataSecrets.Has(secret.Name) {
+		// cluster-capi-operator reverts any change to its copy that makes it differ from the source.
+		// Only update the copy once its source trusts the current CA (both then end up with the same
+		// content), or the two controllers would keep overwriting each other. Once the source is
+		// updated, the copy is updated either here or by cluster-capi-operator. Other Cluster API
+		// user-data secrets are updated directly.
+		stale, err := c.isMachineAPISourceStale(secret.Name, caData)
+		if err != nil {
+			return err
+		}
+		if stale {
+			klog.Infof("Not updating secret %s/%s until its source %s/%s uses the latest CA", secret.Namespace, secret.Name, ctrlcommon.MachineAPINamespace, secret.Name)
+			return nil
+		}
 	}
 
 	// If an update is required, apply the new ignition content and update the secret.
 	// The secret usually comes from an informer cache and shares its Data map with the
 	// cached object, which must not be mutated, so work on a deep copy.
 	updatedSecret := secret.DeepCopy()
-	updatedSecret.Data[ctrlcommon.UserDataKey] = updatedIgnition
-	_, err = c.kubeClient.CoreV1().Secrets(ctrlcommon.MachineAPINamespace).Update(context.TODO(), updatedSecret, metav1.UpdateOptions{})
-	if err != nil {
-		return fmt.Errorf("could not update secret %s: %w", secret.Name, err)
+	updatedSecret.Data[userDataKey] = updatedIgnition
+	if _, err := c.kubeClient.CoreV1().Secrets(secret.Namespace).Update(context.TODO(), updatedSecret, metav1.UpdateOptions{}); err != nil {
+		return fmt.Errorf("could not update secret: %w", err)
 	}
 
-	klog.Infof("Successfully modified %s secret", secret.Name)
+	klog.Infof("Successfully modified %s/%s secret", secret.Namespace, secret.Name)
 	return nil
+}
+
+// getMCSCABundle returns the current MCS CA bundle.
+func (c *CertRotationController) getMCSCABundle() ([]byte, error) {
+	// Do a fresh get here since the lister will be likely out of date
+	mcsCABundle, err := c.kubeClient.CoreV1().ConfigMaps(ctrlcommon.MCONamespace).Get(context.TODO(), ctrlcommon.MachineConfigServerCAName, metav1.GetOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("cannot read MCS CA bundle configmap: %w", err)
+	}
+
+	// Extract the CAs from the machine-config-server-ca configmap bundle
+	caData, err := ctrlcommon.GetCAsFromConfigMap(mcsCABundle, "ca-bundle.crt")
+	if err != nil {
+		return nil, fmt.Errorf("could not find MCS CA bundle at %s", ctrlcommon.MachineConfigServerCAName)
+	}
+	return caData, nil
+}
+
+// isMachineAPISourceStale returns true if there is a Machine API secret with the given name that is
+// not known to trust the given MCS CA bundle yet.
+func (c *CertRotationController) isMachineAPISourceStale(name string, caData []byte) (bool, error) {
+	// Do a fresh get, the source may just have been updated by this controller
+	source, err := c.kubeClient.CoreV1().Secrets(ctrlcommon.MachineAPINamespace).Get(context.TODO(), name, metav1.GetOptions{})
+	if k8serrors.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("cannot get source secret %s/%s: %w", ctrlcommon.MachineAPINamespace, name, err)
+	}
+	if !isUserDataSecret(*source) {
+		// This controller does not update the source, so it cannot be relied on to ever match
+		return true, nil
+	}
+
+	sourceUserData := source.Data[ctrlcommon.UserDataKey]
+	updatedSourceUserData, err := setIgnitionCA(sourceUserData, caData)
+	if err != nil {
+		return false, fmt.Errorf("cannot check the CA of source secret %s/%s: %w", ctrlcommon.MachineAPINamespace, name, err)
+	}
+	return !bytes.Equal(sourceUserData, updatedSourceUserData), nil
 }
 
 func (c *CertRotationController) reconcileIRICertificate() {
