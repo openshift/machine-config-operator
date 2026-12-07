@@ -133,6 +133,50 @@ func (n *Node) DebugNodeWithChrootStd(cmd ...string) (string, string, error) {
 	return stdout, stderr, err
 }
 
+// RunHostCommand executes a command in the node's mount namespace and returns its stdout.
+func (n *Node) RunHostCommand(cmd ...string) (string, error) {
+	hostCommand := append([]string{"nsenter", "--target", "1", "--mount", "--root", "--"}, cmd...)
+	stdout, stderr, err := n.DebugNodeWithChrootStd(hostCommand...)
+	if err != nil {
+		return "", fmt.Errorf("running %q on node %s: %w; stderr: %s", cmd, n, err, stderr)
+	}
+	return strings.TrimSpace(stdout), nil
+}
+
+// unmetGRUBPasswordPrecondition checks on the node the pre-conditions required by the GRUB
+// password workaround (Red Hat solution 7034104): grub.cfg must source user.cfg, no user.cfg
+// may pre-exist, and the ostree repo config must carry bls-append-except-default=grub_users="".
+// The grub.cfg template changed with bootupd v0.2.28 (first shipped in RHCOS 9.6 / OCP 4.19):
+// user.cfg is now sourced as 'source ${prefix}/user.cfg' inside the 01_users block instead of
+// the unbraced pre-v0.2.28 spelling, so the check below matches both spellings and applies
+// from OCP 4.11 through OCP 5.x on both the RHEL 9 and RHEL 10 bases. It returns a
+// human-readable reason when a pre-condition is not met, or an empty string when the node
+// meets all of them; the caller decides whether that reason warrants a skip or a failure.
+func (n *Node) unmetGRUBPasswordPrecondition() (string, error) {
+	grubCheck, err := n.RunHostCommand("bash", "-c",
+		`if [[ $(grep -Ec 'source \$\{?prefix\}?/user\.cfg' '/boot/grub2/grub.cfg') < 1 ]]; then echo "NOT OK"; else echo "OK"; fi
+		 if [[ -f /boot/grub2/user.cfg ]]; then echo "EXISTS"; fi`)
+	if err != nil {
+		return "", err
+	}
+	if strings.Contains(grubCheck, "NOT OK") {
+		return "grub.cfg does not source user.cfg; the GRUB configuration does not match a supported template generation", nil
+	}
+	// A pre-existing user.cfg means a GRUB password (or other superuser config) is already set
+	if strings.Contains(grubCheck, "EXISTS") {
+		return "a GRUB password is already configured (/boot/grub2/user.cfg exists)", nil
+	}
+	ostreeCheck, err := n.RunHostCommand("bash", "-c",
+		`if [[ $(grep -c 'bls-append-except-default=grub_users=""' '/sysroot/ostree/repo/config') != 1 ]]; then echo "NOT OK"; else echo "OK"; fi`)
+	if err != nil {
+		return "", err
+	}
+	if strings.Contains(ostreeCheck, "NOT OK") {
+		return "ostree config is missing bls-append-except-default", nil
+	}
+	return "", nil
+}
+
 // DebugNodeWithOptions launch debug container with options e.g. --image
 func (n *Node) DebugNodeWithOptions(options []string, cmd ...string) (string, error) {
 	var (
