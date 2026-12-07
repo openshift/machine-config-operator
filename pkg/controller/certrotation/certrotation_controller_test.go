@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	configv1 "github.com/openshift/api/config/v1"
+	configv1alpha1 "github.com/openshift/api/config/v1alpha1"
 	"github.com/openshift/api/features"
 	configinformers "github.com/openshift/client-go/config/informers/externalversions"
 	"github.com/openshift/library-go/pkg/controller/factory"
@@ -497,6 +498,23 @@ func TestNewWithConfigurablePKI(t *testing.T) {
 			fgHandler := ctrlcommon.NewFeatureGatesHardcodedHandler(enabledGates, nil)
 
 			configInformerFactory := configinformers.NewSharedInformerFactory(configClient, noResyncPeriodFunc())
+			if tc.enablePKI {
+				// The PKI config provider requires the cluster PKI resource to exist.
+				pkiObj := &configv1alpha1.PKI{
+					ObjectMeta: metav1.ObjectMeta{Name: "cluster"},
+					Spec: configv1alpha1.PKISpec{
+						Certificates: configv1alpha1.PKICertificatePolicy{
+							Defaults: configv1alpha1.PKIDefaultCertificateConfig{
+								Key: configv1alpha1.PKIKeyConfig{
+									Algorithm: configv1alpha1.PKIKeyAlgorithmECDSA,
+									ECDSA:     configv1alpha1.PKIECDSAKeyConfig{Curve: configv1alpha1.PKIECDSACurveP256},
+								},
+							},
+						},
+					},
+				}
+				configInformerFactory.Config().V1alpha1().PKIs().Informer().GetIndexer().Add(pkiObj)
+			}
 
 			c, err := New(kubeClient, configClient, machineClient, aroClient,
 				k8sI.Core().V1().Secrets(), k8sI.Core().V1().Secrets(),

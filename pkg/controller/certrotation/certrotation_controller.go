@@ -112,9 +112,9 @@ func New(
 		infraInformer.Informer().HasSynced,
 	}
 
-	var pkiProfileProvider pki.PKIProfileProvider
+	var pkiConfigProvider pki.ConfigProvider
 	if configInformerFactory != nil && featureGatesHandler != nil && featureGatesHandler.Enabled(features.FeatureGateConfigurablePKI) {
-		pkiProfileProvider = pki.NewClusterPKIProfileProvider(configInformerFactory.Config().V1alpha1().PKIs().Lister())
+		pkiConfigProvider = pki.NewClusterConfigProvider(configInformerFactory.Config().V1alpha1().PKIs().Lister())
 		cachesToSync = append(cachesToSync, configInformerFactory.Config().V1alpha1().PKIs().Informer().HasSynced)
 	}
 
@@ -153,14 +153,14 @@ func New(
 				JiraComponent: "Machine Config Operator",
 				Description:   "CA used to sign the MachineConfigServer TLS certificate",
 			},
-			Validity:           mcsCAExpiry,
-			Refresh:            mcsCARefresh,
-			CertificateName:    "machine-config.machine-config-server-signer",
-			PKIProfileProvider: pkiProfileProvider,
-			Informer:           mcoSecretInformer,
-			Lister:             c.mcoSecretLister,
-			Client:             kubeClient.CoreV1(),
-			EventRecorder:      recorder,
+			Validity:          mcsCAExpiry,
+			Refresh:           mcsCARefresh,
+			CertificateName:   "machine-config.machine-config-server-signer",
+			PKIConfigProvider: pkiConfigProvider,
+			Informer:          mcoSecretInformer,
+			Lister:            c.mcoSecretLister,
+			Client:            kubeClient.CoreV1(),
+			EventRecorder:     recorder,
 		},
 		certrotation.CABundleConfigMap{
 			Namespace: ctrlcommon.MCONamespace,
@@ -187,12 +187,12 @@ func New(
 				Hostnames:        c.hostnamesRotation.GetHostnames,
 				HostnamesChanged: c.hostnamesRotation.hostnamesChanged,
 			},
-			CertificateName:    "machine-config.machine-config-server-serving",
-			PKIProfileProvider: pkiProfileProvider,
-			Informer:           mcoSecretInformer,
-			Lister:             c.mcoSecretLister,
-			Client:             kubeClient.CoreV1(),
-			EventRecorder:      recorder,
+			CertificateName:   "machine-config.machine-config-server-serving",
+			PKIConfigProvider: pkiConfigProvider,
+			Informer:          mcoSecretInformer,
+			Lister:            c.mcoSecretLister,
+			Client:            kubeClient.CoreV1(),
+			EventRecorder:     recorder,
 		},
 		recorder,
 		NewCertRotationStatusReporter(),
