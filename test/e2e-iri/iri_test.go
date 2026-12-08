@@ -387,10 +387,9 @@ func getBaseDomain(t *testing.T, cs *framework.ClientSet) string {
 //
 // A non-empty password is sent to curl as a config file on stdin rather than as
 // an `-u` or `-H` argument, because argv ends up in the kube-apiserver audit
-// log that CI archives -- see helpers.ExecCmdOnNodeWithStdin. Returns the HTTP
-// status code string (e.g. "200", "401").
-func curlIRIRegistry(t *testing.T, cs *framework.ClientSet, node corev1.Node, baseDomain, password string) string {
-	t.Helper()
+// log that CI archives -- see helpers.ExecCmdOnNodeWithStdinAndErrorContext.
+// Returns the HTTP status code string (e.g. "200", "401") and any exec error.
+func curlIRIRegistry(ctx context.Context, cs *framework.ClientSet, node corev1.Node, baseDomain, password string) (string, error) {
 	url := fmt.Sprintf("https://api-int.%s:%d/v2/", baseDomain, ctrlcommon.IRIRegistryPort)
 	args := []string{"curl", "-s", "--cacert", iriRootCAPath, "-o", "/dev/null", "-w", "%{http_code}"}
 
@@ -401,7 +400,8 @@ func curlIRIRegistry(t *testing.T, cs *framework.ClientSet, node corev1.Node, ba
 	}
 
 	args = append(args, url)
-	return strings.TrimSpace(helpers.ExecCmdOnNodeWithStdin(t, cs, node, stdin, args...))
+	out, err := helpers.ExecCmdOnNodeWithStdinAndErrorContext(ctx, cs, node, stdin, args...)
+	return strings.TrimSpace(out), err
 }
 
 func TestIRIAuth_UnauthenticatedRequestReturns401(t *testing.T) {
@@ -417,7 +417,8 @@ func TestIRIAuth_UnauthenticatedRequestReturns401(t *testing.T) {
 	baseDomain := getBaseDomain(t, cs)
 	node := helpers.GetRandomNode(t, cs, "master")
 
-	statusCode := curlIRIRegistry(t, cs, node, baseDomain, "")
+	statusCode, err := curlIRIRegistry(ctx, cs, node, baseDomain, "")
+	require.NoError(t, err)
 	require.Equal(t, "401", statusCode, "unauthenticated request should return 401")
 }
 
@@ -437,7 +438,8 @@ func TestIRIAuth_AuthenticatedRequestSucceeds(t *testing.T) {
 	baseDomain := getBaseDomain(t, cs)
 	node := helpers.GetRandomNode(t, cs, "master")
 
-	statusCode := curlIRIRegistry(t, cs, node, baseDomain, password)
+	statusCode, err := curlIRIRegistry(ctx, cs, node, baseDomain, password)
+	require.NoError(t, err)
 	require.Equal(t, "200", statusCode, "authenticated request should succeed")
 }
 
@@ -626,11 +628,16 @@ func getIRIReleasePullSpec(t *testing.T, cs *framework.ClientSet, node corev1.No
 
 	var tag string
 	err := wait.PollUntilContextTimeout(context.Background(), 10*time.Second, 2*time.Minute, true, func(ctx context.Context) (bool, error) {
-		body := strings.TrimSpace(helpers.ExecCmdOnNodeWithStdin(t, cs, node,
+		body, err := helpers.ExecCmdOnNodeWithStdinAndErrorContext(ctx, cs, node,
 			helpers.CurlConfigUser(ctrlcommon.IRIRegistryUsername, password),
 			"curl", "-s",
 			"--connect-timeout", curlConnectTimeout, "--max-time", curlMaxTime,
-			"--cacert", iriRootCAPath, "--config", "-", url))
+			"--cacert", iriRootCAPath, "--config", "-", url)
+		if err != nil {
+			t.Logf("exec error querying IRI release-images tags: %v", err)
+			return false, nil
+		}
+		body = strings.TrimSpace(body)
 		var tagsResp struct {
 			Tags []string `json:"tags"`
 		}
@@ -709,9 +716,10 @@ func verifyCanPullFromIRI(t *testing.T, cs *framework.ClientSet, ctx context.Con
 var errImagePullBackOff = errors.New("ImagePullBackOff")
 
 // waitForPodImagePull polls the given pod until its image is pulled (pod
-// reaches Running/Succeeded/Failed) or returns errImagePullBackOff if CRI-O
-// rejects the pull due to a cached auth failure. It polls for as long as the
-// supplied context allows, so the caller owns the deadline.
+// reaches Running/Succeeded, or Failed with evidence that a container ran)
+// or returns errImagePullBackOff if CRI-O rejects the pull due to a cached
+// auth failure. It polls for as long as the supplied context allows, so the
+// caller owns the deadline.
 func waitForPodImagePull(ctx context.Context, cs *framework.ClientSet, podName string) error {
 	return wait.PollUntilContextCancel(ctx, 3*time.Second, true, func(ctx context.Context) (bool, error) {
 		p, err := cs.Pods(ctrlcommon.MCONamespace).Get(ctx, podName, v1.GetOptions{})
@@ -728,11 +736,43 @@ func waitForPodImagePull(ctx context.Context, cs *framework.ClientSet, podName s
 			}
 		}
 		switch p.Status.Phase {
-		case corev1.PodRunning, corev1.PodSucceeded, corev1.PodFailed:
+		case corev1.PodRunning, corev1.PodSucceeded:
 			return true, nil
+		case corev1.PodFailed:
+			if containerReachedRunning(p) {
+				return true, nil
+			}
+			return false, fmt.Errorf("pod %s failed (reason: %s) without evidence of a successful image pull", podName, p.Status.Reason)
 		}
 		return false, nil
 	})
+}
+
+// containerReachedRunning reports whether any container in the pod has
+// evidence of having run, which implies the image was pulled successfully.
+// A Running state or a non-zero restart count is definitive. A Terminated
+// state counts only when it has a non-zero StartedAt, which excludes
+// synthetic ContainerStatusUnknown entries the kubelet inserts without the
+// container having actually started.
+func containerReachedRunning(p *corev1.Pod) bool {
+	for _, s := range p.Status.ContainerStatuses {
+		if containerStarted(s) {
+			return true
+		}
+	}
+	for _, s := range p.Status.InitContainerStatuses {
+		if containerStarted(s) {
+			return true
+		}
+	}
+	return false
+}
+
+func containerStarted(s corev1.ContainerStatus) bool {
+	if s.State.Running != nil || s.RestartCount > 0 {
+		return true
+	}
+	return s.State.Terminated != nil && !s.State.Terminated.StartedAt.IsZero()
 }
 
 // waitForIRICredentialsAccepted polls the IRI registry from the given node
@@ -742,7 +782,12 @@ func waitForPodImagePull(ctx context.Context, cs *framework.ClientSet, podName s
 func waitForIRICredentialsAccepted(ctx context.Context, t *testing.T, cs *framework.ClientSet, node corev1.Node, baseDomain, password string) error {
 	t.Helper()
 	return wait.PollUntilContextTimeout(ctx, 10*time.Second, 10*time.Minute, true, func(ctx context.Context) (bool, error) {
-		return curlIRIRegistry(t, cs, node, baseDomain, password) == "200", nil
+		code, err := curlIRIRegistry(ctx, cs, node, baseDomain, password)
+		if err != nil {
+			t.Logf("exec error polling IRI registry: %v", err)
+			return false, nil
+		}
+		return code == "200", nil
 	})
 }
 
@@ -756,8 +801,13 @@ func waitForKubeletIRIAuth(ctx context.Context, t *testing.T, cs *framework.Clie
 	iriHost := fmt.Sprintf("api-int.%s:%d", baseDomain, ctrlcommon.IRIRegistryPort)
 	wantAuth := base64.StdEncoding.EncodeToString([]byte(ctrlcommon.IRIRegistryUsername + ":" + password))
 	return wait.PollUntilContextTimeout(ctx, 10*time.Second, 10*time.Minute, true, func(ctx context.Context) (bool, error) {
-		out := strings.TrimSpace(helpers.ExecCmdOnNode(t, cs, node,
-			"cat", "/rootfs/var/lib/kubelet/config.json"))
+		out, err := helpers.ExecCmdOnNodeWithErrorContext(ctx, cs, node,
+			"cat", "/rootfs/var/lib/kubelet/config.json")
+		if err != nil {
+			t.Logf("exec error reading kubelet config.json: %v", err)
+			return false, nil
+		}
+		out = strings.TrimSpace(out)
 		var cfg map[string]interface{}
 		if jsonErr := json.Unmarshal([]byte(out), &cfg); jsonErr != nil {
 			return false, nil
@@ -871,7 +921,8 @@ func TestIRIAuth_CredentialRotation(t *testing.T) {
 	require.NoError(t, helpers.WaitForPoolCompleteAny(t, cs, "master"), "master pool rollout did not complete after credential rotation")
 	t.Logf("Master pool rollout complete")
 
-	statusCode := curlIRIRegistry(t, cs, node, baseDomain, originalPassword)
+	statusCode, err := curlIRIRegistry(ctx, cs, node, baseDomain, originalPassword)
+	require.NoError(t, err)
 	require.Equal(t, "401", statusCode, "old credentials should be rejected after rotation")
 	t.Logf("Old credentials correctly rejected with %s", statusCode)
 
