@@ -10,8 +10,10 @@ import (
 	"time"
 
 	ign3types "github.com/coreos/ignition/v2/config/v3_6/types"
+	"github.com/fsnotify/fsnotify"
 	mcfgv1 "github.com/openshift/api/machineconfiguration/v1"
 	"github.com/openshift/machine-config-operator/test/helpers"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/util/uuid"
@@ -502,6 +504,72 @@ func (tc *configDriftMonitorTestCase) writeIgnitionConfig(t *testing.T, ignConfi
 	}
 
 	return nil
+}
+
+// TestConfigDriftMetricClearedWhenDriftResolves checks that mcd_config_drift
+// returns to 0 after a drifted MachineConfig file is restored, and that an
+// unrelated file in the same directory does not clear it.
+func TestConfigDriftMetricClearedWhenDriftResolves(t *testing.T) {
+	mcdConfigDrift.Set(0)
+	t.Cleanup(func() {
+		mcdConfigDrift.Set(0)
+	})
+
+	tmpDir := t.TempDir()
+	tc := &configDriftMonitorTestCase{
+		tmpDir:      tmpDir,
+		systemdPath: filepath.Join(tmpDir, pathSystemd),
+		testMutex:   &sync.Mutex{},
+	}
+
+	ignConfig, mc := tc.getFixtures(t)
+	managedFile := ignConfig.Storage.Files[0].Path
+
+	var driftCalls, resolvedCalls int
+	watcher, err := newConfigDriftWatcher(ConfigDriftMonitorOpts{
+		ErrChan:       make(chan error, 1),
+		SystemdPath:   tc.systemdPath,
+		MachineConfig: mc,
+		OnDrift: func(error) {
+			driftCalls++
+			// Daemon.onConfigDrift records the time drift was detected.
+			mcdConfigDrift.SetToCurrentTime()
+		},
+		OnDriftResolved: func() {
+			resolvedCalls++
+		},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		require.NoError(t, watcher.watcher.Close())
+	})
+
+	require.NoError(t, writeFileAtomicallyWithDefaults(managedFile, []byte("notthecontents")))
+
+	event := fsnotify.Event{Name: managedFile, Op: fsnotify.Write}
+	require.NoError(t, watcher.handleFileEvent(event))
+	require.Equal(t, 1, driftCalls)
+	require.Zero(t, resolvedCalls)
+	require.NotZero(t, testutil.ToFloat64(mcdConfigDrift))
+
+	// A file the MachineConfig does not manage must not clear an active drift.
+	unrelated := filepath.Join(filepath.Dir(managedFile), "unrelated-file")
+	require.NoError(t, writeFileAtomicallyWithDefaults(unrelated, []byte("ignore")))
+	require.NoError(t, watcher.handleFileEvent(fsnotify.Event{Name: unrelated, Op: fsnotify.Write}))
+	require.Equal(t, 1, driftCalls)
+	require.Zero(t, resolvedCalls)
+	require.NotZero(t, testutil.ToFloat64(mcdConfigDrift))
+
+	require.NoError(t, writeFileAtomicallyWithDefaults(managedFile, []byte("thefilecontents")))
+	require.NoError(t, watcher.handleFileEvent(event))
+	require.Equal(t, 1, driftCalls)
+	require.Equal(t, 1, resolvedCalls)
+	require.Zero(t, testutil.ToFloat64(mcdConfigDrift))
+
+	// A later in-sync event keeps the gauge at 0 and does not emit again.
+	require.NoError(t, watcher.handleFileEvent(event))
+	require.Equal(t, 1, resolvedCalls)
+	require.Zero(t, testutil.ToFloat64(mcdConfigDrift))
 }
 
 func (tc configDriftMonitorTestCase) onDriftFunc(t *testing.T, err error) {
