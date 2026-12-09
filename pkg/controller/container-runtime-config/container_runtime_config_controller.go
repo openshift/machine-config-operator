@@ -107,9 +107,8 @@ type Controller struct {
 	itmsLister       cligolistersv1.ImageTagMirrorSetLister
 	itmsListerSynced cache.InformerSynced
 
-	criocpLister         cligolistersv1.CRIOCredentialProviderConfigLister
-	criocpListerSynced   cache.InformerSynced
-	addedCRIOCPObservers bool
+	criocpLister       cligolistersv1.CRIOCredentialProviderConfigLister
+	criocpListerSynced cache.InformerSynced
 
 	configInformerFactory          configinformers.SharedInformerFactory
 	clusterImagePolicyLister       cligolistersv1.ClusterImagePolicyLister
@@ -195,6 +194,13 @@ func New(
 		DeleteFunc: ctrl.itmsConfDeleted,
 	})
 
+	criocpInformer := configInformerFactory.Config().V1().CRIOCredentialProviderConfigs()
+	criocpInformer.Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
+		AddFunc:    ctrl.criocpConfAdded,
+		UpdateFunc: ctrl.criocpConfUpdated,
+		DeleteFunc: ctrl.criocpConfDeleted,
+	})
+
 	ctrl.syncHandler = ctrl.syncContainerRuntimeConfig
 	ctrl.syncImgHandler = ctrl.syncImageConfig
 	ctrl.syncCRIOCPHandler = ctrl.syncCRIOCredentialProviderConfig
@@ -221,6 +227,9 @@ func New(
 	ctrl.itmsLister = itmsInformer.Lister()
 	ctrl.itmsListerSynced = itmsInformer.Informer().HasSynced
 
+	ctrl.criocpLister = criocpInformer.Lister()
+	ctrl.criocpListerSynced = criocpInformer.Informer().HasSynced
+
 	ctrl.clusterVersionLister = clusterVersionInformer.Lister()
 	ctrl.clusterVersionListerSynced = clusterVersionInformer.Informer().HasSynced
 
@@ -240,24 +249,16 @@ func (ctrl *Controller) Run(ctx context.Context, workers int) {
 	listerCaches := []cache.InformerSynced{
 		ctrl.mcpListerSynced, ctrl.mccrListerSynced, ctrl.ccListerSynced,
 		ctrl.imgListerSynced, ctrl.icspListerSynced, ctrl.idmsListerSynced, ctrl.itmsListerSynced, ctrl.clusterVersionListerSynced,
+		ctrl.criocpListerSynced,
 	}
 
 	ctrl.addImagePolicyObservers()
 	klog.Info("added image policy observers")
 
-	ctrl.addCRIOCPObservers()
-	klog.Info("added CRIOCredentialProviderConfig observers")
-
-	if ctrl.addedPolicyObservers || ctrl.addedCRIOCPObservers {
-		ctrl.configInformerFactory.Start(ctx.Done())
-	}
+	ctrl.configInformerFactory.Start(ctx.Done())
 
 	if ctrl.addedPolicyObservers {
 		listerCaches = append(listerCaches, ctrl.clusterImagePolicyListerSynced, ctrl.imagePolicyListerSynced)
-	}
-
-	if ctrl.addedCRIOCPObservers {
-		listerCaches = append(listerCaches, ctrl.criocpListerSynced)
 	}
 
 	if !cache.WaitForCacheSync(ctx.Done(), listerCaches...) {
@@ -336,17 +337,6 @@ func (ctrl *Controller) itmsConfUpdated(_, _ interface{}) {
 
 func (ctrl *Controller) itmsConfDeleted(_ interface{}) {
 	ctrl.imgQueue.Add("openshift-config")
-}
-
-func (ctrl *Controller) addCRIOCPObservers() {
-	ctrl.configInformerFactory.Config().V1().CRIOCredentialProviderConfigs().Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
-		AddFunc:    ctrl.criocpConfAdded,
-		UpdateFunc: ctrl.criocpConfUpdated,
-		DeleteFunc: ctrl.criocpConfDeleted,
-	})
-	ctrl.criocpLister = ctrl.configInformerFactory.Config().V1().CRIOCredentialProviderConfigs().Lister()
-	ctrl.criocpListerSynced = ctrl.configInformerFactory.Config().V1().CRIOCredentialProviderConfigs().Informer().HasSynced
-	ctrl.addedCRIOCPObservers = true
 }
 
 func (ctrl *Controller) criocpConfAdded(_ interface{}) {
@@ -1068,11 +1058,6 @@ func (ctrl *Controller) syncCRIOCredentialProviderConfig(key string) error {
 	defer func() {
 		klog.V(4).Infof("Finished syncing CRIOCredentialProvider config %q (%v)", key, time.Since(startTime))
 	}()
-
-	if !ctrl.addedCRIOCPObservers {
-		klog.V(2).Infof("CRIOCredentialProviderConfig observer not added, skipping sync")
-		return nil
-	}
 
 	var (
 		crioCredentialProviderConfig *apicfgv1.CRIOCredentialProviderConfig

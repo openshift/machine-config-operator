@@ -350,10 +350,6 @@ func (f *fixture) runController(mcpname string, expectError bool) {
 		c.addImagePolicyObservers()
 		c.addedPolicyObservers = true
 	}
-	if !c.addedCRIOCPObservers {
-		c.addCRIOCPObservers()
-		c.addedCRIOCPObservers = true
-	}
 	err := c.syncImgHandler(mcpname)
 	if !expectError && err != nil {
 		f.t.Errorf("error syncing image config: %v", err)
