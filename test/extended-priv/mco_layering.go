@@ -1255,7 +1255,7 @@ RUN printf '[baseos]\nname=CentOS-$releasever - Base\nbaseurl=http://mirror.stre
 	})
 
 	// AI-assisted test case creation
-	g.It("[PolarionID:85529][OTP][Skipped:Disconnected] Use temporary policy.json when using osImage from local", func() {
+	g.It("[PolarionID:85529][OTP][Skipped:Disconnected] Use temporary policy.json when using osImage from local", g.Label("known-issue: OCPBUGS-130967"), func() {
 		var (
 			testID             = GetCurrentTestPolarionIDNumber()
 			pinnedImageSetName = fmt.Sprintf("tc-%s-pinned-os-image", testID)

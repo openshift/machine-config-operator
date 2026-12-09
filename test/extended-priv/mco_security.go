@@ -1113,7 +1113,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		logger.Infof("OK!\n")
 	})
 
-	g.It("[PolarionID:65208][OTP] Check the visibility of certificates [Serial]", func() {
+	g.It("[PolarionID:65208][OTP] Check the visibility of certificates [Serial]", g.Label("known-issue-no-skip: OCPBUGS-144923"), func() {
 		var (
 			cc   = NewControllerConfig(oc.AsAdmin(), "machine-config-controller")
 			mMcp = NewMachineConfigPool(oc.AsAdmin(), MachineConfigPoolMaster)
