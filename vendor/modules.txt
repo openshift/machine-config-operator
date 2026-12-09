@@ -4,7 +4,34 @@
 # 4d63.com/gochecknoglobals v0.2.1
 ## explicit; go 1.15
 4d63.com/gochecknoglobals/checknoglobals
-# cel.dev/expr v0.25.1
+# cel.dev/cel-go v0.33.4
+## explicit; go 1.23.0
+cel.dev/cel-go/cel
+cel.dev/cel-go/cel/async
+cel.dev/cel-go/checker
+cel.dev/cel-go/checker/decls
+cel.dev/cel-go/common
+cel.dev/cel-go/common/ast
+cel.dev/cel-go/common/containers
+cel.dev/cel-go/common/cost
+cel.dev/cel-go/common/debug
+cel.dev/cel-go/common/decls
+cel.dev/cel-go/common/env
+cel.dev/cel-go/common/functions
+cel.dev/cel-go/common/operators
+cel.dev/cel-go/common/overloads
+cel.dev/cel-go/common/runes
+cel.dev/cel-go/common/stdlib
+cel.dev/cel-go/common/types
+cel.dev/cel-go/common/types/pb
+cel.dev/cel-go/common/types/ref
+cel.dev/cel-go/common/types/traits
+cel.dev/cel-go/ext
+cel.dev/cel-go/interpreter
+cel.dev/cel-go/interpreter/functions
+cel.dev/cel-go/parser
+cel.dev/cel-go/parser/gen
+# cel.dev/expr v0.25.3
 ## explicit; go 1.23.0
 cel.dev/expr
 # cyphar.com/go-pathrs v0.2.5
@@ -71,9 +98,6 @@ github.com/InVisionApp/go-health/checkers
 # github.com/InVisionApp/go-logger v1.0.1
 ## explicit
 github.com/InVisionApp/go-logger
-# github.com/JeffAshton/win_pdh v0.0.0-20161109143554-76bb4ee9f0ab
-## explicit
-github.com/JeffAshton/win_pdh
 # github.com/MakeNowJust/heredoc v1.0.0
 ## explicit; go 1.12
 github.com/MakeNowJust/heredoc
@@ -87,14 +111,6 @@ github.com/Microsoft/go-winio/internal/fs
 github.com/Microsoft/go-winio/internal/socket
 github.com/Microsoft/go-winio/internal/stringbuffer
 github.com/Microsoft/go-winio/pkg/guid
-# github.com/Microsoft/hnslib v0.1.3
-## explicit; go 1.22.0
-github.com/Microsoft/hnslib
-github.com/Microsoft/hnslib/internal/hns
-github.com/Microsoft/hnslib/internal/interop
-# github.com/NYTimes/gziphandler v1.1.1
-## explicit; go 1.11
-github.com/NYTimes/gziphandler
 # github.com/OpenPeeDeeP/depguard/v2 v2.2.0
 ## explicit; go 1.20
 github.com/OpenPeeDeeP/depguard/v2
@@ -286,7 +302,7 @@ github.com/cenkalti/backoff/v5
 # github.com/cespare/xxhash/v2 v2.3.0
 ## explicit; go 1.11
 github.com/cespare/xxhash/v2
-# github.com/chai2010/gettext-go v1.0.2
+# github.com/chai2010/gettext-go v1.0.3
 ## explicit; go 1.14
 github.com/chai2010/gettext-go
 github.com/chai2010/gettext-go/mo
@@ -318,22 +334,9 @@ github.com/cloudflare/circl/math/mlsbset
 github.com/cloudflare/circl/sign
 github.com/cloudflare/circl/sign/ed25519
 github.com/cloudflare/circl/sign/ed448
-# github.com/container-storage-interface/spec v1.12.1-0.20260720052920-cd9e7ad1ae09
-## explicit; go 1.24.0
-github.com/container-storage-interface/spec/lib/go/csi
-# github.com/containerd/containerd/api v1.11.1
-## explicit; go 1.24.0
-github.com/containerd/containerd/api/services/containers/v1
-github.com/containerd/containerd/api/services/tasks/v1
-github.com/containerd/containerd/api/services/version/v1
-github.com/containerd/containerd/api/types
-github.com/containerd/containerd/api/types/task
-# github.com/containerd/log v0.1.0
-## explicit; go 1.20
-github.com/containerd/log
-# github.com/containerd/ttrpc v1.2.9
+# github.com/container-storage-interface/spec v1.14.0
 ## explicit; go 1.25.0
-github.com/containerd/ttrpc
+github.com/container-storage-interface/spec/lib/go/csi
 # github.com/containerd/typeurl/v2 v2.3.0
 ## explicit; go 1.21
 github.com/containerd/typeurl/v2
@@ -418,9 +421,7 @@ github.com/coreos/go-semver/semver
 github.com/coreos/go-systemd/unit
 # github.com/coreos/go-systemd/v22 v22.7.0
 ## explicit; go 1.23
-github.com/coreos/go-systemd/v22/daemon
 github.com/coreos/go-systemd/v22/dbus
-github.com/coreos/go-systemd/v22/journal
 github.com/coreos/go-systemd/v22/unit
 # github.com/coreos/ign-converter v0.0.0-20260420141348-5351d3e16080
 ## explicit; go 1.24.0
@@ -508,7 +509,6 @@ github.com/curioswitch/go-reassign/internal/analyzer
 github.com/cyberphone/json-canonicalization/go/src/webpki.org/jsoncanonicalizer
 # github.com/cyphar/filepath-securejoin v0.7.0
 ## explicit; go 1.18
-github.com/cyphar/filepath-securejoin
 github.com/cyphar/filepath-securejoin/internal/consts
 github.com/cyphar/filepath-securejoin/pathrs-lite
 github.com/cyphar/filepath-securejoin/pathrs-lite/internal
@@ -557,7 +557,7 @@ github.com/docker/go-connections/tlsconfig
 # github.com/docker/go-units v0.5.0
 ## explicit
 github.com/docker/go-units
-# github.com/emicklei/go-restful/v3 v3.13.0
+# github.com/emicklei/go-restful/v3 v3.14.0
 ## explicit; go 1.13
 github.com/emicklei/go-restful/v3
 github.com/emicklei/go-restful/v3/log
@@ -580,8 +580,8 @@ github.com/fatih/color
 # github.com/fatih/structtag v1.2.0
 ## explicit; go 1.12
 github.com/fatih/structtag
-# github.com/felixge/httpsnoop v1.0.4
-## explicit; go 1.13
+# github.com/felixge/httpsnoop v1.1.0
+## explicit; go 1.25
 github.com/felixge/httpsnoop
 # github.com/firefart/nonamedreturns v1.0.5
 ## explicit; go 1.18
@@ -590,7 +590,7 @@ github.com/firefart/nonamedreturns/analyzer
 ## explicit; go 1.17
 github.com/fsnotify/fsnotify
 github.com/fsnotify/fsnotify/internal
-# github.com/fxamacker/cbor/v2 v2.9.2
+# github.com/fxamacker/cbor/v2 v2.9.4
 ## explicit; go 1.20
 github.com/fxamacker/cbor/v2
 # github.com/fzipp/gocyclo v0.6.0
@@ -609,10 +609,10 @@ github.com/go-critic/go-critic/checkers/internal/astwalk
 github.com/go-critic/go-critic/checkers/internal/lintutil
 github.com/go-critic/go-critic/checkers/rulesdata
 github.com/go-critic/go-critic/linter
-# github.com/go-errors/errors v1.4.2
+# github.com/go-errors/errors v1.5.1
 ## explicit; go 1.14
 github.com/go-errors/errors
-# github.com/go-logr/logr v1.4.3
+# github.com/go-logr/logr v1.4.4
 ## explicit; go 1.18
 github.com/go-logr/logr
 github.com/go-logr/logr/funcr
@@ -635,12 +635,12 @@ github.com/go-openapi/analysis/internal/flatten/sortref
 # github.com/go-openapi/errors v0.22.7
 ## explicit; go 1.24.0
 github.com/go-openapi/errors
-# github.com/go-openapi/jsonpointer v1.0.0
-## explicit; go 1.25.0
+# github.com/go-openapi/jsonpointer v1.0.2
+## explicit; go 1.26.0
 github.com/go-openapi/jsonpointer
 github.com/go-openapi/jsonpointer/jsonname
-# github.com/go-openapi/jsonreference v1.0.0
-## explicit; go 1.25.0
+# github.com/go-openapi/jsonreference v1.0.2
+## explicit; go 1.26.0
 github.com/go-openapi/jsonreference
 github.com/go-openapi/jsonreference/internal
 # github.com/go-openapi/loads v0.23.3
@@ -662,8 +662,8 @@ github.com/go-openapi/swag
 # github.com/go-openapi/swag/cmdutils v0.27.1
 ## explicit; go 1.25.0
 github.com/go-openapi/swag/cmdutils
-# github.com/go-openapi/swag/conv v0.27.1
-## explicit; go 1.25.0
+# github.com/go-openapi/swag/conv v0.29.2
+## explicit; go 1.26.0
 github.com/go-openapi/swag/conv
 # github.com/go-openapi/swag/fileutils v0.27.1
 ## explicit; go 1.25.0
@@ -671,8 +671,8 @@ github.com/go-openapi/swag/fileutils
 # github.com/go-openapi/swag/jsonname v0.26.0
 ## explicit; go 1.25.0
 github.com/go-openapi/swag/jsonname
-# github.com/go-openapi/swag/jsonutils v0.27.1
-## explicit; go 1.25.0
+# github.com/go-openapi/swag/jsonutils v0.29.2
+## explicit; go 1.26.0
 github.com/go-openapi/swag/jsonutils
 github.com/go-openapi/swag/jsonutils/adapters
 github.com/go-openapi/swag/jsonutils/adapters/ifaces
@@ -686,14 +686,14 @@ github.com/go-openapi/swag/mangling
 # github.com/go-openapi/swag/netutils v0.27.1
 ## explicit; go 1.25.0
 github.com/go-openapi/swag/netutils
-# github.com/go-openapi/swag/pools v0.27.1
-## explicit; go 1.25.0
+# github.com/go-openapi/swag/pools v0.29.2
+## explicit; go 1.26.0
 github.com/go-openapi/swag/pools
 # github.com/go-openapi/swag/stringutils v0.27.1
 ## explicit; go 1.25.0
 github.com/go-openapi/swag/stringutils
-# github.com/go-openapi/swag/typeutils v0.27.1
-## explicit; go 1.25.0
+# github.com/go-openapi/swag/typeutils v0.29.2
+## explicit; go 1.26.0
 github.com/go-openapi/swag/typeutils
 # github.com/go-openapi/swag/yamlutils v0.27.1
 ## explicit; go 1.25.0
@@ -742,7 +742,7 @@ github.com/gobwas/glob/syntax/ast
 github.com/gobwas/glob/syntax/lexer
 github.com/gobwas/glob/util/runes
 github.com/gobwas/glob/util/strings
-# github.com/godbus/dbus/v5 v5.2.2
+# github.com/godbus/dbus/v5 v5.2.4
 ## explicit; go 1.20
 github.com/godbus/dbus/v5
 # github.com/gofrs/flock v0.13.0
@@ -751,9 +751,6 @@ github.com/gofrs/flock
 # github.com/golang/groupcache v0.0.0-20241129210726-2c02b8208cf8
 ## explicit; go 1.20
 github.com/golang/groupcache/lru
-# github.com/golang/protobuf v1.5.4
-## explicit; go 1.17
-github.com/golang/protobuf/proto
 # github.com/golangci/dupl v0.0.0-20180902072040-3e9179ac440a
 ## explicit
 github.com/golangci/dupl
@@ -926,48 +923,6 @@ github.com/golangci/unconvert
 # github.com/google/btree v1.1.3
 ## explicit; go 1.18
 github.com/google/btree
-# github.com/google/cadvisor/lib v0.60.5
-## explicit; go 1.25.0
-github.com/google/cadvisor/lib/cache/memory
-github.com/google/cadvisor/lib/cadvisorflags
-github.com/google/cadvisor/lib/container
-github.com/google/cadvisor/lib/container/common
-github.com/google/cadvisor/lib/container/containerd
-github.com/google/cadvisor/lib/container/containerd/containers
-github.com/google/cadvisor/lib/container/containerd/identifiers
-github.com/google/cadvisor/lib/container/containerd/install
-github.com/google/cadvisor/lib/container/containerd/namespaces
-github.com/google/cadvisor/lib/container/containerd/pkg/dialer
-github.com/google/cadvisor/lib/container/crio
-github.com/google/cadvisor/lib/container/crio/install
-github.com/google/cadvisor/lib/container/libcontainer
-github.com/google/cadvisor/lib/container/raw
-github.com/google/cadvisor/lib/container/systemd
-github.com/google/cadvisor/lib/container/systemd/install
-github.com/google/cadvisor/lib/fs
-github.com/google/cadvisor/lib/fs/btrfs
-github.com/google/cadvisor/lib/fs/btrfs/install
-github.com/google/cadvisor/lib/fs/nfs
-github.com/google/cadvisor/lib/fs/nfs/install
-github.com/google/cadvisor/lib/fs/overlay
-github.com/google/cadvisor/lib/fs/overlay/install
-github.com/google/cadvisor/lib/fs/tmpfs
-github.com/google/cadvisor/lib/fs/tmpfs/install
-github.com/google/cadvisor/lib/fs/vfs
-github.com/google/cadvisor/lib/fs/vfs/install
-github.com/google/cadvisor/lib/fs/zfs
-github.com/google/cadvisor/lib/fs/zfs/install
-github.com/google/cadvisor/lib/machine
-github.com/google/cadvisor/lib/manager
-github.com/google/cadvisor/lib/metrics
-github.com/google/cadvisor/lib/model
-github.com/google/cadvisor/lib/stats
-github.com/google/cadvisor/lib/storage
-github.com/google/cadvisor/lib/utils
-github.com/google/cadvisor/lib/utils/sysfs
-github.com/google/cadvisor/lib/utils/sysinfo
-github.com/google/cadvisor/lib/version
-github.com/google/cadvisor/lib/watcher
 # github.com/google/cel-go v0.29.2
 ## explicit; go 1.23.0
 github.com/google/cel-go/cel
@@ -988,12 +943,10 @@ github.com/google/cel-go/common/types
 github.com/google/cel-go/common/types/pb
 github.com/google/cel-go/common/types/ref
 github.com/google/cel-go/common/types/traits
-github.com/google/cel-go/ext
 github.com/google/cel-go/interpreter
-github.com/google/cel-go/interpreter/functions
 github.com/google/cel-go/parser
 github.com/google/cel-go/parser/gen
-# github.com/google/gnostic-models v0.7.0
+# github.com/google/gnostic-models v0.7.1
 ## explicit; go 1.22
 github.com/google/gnostic-models/compiler
 github.com/google/gnostic-models/extensions
@@ -1003,7 +956,6 @@ github.com/google/gnostic-models/openapiv3
 # github.com/google/go-cmp v0.7.0
 ## explicit; go 1.21
 github.com/google/go-cmp/cmp
-github.com/google/go-cmp/cmp/cmpopts
 github.com/google/go-cmp/cmp/internal/diff
 github.com/google/go-cmp/cmp/internal/flags
 github.com/google/go-cmp/cmp/internal/function
@@ -1048,16 +1000,9 @@ github.com/gostaticanalysis/forcetypeassert
 # github.com/gostaticanalysis/nilerr v0.1.1
 ## explicit; go 1.15
 github.com/gostaticanalysis/nilerr
-# github.com/grpc-ecosystem/go-grpc-middleware/providers/prometheus v1.1.0
-## explicit; go 1.21
-github.com/grpc-ecosystem/go-grpc-middleware/providers/prometheus
-# github.com/grpc-ecosystem/go-grpc-middleware/v2 v2.3.3
-## explicit; go 1.23.0
-github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors
 # github.com/grpc-ecosystem/grpc-gateway/v2 v2.29.0
 ## explicit; go 1.25.0
 github.com/grpc-ecosystem/grpc-gateway/v2/internal/httprule
-github.com/grpc-ecosystem/grpc-gateway/v2/protoc-gen-openapiv2/options
 github.com/grpc-ecosystem/grpc-gateway/v2/runtime
 github.com/grpc-ecosystem/grpc-gateway/v2/utilities
 # github.com/hashicorp/errwrap v1.1.0
@@ -1092,9 +1037,6 @@ github.com/jjti/go-spancheck
 # github.com/josephburnett/jd v1.9.2
 ## explicit; go 1.18
 github.com/josephburnett/jd/v2
-# github.com/json-iterator/go v1.1.12
-## explicit; go 1.12
-github.com/json-iterator/go
 # github.com/julz/importas v0.2.0
 ## explicit; go 1.20
 github.com/julz/importas
@@ -1196,19 +1138,10 @@ github.com/moby/sys/mountinfo
 # github.com/moby/sys/user v0.4.1
 ## explicit; go 1.18
 github.com/moby/sys/user
-# github.com/moby/sys/userns v0.1.0
-## explicit; go 1.21
-github.com/moby/sys/userns
 # github.com/moby/term v0.5.2
 ## explicit; go 1.18
 github.com/moby/term
 github.com/moby/term/windows
-# github.com/modern-go/concurrent v0.0.0-20180306012644-bacd9c7ef1dd
-## explicit
-github.com/modern-go/concurrent
-# github.com/modern-go/reflect2 v1.0.3-0.20250322232337-35a7c28c31ee
-## explicit; go 1.12
-github.com/modern-go/reflect2
 # github.com/monochromegane/go-gitignore v0.0.0-20200626010858-205db1a8cc00
 ## explicit
 github.com/monochromegane/go-gitignore
@@ -1220,9 +1153,6 @@ github.com/moricho/tparallel/pkg/ssainstr
 # github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822
 ## explicit
 github.com/munnerz/goautoneg
-# github.com/mxk/go-flowrate v0.0.0-20140419014527-cca7078d478f
-## explicit
-github.com/mxk/go-flowrate/flowrate
 # github.com/nakabonne/nestif v0.3.1
 ## explicit; go 1.15
 github.com/nakabonne/nestif
@@ -1281,8 +1211,8 @@ github.com/onsi/ginkgo/v2/internal/reporters
 github.com/onsi/ginkgo/v2/internal/testingtproxy
 github.com/onsi/ginkgo/v2/reporters
 github.com/onsi/ginkgo/v2/types
-# github.com/onsi/gomega v1.40.0
-## explicit; go 1.24.0
+# github.com/onsi/gomega v1.44.0
+## explicit; go 1.25.0
 github.com/onsi/gomega
 github.com/onsi/gomega/format
 github.com/onsi/gomega/gcustom
@@ -1295,16 +1225,6 @@ github.com/onsi/gomega/matchers/support/goraph/edge
 github.com/onsi/gomega/matchers/support/goraph/node
 github.com/onsi/gomega/matchers/support/goraph/util
 github.com/onsi/gomega/types
-# github.com/opencontainers/cgroups v0.0.7
-## explicit; go 1.24.0
-github.com/opencontainers/cgroups
-github.com/opencontainers/cgroups/devices/config
-github.com/opencontainers/cgroups/fs
-github.com/opencontainers/cgroups/fs2
-github.com/opencontainers/cgroups/fscommon
-github.com/opencontainers/cgroups/internal/path
-github.com/opencontainers/cgroups/manager
-github.com/opencontainers/cgroups/systemd
 # github.com/opencontainers/go-digest v1.0.0
 ## explicit; go 1.13
 github.com/opencontainers/go-digest
@@ -1320,7 +1240,7 @@ github.com/opencontainers/runtime-spec/specs-go
 github.com/opencontainers/selinux/go-selinux
 github.com/opencontainers/selinux/go-selinux/label
 github.com/opencontainers/selinux/pkg/pwalkdir
-# github.com/openshift-eng/openshift-tests-extension v0.0.0-20260812190735-a8b44e9f9fed
+# github.com/openshift-eng/openshift-tests-extension v0.0.0-20261026111431-8782e72e5a1f
 ## explicit; go 1.23.0
 github.com/openshift-eng/openshift-tests-extension/pkg/cmd
 github.com/openshift-eng/openshift-tests-extension/pkg/cmd/cmdimages
@@ -1336,11 +1256,12 @@ github.com/openshift-eng/openshift-tests-extension/pkg/ginkgo
 github.com/openshift-eng/openshift-tests-extension/pkg/junit
 github.com/openshift-eng/openshift-tests-extension/pkg/util/sets
 github.com/openshift-eng/openshift-tests-extension/pkg/version
-# github.com/openshift/api v0.0.0-20261023091600-9809689a2448
-## explicit; go 1.26.0
+# github.com/openshift/api v0.0.0-20261206012634-f5f963afb4da => github.com/jacobsee/openshift-api v0.0.0-20261206012634-f5f963afb4da
+## explicit; go 1.27.0
 github.com/openshift/api
 github.com/openshift/api/annotations
 github.com/openshift/api/apiextensions
+github.com/openshift/api/apiextensions/v1
 github.com/openshift/api/apiextensions/v1alpha1
 github.com/openshift/api/apiserver
 github.com/openshift/api/apiserver/v1
@@ -1426,8 +1347,8 @@ github.com/openshift/api/template
 github.com/openshift/api/template/v1
 github.com/openshift/api/user
 github.com/openshift/api/user/v1
-# github.com/openshift/client-go v0.0.0-20261026144452-41e357d76bc8
-## explicit; go 1.26.0
+# github.com/openshift/client-go v0.0.0-20261206012949-e2d2a8d426f0 => github.com/jacobsee/client-go v0.0.0-20261206012949-e2d2a8d426f0
+## explicit; go 1.27.0
 github.com/openshift/client-go/apps/applyconfigurations/apps/v1
 github.com/openshift/client-go/apps/applyconfigurations/internal
 github.com/openshift/client-go/apps/clientset/versioned
@@ -1581,12 +1502,10 @@ github.com/openshift/client-go/user/clientset/versioned/typed/user/v1
 github.com/openshift/imagebuilder/dockerfile/command
 github.com/openshift/imagebuilder/dockerfile/parser
 github.com/openshift/imagebuilder/internal
-# github.com/openshift/library-go v0.0.0-20261030161254-298cf2d19148
-## explicit; go 1.26.0
+# github.com/openshift/library-go v0.0.0-20261206013053-5a5f1f14276b => github.com/jacobsee/library-go v0.0.0-20261206013053-5a5f1f14276b
+## explicit; go 1.27.0
 github.com/openshift/library-go/pkg/apiserver/jsonpatch
-github.com/openshift/library-go/pkg/authorization/hardcodedauthorizer
 github.com/openshift/library-go/pkg/certs
-github.com/openshift/library-go/pkg/client/openshiftrestmapper
 github.com/openshift/library-go/pkg/cloudprovider
 github.com/openshift/library-go/pkg/config/clusteroperator/v1helpers
 github.com/openshift/library-go/pkg/config/clusterstatus
@@ -1610,15 +1529,18 @@ github.com/openshift/library-go/pkg/pki
 # github.com/openshift/runtime-utils v0.0.0-20230921210328-7bdb5b9c177b
 ## explicit; go 1.18
 github.com/openshift/runtime-utils/pkg/registries
+# github.com/pandatix/go-abnf v0.5.5
+## explicit; go 1.26.0
+github.com/pandatix/go-abnf
 # github.com/pelletier/go-toml/v2 v2.3.1
 ## explicit; go 1.21.0
 github.com/pelletier/go-toml/v2
 github.com/pelletier/go-toml/v2/internal/characters
 github.com/pelletier/go-toml/v2/internal/tracker
 github.com/pelletier/go-toml/v2/unstable
-# github.com/peterbourgon/diskv v2.0.1+incompatible
-## explicit
-github.com/peterbourgon/diskv
+# github.com/peterbourgon/diskv/v3 v3.0.1
+## explicit; go 1.12
+github.com/peterbourgon/diskv/v3
 # github.com/pkg/errors v0.9.1
 ## explicit
 github.com/pkg/errors
@@ -1634,8 +1556,8 @@ github.com/polyfloyd/go-errorlint/errorlint
 # github.com/proglottis/gpgme v0.1.4
 ## explicit; go 1.17
 github.com/proglottis/gpgme
-# github.com/prometheus/client_golang v1.24.0
-## explicit; go 1.25.0
+# github.com/prometheus/client_golang v1.25.0
+## explicit; go 1.26.0
 github.com/prometheus/client_golang/internal/github.com/golang/gddo/httputil
 github.com/prometheus/client_golang/internal/github.com/golang/gddo/httputil/header
 github.com/prometheus/client_golang/prometheus
@@ -1646,18 +1568,18 @@ github.com/prometheus/client_golang/prometheus/promhttp/internal
 github.com/prometheus/client_golang/prometheus/testutil
 github.com/prometheus/client_golang/prometheus/testutil/promlint
 github.com/prometheus/client_golang/prometheus/testutil/promlint/validations
-# github.com/prometheus/client_model v0.6.2
-## explicit; go 1.22.0
+# github.com/prometheus/client_model v0.6.3
+## explicit; go 1.23
 github.com/prometheus/client_model/go
-# github.com/prometheus/common v0.70.0
-## explicit; go 1.25.0
+# github.com/prometheus/common v0.73.1
+## explicit; go 1.26.0
 github.com/prometheus/common/expfmt
 github.com/prometheus/common/model
-# github.com/prometheus/procfs v0.21.1
+# github.com/prometheus/procfs v0.22.0
 ## explicit; go 1.25.0
 github.com/prometheus/procfs
 github.com/prometheus/procfs/internal/fs
-github.com/prometheus/procfs/internal/util
+github.com/prometheus/procfs/internal/parsers
 # github.com/quasilyte/go-ruleguard v0.4.3-0.20240823090925-0fe6f58b47b1
 ## explicit; go 1.19
 github.com/quasilyte/go-ruleguard/internal/goenv
@@ -1767,8 +1689,8 @@ github.com/sigstore/sigstore/pkg/cryptoutils
 github.com/sigstore/sigstore/pkg/signature
 github.com/sigstore/sigstore/pkg/signature/options
 github.com/sigstore/sigstore/pkg/signature/payload
-# github.com/sirupsen/logrus v1.9.4
-## explicit; go 1.17
+# github.com/sirupsen/logrus v1.10.2
+## explicit; go 1.23
 github.com/sirupsen/logrus
 # github.com/sivchari/containedctx v1.0.3
 ## explicit; go 1.17
@@ -1953,50 +1875,21 @@ go-simpler.org/musttag
 # go-simpler.org/sloglint v0.7.2
 ## explicit; go 1.21
 go-simpler.org/sloglint
-# go.etcd.io/etcd/api/v3 v3.7.0
-## explicit; go 1.26
-go.etcd.io/etcd/api/v3/authpb
-go.etcd.io/etcd/api/v3/etcdserverpb
-go.etcd.io/etcd/api/v3/membershippb
-go.etcd.io/etcd/api/v3/mvccpb
-go.etcd.io/etcd/api/v3/v3rpc/rpctypes
-go.etcd.io/etcd/api/v3/version
-go.etcd.io/etcd/api/v3/versionpb
-# go.etcd.io/etcd/client/pkg/v3 v3.7.0
-## explicit; go 1.26
-go.etcd.io/etcd/client/pkg/v3/fileutil
-go.etcd.io/etcd/client/pkg/v3/logutil
-go.etcd.io/etcd/client/pkg/v3/systemd
-go.etcd.io/etcd/client/pkg/v3/tlsutil
-go.etcd.io/etcd/client/pkg/v3/transport
-go.etcd.io/etcd/client/pkg/v3/types
-go.etcd.io/etcd/client/pkg/v3/verify
-# go.etcd.io/etcd/client/v3 v3.7.0
-## explicit; go 1.26
-go.etcd.io/etcd/client/v3
-go.etcd.io/etcd/client/v3/credentials
-go.etcd.io/etcd/client/v3/internal/endpoint
-go.etcd.io/etcd/client/v3/internal/resolver
-go.etcd.io/etcd/client/v3/kubernetes
 # go.opentelemetry.io/auto/sdk v1.2.1
 ## explicit; go 1.24.0
 go.opentelemetry.io/auto/sdk
 go.opentelemetry.io/auto/sdk/internal/telemetry
-# go.opentelemetry.io/contrib/instrumentation/github.com/emicklei/go-restful/otelrestful v0.69.0
-## explicit; go 1.25.0
-go.opentelemetry.io/contrib/instrumentation/github.com/emicklei/go-restful/otelrestful
-go.opentelemetry.io/contrib/instrumentation/github.com/emicklei/go-restful/otelrestful/internal/semconv
-# go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc v0.69.0
-## explicit; go 1.25.0
+# go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc v0.72.0
+## explicit; go 1.26.0
 go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc
 go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc/internal
-# go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.69.0
-## explicit; go 1.25.0
+# go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.72.0
+## explicit; go 1.26.0
 go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp
 go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp/internal/request
 go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp/internal/semconv
-# go.opentelemetry.io/otel v1.44.0
-## explicit; go 1.25.0
+# go.opentelemetry.io/otel v1.47.0
+## explicit; go 1.26.0
 go.opentelemetry.io/otel
 go.opentelemetry.io/otel/attribute
 go.opentelemetry.io/otel/attribute/internal
@@ -2007,17 +1900,19 @@ go.opentelemetry.io/otel/internal/baggage
 go.opentelemetry.io/otel/internal/errorhandler
 go.opentelemetry.io/otel/internal/global
 go.opentelemetry.io/otel/propagation
+go.opentelemetry.io/otel/propagation/internal/hextable
+go.opentelemetry.io/otel/semconv/internal/metricpool
 go.opentelemetry.io/otel/semconv/v1.37.0
 go.opentelemetry.io/otel/semconv/v1.37.0/rpcconv
-go.opentelemetry.io/otel/semconv/v1.41.0
-go.opentelemetry.io/otel/semconv/v1.41.0/httpconv
-go.opentelemetry.io/otel/semconv/v1.41.0/otelconv
-go.opentelemetry.io/otel/semconv/v1.41.0/rpcconv
-# go.opentelemetry.io/otel/exporters/otlp/otlptrace v1.44.0
-## explicit; go 1.25.0
+go.opentelemetry.io/otel/semconv/v1.43.0
+go.opentelemetry.io/otel/semconv/v1.43.0/httpconv
+go.opentelemetry.io/otel/semconv/v1.43.0/otelconv
+go.opentelemetry.io/otel/semconv/v1.43.0/rpcconv
+# go.opentelemetry.io/otel/exporters/otlp/otlptrace v1.47.0
+## explicit; go 1.26.0
 go.opentelemetry.io/otel/exporters/otlp/otlptrace
 go.opentelemetry.io/otel/exporters/otlp/otlptrace/internal/tracetransform
-# go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc v1.44.0
+# go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc v1.45.0
 ## explicit; go 1.25.0
 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc
 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc/internal
@@ -2027,28 +1922,33 @@ go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc/internal/observ
 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc/internal/otlpconfig
 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc/internal/retry
 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc/internal/x
-# go.opentelemetry.io/otel/metric v1.44.0
-## explicit; go 1.25.0
+# go.opentelemetry.io/otel/log v1.47.0
+## explicit; go 1.26.0
+go.opentelemetry.io/otel/log
+go.opentelemetry.io/otel/log/embedded
+# go.opentelemetry.io/otel/metric v1.47.0
+## explicit; go 1.26.0
 go.opentelemetry.io/otel/metric
 go.opentelemetry.io/otel/metric/embedded
 go.opentelemetry.io/otel/metric/noop
-# go.opentelemetry.io/otel/sdk v1.44.0
-## explicit; go 1.25.0
+# go.opentelemetry.io/otel/sdk v1.47.0
+## explicit; go 1.26.0
 go.opentelemetry.io/otel/sdk
 go.opentelemetry.io/otel/sdk/instrumentation
+go.opentelemetry.io/otel/sdk/internal/attrnorm
 go.opentelemetry.io/otel/sdk/internal/x
 go.opentelemetry.io/otel/sdk/resource
 go.opentelemetry.io/otel/sdk/trace
 go.opentelemetry.io/otel/sdk/trace/internal/env
 go.opentelemetry.io/otel/sdk/trace/internal/observ
-# go.opentelemetry.io/otel/trace v1.44.0
-## explicit; go 1.25.0
+# go.opentelemetry.io/otel/trace v1.47.0
+## explicit; go 1.26.0
 go.opentelemetry.io/otel/trace
 go.opentelemetry.io/otel/trace/embedded
 go.opentelemetry.io/otel/trace/internal/telemetry
 go.opentelemetry.io/otel/trace/noop
-# go.opentelemetry.io/proto/otlp v1.10.0
-## explicit; go 1.24.0
+# go.opentelemetry.io/proto/otlp v1.11.0
+## explicit; go 1.25.0
 go.opentelemetry.io/proto/otlp/collector/trace/v1
 go.opentelemetry.io/proto/otlp/common/v1
 go.opentelemetry.io/proto/otlp/resource/v1
@@ -2058,9 +1958,6 @@ go.opentelemetry.io/proto/otlp/trace/v1
 go.podman.io/storage/pkg/mount
 go.podman.io/storage/pkg/regexp
 go.podman.io/storage/pkg/system
-# go.uber.org/atomic v1.12.0
-## explicit; go 1.18
-go.uber.org/atomic
 # go.uber.org/automaxprocs v1.6.0
 ## explicit; go 1.20
 go.uber.org/automaxprocs/internal/cgroups
@@ -2080,7 +1977,6 @@ go.uber.org/zap/internal/exit
 go.uber.org/zap/internal/pool
 go.uber.org/zap/internal/stacktrace
 go.uber.org/zap/zapcore
-go.uber.org/zap/zapgrpc
 # go.yaml.in/yaml/v2 v2.4.4
 ## explicit; go 1.15
 go.yaml.in/yaml/v2
@@ -2116,8 +2012,8 @@ golang.org/x/crypto/scrypt
 golang.org/x/crypto/sha3
 golang.org/x/crypto/ssh
 golang.org/x/crypto/ssh/internal/bcrypt_pbkdf
-# golang.org/x/exp v0.0.0-20260727155853-b88d891fe743
-## explicit; go 1.25.0
+# golang.org/x/exp v0.0.0-20260908205506-85c1c2202aba
+## explicit; go 1.26.0
 golang.org/x/exp/constraints
 golang.org/x/exp/maps
 golang.org/x/exp/slices
@@ -2146,8 +2042,8 @@ golang.org/x/net/internal/timeseries
 golang.org/x/net/proxy
 golang.org/x/net/trace
 golang.org/x/net/websocket
-# golang.org/x/oauth2 v0.36.0
-## explicit; go 1.25.0
+# golang.org/x/oauth2 v0.37.0
+## explicit; go 1.26.0
 golang.org/x/oauth2
 golang.org/x/oauth2/internal
 # golang.org/x/sync v0.24.0
@@ -2162,8 +2058,6 @@ golang.org/x/sys/plan9
 golang.org/x/sys/unix
 golang.org/x/sys/windows
 golang.org/x/sys/windows/registry
-golang.org/x/sys/windows/svc
-golang.org/x/sys/windows/svc/mgr
 # golang.org/x/term v0.47.0
 ## explicit; go 1.26.0
 golang.org/x/term
@@ -2199,8 +2093,8 @@ golang.org/x/text/transform
 golang.org/x/text/unicode/bidi
 golang.org/x/text/unicode/norm
 golang.org/x/text/width
-# golang.org/x/time v0.15.0
-## explicit; go 1.25.0
+# golang.org/x/time v0.16.0
+## explicit; go 1.26.0
 golang.org/x/time/rate
 # golang.org/x/tools v0.51.0
 ## explicit; go 1.26.0
@@ -2291,18 +2185,18 @@ golang.org/x/tools/internal/typesinternal
 golang.org/x/tools/internal/typesinternal/typeindex
 golang.org/x/tools/internal/versions
 golang.org/x/tools/refactor/satisfy
-# google.golang.org/genproto/googleapis/api v0.0.0-20260526163538-3dc84a4a5aaa
+# google.golang.org/genproto/googleapis/api v0.0.0-20260817212433-ac3dfec99bb1
 ## explicit; go 1.25.0
 google.golang.org/genproto/googleapis/api
 google.golang.org/genproto/googleapis/api/annotations
 google.golang.org/genproto/googleapis/api/expr/v1alpha1
 google.golang.org/genproto/googleapis/api/httpbody
-# google.golang.org/genproto/googleapis/rpc v0.0.0-20260526163538-3dc84a4a5aaa
-## explicit; go 1.25.0
+# google.golang.org/genproto/googleapis/rpc v0.0.0-20260928230214-8a89bd6388cc
+## explicit; go 1.26.0
 google.golang.org/genproto/googleapis/rpc/errdetails
 google.golang.org/genproto/googleapis/rpc/status
-# google.golang.org/grpc v1.82.2
-## explicit; go 1.25.0
+# google.golang.org/grpc v1.85.0
+## explicit; go 1.26.0
 google.golang.org/grpc
 google.golang.org/grpc/attributes
 google.golang.org/grpc/backoff
@@ -2363,18 +2257,13 @@ google.golang.org/grpc/keepalive
 google.golang.org/grpc/mem
 google.golang.org/grpc/metadata
 google.golang.org/grpc/peer
-google.golang.org/grpc/reflection
-google.golang.org/grpc/reflection/grpc_reflection_v1
-google.golang.org/grpc/reflection/grpc_reflection_v1alpha
-google.golang.org/grpc/reflection/internal
 google.golang.org/grpc/resolver
 google.golang.org/grpc/resolver/dns
-google.golang.org/grpc/resolver/manual
 google.golang.org/grpc/serviceconfig
 google.golang.org/grpc/stats
 google.golang.org/grpc/status
 google.golang.org/grpc/tap
-# google.golang.org/protobuf v1.36.12-0.20260120151049-f2248ac996af
+# google.golang.org/protobuf v1.36.12
 ## explicit; go 1.23
 google.golang.org/protobuf/encoding/protodelim
 google.golang.org/protobuf/encoding/protojson
@@ -2427,9 +2316,6 @@ gopkg.in/evanphx/json-patch.v4
 # gopkg.in/inf.v0 v0.9.1
 ## explicit
 gopkg.in/inf.v0
-# gopkg.in/natefinch/lumberjack.v2 v2.2.1
-## explicit; go 1.13
-gopkg.in/natefinch/lumberjack.v2
 # gopkg.in/yaml.v2 v2.4.0
 ## explicit; go 1.15
 gopkg.in/yaml.v2
@@ -2615,15 +2501,14 @@ honnef.co/go/tools/stylecheck/st1021
 honnef.co/go/tools/stylecheck/st1022
 honnef.co/go/tools/stylecheck/st1023
 honnef.co/go/tools/unused
-# k8s.io/api v0.37.1 => github.com/openshift/kubernetes/staging/src/k8s.io/api v0.0.0-20261001225056-adecb44d9f88
-## explicit; go 1.26.0
+# k8s.io/api v0.38.0-rc.0 => github.com/harche/kubernetes/staging/src/k8s.io/api v0.0.0-20261208205004-2a7694b5caba
+## explicit; go 1.27.0
 k8s.io/api/admission/v1
 k8s.io/api/admission/v1beta1
 k8s.io/api/admissionregistration/v1
 k8s.io/api/admissionregistration/v1alpha1
 k8s.io/api/admissionregistration/v1beta1
 k8s.io/api/apidiscovery/v2
-k8s.io/api/apidiscovery/v2beta1
 k8s.io/api/apiserverinternal/v1alpha1
 k8s.io/api/apps/v1
 k8s.io/api/apps/v1beta1
@@ -2632,6 +2517,7 @@ k8s.io/api/authentication/v1
 k8s.io/api/authentication/v1alpha1
 k8s.io/api/authentication/v1beta1
 k8s.io/api/authorization/v1
+k8s.io/api/authorization/v1alpha1
 k8s.io/api/authorization/v1beta1
 k8s.io/api/autoscaling/v1
 k8s.io/api/autoscaling/v2
@@ -2677,28 +2563,37 @@ k8s.io/api/storage/v1alpha1
 k8s.io/api/storage/v1beta1
 k8s.io/api/storagemigration/v1
 k8s.io/api/storagemigration/v1beta1
-# k8s.io/apiextensions-apiserver v0.37.1 => github.com/openshift/kubernetes/staging/src/k8s.io/apiextensions-apiserver v0.0.0-20261001225056-adecb44d9f88
-## explicit; go 1.26.0
+# k8s.io/apiextensions-api v0.38.0-rc.0 => github.com/harche/kubernetes/staging/src/k8s.io/apiextensions-api v0.0.0-20261208205004-2a7694b5caba
+## explicit; go 1.27.0
+k8s.io/apiextensions-api/pkg/apis/apiextensions/v1
+k8s.io/apiextensions-api/pkg/apis/apiextensions/v1beta1
+k8s.io/apiextensions-api/pkg/client/applyconfiguration/apiextensions/v1
+k8s.io/apiextensions-api/pkg/client/applyconfiguration/apiextensions/v1beta1
+k8s.io/apiextensions-api/pkg/client/applyconfiguration/internal
+k8s.io/apiextensions-api/pkg/client/clientset/clientset
+k8s.io/apiextensions-api/pkg/client/clientset/clientset/scheme
+k8s.io/apiextensions-api/pkg/client/clientset/clientset/typed/apiextensions/v1
+k8s.io/apiextensions-api/pkg/client/clientset/clientset/typed/apiextensions/v1beta1
+k8s.io/apiextensions-api/pkg/client/informers/externalversions
+k8s.io/apiextensions-api/pkg/client/informers/externalversions/apiextensions
+k8s.io/apiextensions-api/pkg/client/informers/externalversions/apiextensions/v1
+k8s.io/apiextensions-api/pkg/client/informers/externalversions/apiextensions/v1beta1
+k8s.io/apiextensions-api/pkg/client/informers/externalversions/internalinterfaces
+k8s.io/apiextensions-api/pkg/client/listers/apiextensions/v1
+k8s.io/apiextensions-api/pkg/client/listers/apiextensions/v1beta1
+# k8s.io/apiextensions-apiserver v0.38.0-rc.0 => github.com/harche/kubernetes/staging/src/k8s.io/apiextensions-apiserver v0.0.0-20261208205004-2a7694b5caba
+## explicit; go 1.27.0
 k8s.io/apiextensions-apiserver/pkg/apis/apiextensions
 k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1
 k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1beta1
-k8s.io/apiextensions-apiserver/pkg/client/applyconfiguration/apiextensions/v1
-k8s.io/apiextensions-apiserver/pkg/client/applyconfiguration/apiextensions/v1beta1
-k8s.io/apiextensions-apiserver/pkg/client/applyconfiguration/internal
 k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset
-k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset/scheme
 k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset/typed/apiextensions/v1
-k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset/typed/apiextensions/v1beta1
 k8s.io/apiextensions-apiserver/pkg/client/informers/externalversions
-k8s.io/apiextensions-apiserver/pkg/client/informers/externalversions/apiextensions
 k8s.io/apiextensions-apiserver/pkg/client/informers/externalversions/apiextensions/v1
-k8s.io/apiextensions-apiserver/pkg/client/informers/externalversions/apiextensions/v1beta1
-k8s.io/apiextensions-apiserver/pkg/client/informers/externalversions/internalinterfaces
 k8s.io/apiextensions-apiserver/pkg/client/listers/apiextensions/v1
-k8s.io/apiextensions-apiserver/pkg/client/listers/apiextensions/v1beta1
 k8s.io/apiextensions-apiserver/pkg/features
-# k8s.io/apimachinery v0.37.1 => github.com/openshift/kubernetes/staging/src/k8s.io/apimachinery v0.0.0-20261001225056-adecb44d9f88
-## explicit; go 1.26.0
+# k8s.io/apimachinery v0.38.0-rc.0 => github.com/harche/kubernetes/staging/src/k8s.io/apimachinery v0.0.0-20261208205004-2a7694b5caba
+## explicit; go 1.27.0
 k8s.io/apimachinery/pkg/api/apitesting
 k8s.io/apimachinery/pkg/api/apitesting/fuzzer
 k8s.io/apimachinery/pkg/api/equality
@@ -2712,7 +2607,6 @@ k8s.io/apimachinery/pkg/api/validate
 k8s.io/apimachinery/pkg/api/validate/constraints
 k8s.io/apimachinery/pkg/api/validate/content
 k8s.io/apimachinery/pkg/api/validation
-k8s.io/apimachinery/pkg/apis/asn1
 k8s.io/apimachinery/pkg/apis/meta/fuzzer
 k8s.io/apimachinery/pkg/apis/meta/internalversion
 k8s.io/apimachinery/pkg/apis/meta/internalversion/scheme
@@ -2722,7 +2616,6 @@ k8s.io/apimachinery/pkg/apis/meta/v1/unstructured
 k8s.io/apimachinery/pkg/apis/meta/v1/unstructured/unstructuredscheme
 k8s.io/apimachinery/pkg/apis/meta/v1/validation
 k8s.io/apimachinery/pkg/apis/meta/v1beta1
-k8s.io/apimachinery/pkg/apis/meta/v1beta1/validation
 k8s.io/apimachinery/pkg/conversion
 k8s.io/apimachinery/pkg/conversion/queryparams
 k8s.io/apimachinery/pkg/fields
@@ -2748,7 +2641,6 @@ k8s.io/apimachinery/pkg/util/errors
 k8s.io/apimachinery/pkg/util/framer
 k8s.io/apimachinery/pkg/util/httpstream
 k8s.io/apimachinery/pkg/util/httpstream/spdy
-k8s.io/apimachinery/pkg/util/httpstream/wsstream
 k8s.io/apimachinery/pkg/util/intstr
 k8s.io/apimachinery/pkg/util/json
 k8s.io/apimachinery/pkg/util/jsonmergepatch
@@ -2758,28 +2650,25 @@ k8s.io/apimachinery/pkg/util/mergepatch
 k8s.io/apimachinery/pkg/util/naming
 k8s.io/apimachinery/pkg/util/net
 k8s.io/apimachinery/pkg/util/portforward
-k8s.io/apimachinery/pkg/util/proxy
 k8s.io/apimachinery/pkg/util/rand
 k8s.io/apimachinery/pkg/util/remotecommand
 k8s.io/apimachinery/pkg/util/resourceversion
 k8s.io/apimachinery/pkg/util/runtime
 k8s.io/apimachinery/pkg/util/sets
-k8s.io/apimachinery/pkg/util/sort
 k8s.io/apimachinery/pkg/util/strategicpatch
 k8s.io/apimachinery/pkg/util/uuid
 k8s.io/apimachinery/pkg/util/validation
 k8s.io/apimachinery/pkg/util/validation/field
 k8s.io/apimachinery/pkg/util/version
 k8s.io/apimachinery/pkg/util/wait
-k8s.io/apimachinery/pkg/util/waitgroup
 k8s.io/apimachinery/pkg/util/yaml
 k8s.io/apimachinery/pkg/version
 k8s.io/apimachinery/pkg/watch
 k8s.io/apimachinery/third_party/forked/golang/json
 k8s.io/apimachinery/third_party/forked/golang/netutil
 k8s.io/apimachinery/third_party/forked/golang/reflect
-# k8s.io/apiserver v0.37.1 => github.com/openshift/kubernetes/staging/src/k8s.io/apiserver v0.0.0-20261001225056-adecb44d9f88
-## explicit; go 1.26.0
+# k8s.io/apiserver v0.38.0-rc.0 => github.com/harche/kubernetes/staging/src/k8s.io/apiserver v0.0.0-20261208205004-2a7694b5caba
+## explicit; go 1.27.0
 k8s.io/apiserver/pkg/admission
 k8s.io/apiserver/pkg/admission/configuration
 k8s.io/apiserver/pkg/admission/initializer
@@ -2788,19 +2677,6 @@ k8s.io/apiserver/pkg/admission/plugin/authorizer
 k8s.io/apiserver/pkg/admission/plugin/cel
 k8s.io/apiserver/pkg/admission/plugin/manifest
 k8s.io/apiserver/pkg/admission/plugin/manifest/metrics
-k8s.io/apiserver/pkg/admission/plugin/namespace/lifecycle
-k8s.io/apiserver/pkg/admission/plugin/policy/config
-k8s.io/apiserver/pkg/admission/plugin/policy/config/apis/policyconfig
-k8s.io/apiserver/pkg/admission/plugin/policy/config/apis/policyconfig/v1
-k8s.io/apiserver/pkg/admission/plugin/policy/generic
-k8s.io/apiserver/pkg/admission/plugin/policy/internal/generic
-k8s.io/apiserver/pkg/admission/plugin/policy/manifest/source
-k8s.io/apiserver/pkg/admission/plugin/policy/matching
-k8s.io/apiserver/pkg/admission/plugin/policy/mutating
-k8s.io/apiserver/pkg/admission/plugin/policy/mutating/metrics
-k8s.io/apiserver/pkg/admission/plugin/policy/mutating/patch
-k8s.io/apiserver/pkg/admission/plugin/policy/validating
-k8s.io/apiserver/pkg/admission/plugin/policy/validating/metrics
 k8s.io/apiserver/pkg/admission/plugin/webhook
 k8s.io/apiserver/pkg/admission/plugin/webhook/config
 k8s.io/apiserver/pkg/admission/plugin/webhook/config/apis/webhookadmission
@@ -2815,41 +2691,18 @@ k8s.io/apiserver/pkg/admission/plugin/webhook/predicates/namespace
 k8s.io/apiserver/pkg/admission/plugin/webhook/predicates/object
 k8s.io/apiserver/pkg/admission/plugin/webhook/predicates/rules
 k8s.io/apiserver/pkg/admission/plugin/webhook/request
-k8s.io/apiserver/pkg/admission/plugin/webhook/validating
-k8s.io/apiserver/pkg/apis/apidiscovery/v2
 k8s.io/apiserver/pkg/apis/apiserver
 k8s.io/apiserver/pkg/apis/apiserver/install
 k8s.io/apiserver/pkg/apis/apiserver/v1
 k8s.io/apiserver/pkg/apis/apiserver/v1alpha1
 k8s.io/apiserver/pkg/apis/apiserver/v1beta1
-k8s.io/apiserver/pkg/apis/apiserver/validation
 k8s.io/apiserver/pkg/apis/audit
-k8s.io/apiserver/pkg/apis/audit/install
 k8s.io/apiserver/pkg/apis/audit/v1
-k8s.io/apiserver/pkg/apis/audit/validation
 k8s.io/apiserver/pkg/apis/cel
-k8s.io/apiserver/pkg/apis/flowcontrol/bootstrap
 k8s.io/apiserver/pkg/audit
-k8s.io/apiserver/pkg/audit/policy
-k8s.io/apiserver/pkg/authentication/authenticator
-k8s.io/apiserver/pkg/authentication/authenticatorfactory
-k8s.io/apiserver/pkg/authentication/cel
-k8s.io/apiserver/pkg/authentication/group
-k8s.io/apiserver/pkg/authentication/request/anonymous
-k8s.io/apiserver/pkg/authentication/request/bearertoken
-k8s.io/apiserver/pkg/authentication/request/headerrequest
-k8s.io/apiserver/pkg/authentication/request/union
-k8s.io/apiserver/pkg/authentication/request/websocket
-k8s.io/apiserver/pkg/authentication/request/x509
 k8s.io/apiserver/pkg/authentication/serviceaccount
-k8s.io/apiserver/pkg/authentication/token/cache
-k8s.io/apiserver/pkg/authentication/token/tokenfile
 k8s.io/apiserver/pkg/authentication/user
 k8s.io/apiserver/pkg/authorization/authorizer
-k8s.io/apiserver/pkg/authorization/authorizerfactory
-k8s.io/apiserver/pkg/authorization/cel
-k8s.io/apiserver/pkg/authorization/path
-k8s.io/apiserver/pkg/authorization/union
 k8s.io/apiserver/pkg/cel
 k8s.io/apiserver/pkg/cel/common
 k8s.io/apiserver/pkg/cel/environment
@@ -2857,122 +2710,29 @@ k8s.io/apiserver/pkg/cel/lazy
 k8s.io/apiserver/pkg/cel/library
 k8s.io/apiserver/pkg/cel/mutation
 k8s.io/apiserver/pkg/cel/mutation/dynamic
-k8s.io/apiserver/pkg/cel/openapi
 k8s.io/apiserver/pkg/cel/openapi/resolver
-k8s.io/apiserver/pkg/endpoints
-k8s.io/apiserver/pkg/endpoints/deprecation
-k8s.io/apiserver/pkg/endpoints/discovery
-k8s.io/apiserver/pkg/endpoints/discovery/aggregated
-k8s.io/apiserver/pkg/endpoints/filterlatency
-k8s.io/apiserver/pkg/endpoints/filters
-k8s.io/apiserver/pkg/endpoints/filters/impersonation
-k8s.io/apiserver/pkg/endpoints/filters/impersonation/metrics
-k8s.io/apiserver/pkg/endpoints/handlers
-k8s.io/apiserver/pkg/endpoints/handlers/fieldmanager
-k8s.io/apiserver/pkg/endpoints/handlers/finisher
-k8s.io/apiserver/pkg/endpoints/handlers/metrics
-k8s.io/apiserver/pkg/endpoints/handlers/negotiation
-k8s.io/apiserver/pkg/endpoints/handlers/responsewriters
-k8s.io/apiserver/pkg/endpoints/metrics
 k8s.io/apiserver/pkg/endpoints/openapi
 k8s.io/apiserver/pkg/endpoints/request
-k8s.io/apiserver/pkg/endpoints/responsewriter
-k8s.io/apiserver/pkg/endpoints/warning
 k8s.io/apiserver/pkg/features
 k8s.io/apiserver/pkg/quota/v1
-k8s.io/apiserver/pkg/registry/generic
-k8s.io/apiserver/pkg/registry/generic/registry
-k8s.io/apiserver/pkg/registry/rest
-k8s.io/apiserver/pkg/server
-k8s.io/apiserver/pkg/server/dynamiccertificates
 k8s.io/apiserver/pkg/server/egressselector
 k8s.io/apiserver/pkg/server/egressselector/metrics
-k8s.io/apiserver/pkg/server/filters
-k8s.io/apiserver/pkg/server/flagz
-k8s.io/apiserver/pkg/server/flagz/api/v1alpha1
-k8s.io/apiserver/pkg/server/flagz/api/v1beta1
-k8s.io/apiserver/pkg/server/flagz/negotiate
-k8s.io/apiserver/pkg/server/healthz
-k8s.io/apiserver/pkg/server/httplog
-k8s.io/apiserver/pkg/server/mux
-k8s.io/apiserver/pkg/server/options
-k8s.io/apiserver/pkg/server/options/encryptionconfig
-k8s.io/apiserver/pkg/server/options/encryptionconfig/controller
-k8s.io/apiserver/pkg/server/options/encryptionconfig/metrics
-k8s.io/apiserver/pkg/server/resourceconfig
-k8s.io/apiserver/pkg/server/routes
-k8s.io/apiserver/pkg/server/routine
-k8s.io/apiserver/pkg/server/statusz
-k8s.io/apiserver/pkg/server/statusz/api/v1alpha1
-k8s.io/apiserver/pkg/server/statusz/api/v1beta1
-k8s.io/apiserver/pkg/server/statusz/negotiate
-k8s.io/apiserver/pkg/server/storage
-k8s.io/apiserver/pkg/sharding
-k8s.io/apiserver/pkg/storage
-k8s.io/apiserver/pkg/storage/cacher
-k8s.io/apiserver/pkg/storage/cacher/consistency
-k8s.io/apiserver/pkg/storage/cacher/delegator
-k8s.io/apiserver/pkg/storage/cacher/key
-k8s.io/apiserver/pkg/storage/cacher/metrics
-k8s.io/apiserver/pkg/storage/cacher/progress
-k8s.io/apiserver/pkg/storage/cacher/store
-k8s.io/apiserver/pkg/storage/errors
-k8s.io/apiserver/pkg/storage/etcd3
-k8s.io/apiserver/pkg/storage/etcd3/etcd3retry
-k8s.io/apiserver/pkg/storage/etcd3/metrics
-k8s.io/apiserver/pkg/storage/feature
-k8s.io/apiserver/pkg/storage/metrics
 k8s.io/apiserver/pkg/storage/names
-k8s.io/apiserver/pkg/storage/storagebackend
-k8s.io/apiserver/pkg/storage/storagebackend/factory
-k8s.io/apiserver/pkg/storage/value
-k8s.io/apiserver/pkg/storage/value/encrypt/aes
-k8s.io/apiserver/pkg/storage/value/encrypt/envelope
-k8s.io/apiserver/pkg/storage/value/encrypt/envelope/kmsv2
-k8s.io/apiserver/pkg/storage/value/encrypt/envelope/kmsv2/v2
-k8s.io/apiserver/pkg/storage/value/encrypt/envelope/metrics
-k8s.io/apiserver/pkg/storage/value/encrypt/identity
-k8s.io/apiserver/pkg/storage/value/encrypt/secretbox
-k8s.io/apiserver/pkg/storageversion
-k8s.io/apiserver/pkg/util/apihelpers
 k8s.io/apiserver/pkg/util/compatibility
 k8s.io/apiserver/pkg/util/configmetrics
-k8s.io/apiserver/pkg/util/dryrun
 k8s.io/apiserver/pkg/util/feature
 k8s.io/apiserver/pkg/util/filesystem
-k8s.io/apiserver/pkg/util/flowcontrol
-k8s.io/apiserver/pkg/util/flowcontrol/debug
-k8s.io/apiserver/pkg/util/flowcontrol/fairqueuing
-k8s.io/apiserver/pkg/util/flowcontrol/fairqueuing/eventclock
-k8s.io/apiserver/pkg/util/flowcontrol/fairqueuing/promise
-k8s.io/apiserver/pkg/util/flowcontrol/fairqueuing/queueset
-k8s.io/apiserver/pkg/util/flowcontrol/format
-k8s.io/apiserver/pkg/util/flowcontrol/metrics
-k8s.io/apiserver/pkg/util/flowcontrol/request
-k8s.io/apiserver/pkg/util/flushwriter
-k8s.io/apiserver/pkg/util/peerproxy/metrics
-k8s.io/apiserver/pkg/util/proxy
-k8s.io/apiserver/pkg/util/proxy/metrics
-k8s.io/apiserver/pkg/util/shufflesharding
 k8s.io/apiserver/pkg/util/webhook
 k8s.io/apiserver/pkg/util/x509metrics
-k8s.io/apiserver/pkg/validation
 k8s.io/apiserver/pkg/warning
-k8s.io/apiserver/plugin/pkg/audit/buffered
-k8s.io/apiserver/plugin/pkg/audit/log
-k8s.io/apiserver/plugin/pkg/audit/truncate
-k8s.io/apiserver/plugin/pkg/audit/webhook
-k8s.io/apiserver/plugin/pkg/authenticator/token/webhook
-k8s.io/apiserver/plugin/pkg/authorizer/webhook
-k8s.io/apiserver/plugin/pkg/authorizer/webhook/metrics
-# k8s.io/cli-runtime v0.37.1 => github.com/openshift/kubernetes/staging/src/k8s.io/cli-runtime v0.0.0-20261001225056-adecb44d9f88
-## explicit; go 1.26.0
+# k8s.io/cli-runtime v0.38.0-rc.0 => github.com/harche/kubernetes/staging/src/k8s.io/cli-runtime v0.0.0-20261208205004-2a7694b5caba
+## explicit; go 1.27.0
 k8s.io/cli-runtime/pkg/genericclioptions
 k8s.io/cli-runtime/pkg/genericiooptions
 k8s.io/cli-runtime/pkg/printers
 k8s.io/cli-runtime/pkg/resource
-# k8s.io/client-go v0.37.1 => github.com/openshift/kubernetes/staging/src/k8s.io/client-go v0.0.0-20261001225056-adecb44d9f88
-## explicit; go 1.26.0
+# k8s.io/client-go v0.38.0-rc.0 => github.com/harche/kubernetes/staging/src/k8s.io/client-go v0.0.0-20261208205004-2a7694b5caba
+## explicit; go 1.27.0
 k8s.io/client-go/applyconfigurations
 k8s.io/client-go/applyconfigurations/admissionregistration/v1
 k8s.io/client-go/applyconfigurations/admissionregistration/v1alpha1
@@ -3111,6 +2871,7 @@ k8s.io/client-go/informers/storage/v1beta1
 k8s.io/client-go/informers/storagemigration
 k8s.io/client-go/informers/storagemigration/v1
 k8s.io/client-go/informers/storagemigration/v1beta1
+k8s.io/client-go/ktesting
 k8s.io/client-go/kubernetes
 k8s.io/client-go/kubernetes/fake
 k8s.io/client-go/kubernetes/scheme
@@ -3136,6 +2897,8 @@ k8s.io/client-go/kubernetes/typed/authentication/v1beta1
 k8s.io/client-go/kubernetes/typed/authentication/v1beta1/fake
 k8s.io/client-go/kubernetes/typed/authorization/v1
 k8s.io/client-go/kubernetes/typed/authorization/v1/fake
+k8s.io/client-go/kubernetes/typed/authorization/v1alpha1
+k8s.io/client-go/kubernetes/typed/authorization/v1alpha1/fake
 k8s.io/client-go/kubernetes/typed/authorization/v1beta1
 k8s.io/client-go/kubernetes/typed/authorization/v1beta1/fake
 k8s.io/client-go/kubernetes/typed/autoscaling/v1
@@ -3311,7 +3074,6 @@ k8s.io/client-go/tools/clientcmd
 k8s.io/client-go/tools/clientcmd/api
 k8s.io/client-go/tools/clientcmd/api/latest
 k8s.io/client-go/tools/clientcmd/api/v1
-k8s.io/client-go/tools/events
 k8s.io/client-go/tools/internal/events
 k8s.io/client-go/tools/leaderelection
 k8s.io/client-go/tools/leaderelection/resourcelock
@@ -3328,9 +3090,9 @@ k8s.io/client-go/transport/spdy
 k8s.io/client-go/transport/websocket
 k8s.io/client-go/util/apply
 k8s.io/client-go/util/cert
-k8s.io/client-go/util/certificate
 k8s.io/client-go/util/certificate/csr
 k8s.io/client-go/util/connrotation
+k8s.io/client-go/util/consistency
 k8s.io/client-go/util/consistencydetector
 k8s.io/client-go/util/exec
 k8s.io/client-go/util/flowcontrol
@@ -3340,27 +3102,8 @@ k8s.io/client-go/util/keyutil
 k8s.io/client-go/util/retry
 k8s.io/client-go/util/watchlist
 k8s.io/client-go/util/workqueue
-# k8s.io/cloud-provider v0.0.0 => github.com/openshift/kubernetes/staging/src/k8s.io/cloud-provider v0.0.0-20261001225056-adecb44d9f88
-## explicit; go 1.26.0
-k8s.io/cloud-provider
-k8s.io/cloud-provider/api
-k8s.io/cloud-provider/app/config
-k8s.io/cloud-provider/config
-k8s.io/cloud-provider/config/install
-k8s.io/cloud-provider/config/v1alpha1
-k8s.io/cloud-provider/controllers/node/config
-k8s.io/cloud-provider/controllers/node/config/v1alpha1
-k8s.io/cloud-provider/controllers/nodelifecycle/config
-k8s.io/cloud-provider/controllers/nodelifecycle/config/v1alpha1
-k8s.io/cloud-provider/controllers/service/config
-k8s.io/cloud-provider/controllers/service/config/v1alpha1
-k8s.io/cloud-provider/names
-k8s.io/cloud-provider/options
-k8s.io/cloud-provider/volume
-k8s.io/cloud-provider/volume/errors
-k8s.io/cloud-provider/volume/helpers
-# k8s.io/code-generator v0.37.1 => github.com/openshift/kubernetes/staging/src/k8s.io/code-generator v0.0.0-20261001225056-adecb44d9f88
-## explicit; go 1.26.0
+# k8s.io/code-generator v0.38.0-rc.0 => github.com/harche/kubernetes/staging/src/k8s.io/code-generator v0.0.0-20261208205004-2a7694b5caba
+## explicit; go 1.27.0
 k8s.io/code-generator
 k8s.io/code-generator/cmd/applyconfiguration-gen
 k8s.io/code-generator/cmd/applyconfiguration-gen/args
@@ -3393,23 +3136,19 @@ k8s.io/code-generator/cmd/register-gen
 k8s.io/code-generator/cmd/register-gen/args
 k8s.io/code-generator/cmd/register-gen/generators
 k8s.io/code-generator/cmd/validation-gen
+k8s.io/code-generator/cmd/validation-gen/args
+k8s.io/code-generator/cmd/validation-gen/generators
 k8s.io/code-generator/cmd/validation-gen/util
 k8s.io/code-generator/cmd/validation-gen/validators
 k8s.io/code-generator/pkg/apidefinitions
 k8s.io/code-generator/pkg/namer
 k8s.io/code-generator/pkg/util
 k8s.io/code-generator/third_party/forked/golang/reflect
-# k8s.io/component-base v0.37.1 => github.com/openshift/kubernetes/staging/src/k8s.io/component-base v0.0.0-20261001225056-adecb44d9f88
-## explicit; go 1.26.0
+# k8s.io/component-base v0.38.0-rc.0 => github.com/harche/kubernetes/staging/src/k8s.io/component-base v0.0.0-20261208205004-2a7694b5caba
+## explicit; go 1.27.0
 k8s.io/component-base/cli
 k8s.io/component-base/cli/flag
-k8s.io/component-base/codec
 k8s.io/component-base/compatibility
-k8s.io/component-base/config
-k8s.io/component-base/config/options
-k8s.io/component-base/config/v1alpha1
-k8s.io/component-base/config/validation
-k8s.io/component-base/configz
 k8s.io/component-base/featuregate
 k8s.io/component-base/logs
 k8s.io/component-base/logs/api/v1
@@ -3419,99 +3158,39 @@ k8s.io/component-base/logs/logreduction
 k8s.io/component-base/logs/testinit
 k8s.io/component-base/metrics
 k8s.io/component-base/metrics/api/v1
-k8s.io/component-base/metrics/features
 k8s.io/component-base/metrics/internal
 k8s.io/component-base/metrics/legacyregistry
 k8s.io/component-base/metrics/prometheus/compatversion
-k8s.io/component-base/metrics/prometheus/feature
-k8s.io/component-base/metrics/prometheus/slis
-k8s.io/component-base/metrics/prometheus/workqueue
 k8s.io/component-base/metrics/prometheusextension
 k8s.io/component-base/metrics/testutil
-k8s.io/component-base/term
 k8s.io/component-base/tracing
 k8s.io/component-base/tracing/api/v1
 k8s.io/component-base/version
-k8s.io/component-base/version/verflag
 k8s.io/component-base/zpages/features
-# k8s.io/component-helpers v0.37.1 => github.com/openshift/kubernetes/staging/src/k8s.io/component-helpers v0.0.0-20261001225056-adecb44d9f88
-## explicit; go 1.26.0
-k8s.io/component-helpers/apimachinery/lease
-k8s.io/component-helpers/node/topology
-k8s.io/component-helpers/node/util
+# k8s.io/component-helpers v0.38.0-rc.0 => github.com/harche/kubernetes/staging/src/k8s.io/component-helpers v0.0.0-20261208205004-2a7694b5caba
+## explicit; go 1.27.0
+k8s.io/component-helpers/apps/daemonset
 k8s.io/component-helpers/node/util/sysctl
-k8s.io/component-helpers/nodedeclaredfeatures
-k8s.io/component-helpers/nodedeclaredfeatures/features
-k8s.io/component-helpers/nodedeclaredfeatures/features/dranodeallocatableresources
-k8s.io/component-helpers/nodedeclaredfeatures/features/draoptionalnodeoperations
-k8s.io/component-helpers/nodedeclaredfeatures/features/extendwebsocketstokubelet
-k8s.io/component-helpers/nodedeclaredfeatures/features/inplacepodresize
-k8s.io/component-helpers/nodedeclaredfeatures/features/restartallcontainers
-k8s.io/component-helpers/nodedeclaredfeatures/features/usernamespaceshostnetwork
-k8s.io/component-helpers/nodedeclaredfeatures/features/volumebindmountoptions
-k8s.io/component-helpers/nodedeclaredfeatures/types
 k8s.io/component-helpers/resource
 k8s.io/component-helpers/scheduling/corev1
 k8s.io/component-helpers/scheduling/corev1/nodeaffinity
-k8s.io/component-helpers/storage/ephemeral
-k8s.io/component-helpers/storage/volume
-# k8s.io/controller-manager v0.32.1 => github.com/openshift/kubernetes/staging/src/k8s.io/controller-manager v0.0.0-20261001225056-adecb44d9f88
-## explicit; go 1.26.0
-k8s.io/controller-manager/config
-k8s.io/controller-manager/config/v1
-k8s.io/controller-manager/config/v1alpha1
-k8s.io/controller-manager/config/v1beta1
-k8s.io/controller-manager/options
-k8s.io/controller-manager/pkg/clientbuilder
+# k8s.io/controller-manager v0.32.1 => github.com/harche/kubernetes/staging/src/k8s.io/controller-manager v0.0.0-20261208205004-2a7694b5caba
+## explicit; go 1.27.0
 k8s.io/controller-manager/pkg/features
-k8s.io/controller-manager/pkg/features/register
-k8s.io/controller-manager/pkg/leadermigration/config
-k8s.io/controller-manager/pkg/leadermigration/options
-# k8s.io/cri-api v0.37.1 => github.com/openshift/kubernetes/staging/src/k8s.io/cri-api v0.0.0-20261001225056-adecb44d9f88
+# k8s.io/cri-api v0.38.0-rc.0 => github.com/harche/kubernetes/staging/src/k8s.io/cri-api v0.0.0-20261208205004-2a7694b5caba
 ## explicit; go 1.26.0
 k8s.io/cri-api/pkg/apis
 k8s.io/cri-api/pkg/apis/runtime/v1
 k8s.io/cri-api/pkg/apis/testing
 k8s.io/cri-api/pkg/errors
-# k8s.io/cri-client v0.0.0 => github.com/openshift/kubernetes/staging/src/k8s.io/cri-client v0.0.0-20261001225056-adecb44d9f88
-## explicit; go 1.26.0
+# k8s.io/cri-client v0.0.0 => github.com/harche/kubernetes/staging/src/k8s.io/cri-client v0.0.0-20261208205004-2a7694b5caba
+## explicit; go 1.27.0
 k8s.io/cri-client/pkg
 k8s.io/cri-client/pkg/logs
+k8s.io/cri-client/pkg/metrics
 k8s.io/cri-client/pkg/util
-# k8s.io/cri-streaming v0.0.0 => github.com/openshift/kubernetes/staging/src/k8s.io/cri-streaming v0.0.0-20261001225056-adecb44d9f88
-## explicit; go 1.26.0
-k8s.io/cri-streaming/pkg/streaming
-k8s.io/cri-streaming/pkg/streaming/internal/httpresponse
-k8s.io/cri-streaming/pkg/streaming/portforward
-k8s.io/cri-streaming/pkg/streaming/remotecommand
-# k8s.io/csi-translation-lib v0.0.0 => github.com/openshift/kubernetes/staging/src/k8s.io/csi-translation-lib v0.0.0-20261001225056-adecb44d9f88
-## explicit; go 1.26.0
-k8s.io/csi-translation-lib
-k8s.io/csi-translation-lib/plugins
-# k8s.io/dynamic-resource-allocation v0.37.1 => github.com/openshift/kubernetes/staging/src/k8s.io/dynamic-resource-allocation v0.0.0-20261001225056-adecb44d9f88
-## explicit; go 1.26.0
-k8s.io/dynamic-resource-allocation/api
-k8s.io/dynamic-resource-allocation/api/metadata
-k8s.io/dynamic-resource-allocation/api/metadata/install
-k8s.io/dynamic-resource-allocation/api/metadata/v1alpha1
-k8s.io/dynamic-resource-allocation/api/metadata/v1beta1
-k8s.io/dynamic-resource-allocation/api/v1beta1
-k8s.io/dynamic-resource-allocation/api/v1beta2
-k8s.io/dynamic-resource-allocation/cel
-k8s.io/dynamic-resource-allocation/client
-k8s.io/dynamic-resource-allocation/deviceclass/extendedresourcecache
-k8s.io/dynamic-resource-allocation/devicemetadata
-k8s.io/dynamic-resource-allocation/kubeletplugin
-k8s.io/dynamic-resource-allocation/resourceclaim
-k8s.io/dynamic-resource-allocation/resourceclaim/metrics
-k8s.io/dynamic-resource-allocation/resourceslice
-k8s.io/dynamic-resource-allocation/resourceslice/tracker
-k8s.io/dynamic-resource-allocation/structured
-k8s.io/dynamic-resource-allocation/structured/internal
-k8s.io/dynamic-resource-allocation/structured/internal/experimental
-k8s.io/dynamic-resource-allocation/structured/internal/incubating
-k8s.io/dynamic-resource-allocation/structured/internal/stable
-k8s.io/dynamic-resource-allocation/structured/schedulerapi
+# k8s.io/dynamic-resource-allocation v0.38.0-rc.0 => github.com/harche/kubernetes/staging/src/k8s.io/dynamic-resource-allocation v0.0.0-20261208205004-2a7694b5caba
+## explicit; go 1.27.0
 # k8s.io/gengo/v2 v2.0.0-20260408192533-25e2208e0dc3
 ## explicit; go 1.24.0
 k8s.io/gengo/v2
@@ -3533,14 +3212,14 @@ k8s.io/klog/v2/internal/sloghandler
 k8s.io/klog/v2/internal/verbosity
 k8s.io/klog/v2/ktesting
 k8s.io/klog/v2/textlogger
-# k8s.io/kms v0.37.1
+# k8s.io/ktesting v0.0.0 => github.com/harche/kubernetes/staging/src/k8s.io/ktesting v0.0.0-20261208205004-2a7694b5caba
 ## explicit; go 1.26.0
-k8s.io/kms/apis/v1beta1
-k8s.io/kms/apis/v2
-k8s.io/kms/pkg/service
-k8s.io/kms/pkg/util
-# k8s.io/kube-aggregator v0.37.1 => github.com/openshift/kubernetes/staging/src/k8s.io/kube-aggregator v0.0.0-20261001225056-adecb44d9f88
-## explicit; go 1.26.0
+k8s.io/ktesting
+k8s.io/ktesting/format
+k8s.io/ktesting/initoption
+k8s.io/ktesting/internal
+# k8s.io/kube-aggregator v0.38.0-rc.0 => github.com/harche/kubernetes/staging/src/k8s.io/kube-aggregator v0.0.0-20261208205004-2a7694b5caba
+## explicit; go 1.27.0
 k8s.io/kube-aggregator/pkg/apis/apiregistration
 k8s.io/kube-aggregator/pkg/apis/apiregistration/v1
 k8s.io/kube-aggregator/pkg/apis/apiregistration/v1beta1
@@ -3548,30 +3227,18 @@ k8s.io/kube-aggregator/pkg/client/applyconfiguration/apiregistration/v1
 k8s.io/kube-aggregator/pkg/client/applyconfiguration/internal
 k8s.io/kube-aggregator/pkg/client/clientset_generated/clientset/scheme
 k8s.io/kube-aggregator/pkg/client/clientset_generated/clientset/typed/apiregistration/v1
-# k8s.io/kube-openapi v0.0.0-20260721132016-d427ff9ee9ad
-## explicit; go 1.25.0
+# k8s.io/kube-openapi v0.0.0-20261014044854-ca3452a79603
+## explicit; go 1.27.0
 k8s.io/kube-openapi/cmd/openapi-gen
 k8s.io/kube-openapi/cmd/openapi-gen/args
-k8s.io/kube-openapi/pkg/builder
-k8s.io/kube-openapi/pkg/builder3
-k8s.io/kube-openapi/pkg/builder3/util
 k8s.io/kube-openapi/pkg/cached
 k8s.io/kube-openapi/pkg/common
-k8s.io/kube-openapi/pkg/common/restfuladapter
 k8s.io/kube-openapi/pkg/generators
 k8s.io/kube-openapi/pkg/generators/rules
-k8s.io/kube-openapi/pkg/handler
 k8s.io/kube-openapi/pkg/handler3
 k8s.io/kube-openapi/pkg/internal
-k8s.io/kube-openapi/pkg/internal/third_party/go-json-experiment/json
-k8s.io/kube-openapi/pkg/internal/third_party/go-json-experiment/json/internal
-k8s.io/kube-openapi/pkg/internal/third_party/go-json-experiment/json/internal/jsonflags
-k8s.io/kube-openapi/pkg/internal/third_party/go-json-experiment/json/internal/jsonopts
-k8s.io/kube-openapi/pkg/internal/third_party/go-json-experiment/json/internal/jsonwire
-k8s.io/kube-openapi/pkg/internal/third_party/go-json-experiment/json/jsontext
 k8s.io/kube-openapi/pkg/internal/third_party/govalidator
 k8s.io/kube-openapi/pkg/schemaconv
-k8s.io/kube-openapi/pkg/schemamutation
 k8s.io/kube-openapi/pkg/spec3
 k8s.io/kube-openapi/pkg/util
 k8s.io/kube-openapi/pkg/util/proto
@@ -3581,13 +3248,8 @@ k8s.io/kube-openapi/pkg/validation/errors
 k8s.io/kube-openapi/pkg/validation/spec
 k8s.io/kube-openapi/pkg/validation/strfmt
 k8s.io/kube-openapi/pkg/validation/strfmt/bson
-# k8s.io/kube-scheduler v0.0.0 => github.com/openshift/kubernetes/staging/src/k8s.io/kube-scheduler v0.0.0-20261001225056-adecb44d9f88
-## explicit; go 1.26.0
-k8s.io/kube-scheduler/config/v1
-k8s.io/kube-scheduler/extender/v1
-k8s.io/kube-scheduler/framework
-# k8s.io/kubectl v0.37.1 => github.com/openshift/kubernetes/staging/src/k8s.io/kubectl v0.0.0-20261001225056-adecb44d9f88
-## explicit; go 1.26.0
+# k8s.io/kubectl v0.38.0-rc.0 => github.com/harche/kubernetes/staging/src/k8s.io/kubectl v0.0.0-20261208205004-2a7694b5caba
+## explicit; go 1.27.0
 k8s.io/kubectl/pkg/apps
 k8s.io/kubectl/pkg/cmd/apiresources
 k8s.io/kubectl/pkg/cmd/exec
@@ -3616,8 +3278,8 @@ k8s.io/kubectl/pkg/util/storage
 k8s.io/kubectl/pkg/util/templates
 k8s.io/kubectl/pkg/util/term
 k8s.io/kubectl/pkg/validation
-# k8s.io/kubelet v0.37.1 => github.com/openshift/kubernetes/staging/src/k8s.io/kubelet v0.0.0-20261001225056-adecb44d9f88
-## explicit; go 1.26.0
+# k8s.io/kubelet v0.38.0-rc.0 => github.com/harche/kubernetes/staging/src/k8s.io/kubelet v0.0.0-20261208205004-2a7694b5caba
+## explicit; go 1.27.0
 k8s.io/kubelet/config/v1
 k8s.io/kubelet/config/v1alpha1
 k8s.io/kubelet/config/v1beta1
@@ -3627,21 +3289,9 @@ k8s.io/kubelet/pkg/apis/credentialprovider/install
 k8s.io/kubelet/pkg/apis/credentialprovider/v1
 k8s.io/kubelet/pkg/apis/credentialprovider/v1alpha1
 k8s.io/kubelet/pkg/apis/credentialprovider/v1beta1
-k8s.io/kubelet/pkg/apis/deviceplugin/v1beta1
-k8s.io/kubelet/pkg/apis/dra-health/v1
-k8s.io/kubelet/pkg/apis/dra-health/v1alpha1
-k8s.io/kubelet/pkg/apis/dra/v1
-k8s.io/kubelet/pkg/apis/dra/v1beta1
-k8s.io/kubelet/pkg/apis/pluginregistration/v1
-k8s.io/kubelet/pkg/apis/podresources/v1
-k8s.io/kubelet/pkg/apis/podresources/v1alpha1
-k8s.io/kubelet/pkg/apis/pods/v1alpha1
 k8s.io/kubelet/pkg/apis/stats/v1alpha1
-k8s.io/kubelet/pkg/types
-# k8s.io/kubernetes v1.37.1 => github.com/openshift/kubernetes v1.37.0-alpha.3.0.20261001225056-adecb44d9f88
-## explicit; go 1.26.0
-k8s.io/kubernetes/cmd/kubelet/app
-k8s.io/kubernetes/cmd/kubelet/app/options
+# k8s.io/kubernetes v1.38.0-rc.0 => github.com/harche/kubernetes v1.13.0-alpha.3.0.20261208205004-2a7694b5caba
+## explicit; go 1.27.0
 k8s.io/kubernetes/pkg/api/legacyscheme
 k8s.io/kubernetes/pkg/api/node
 k8s.io/kubernetes/pkg/api/persistentvolumeclaim
@@ -3651,7 +3301,6 @@ k8s.io/kubernetes/pkg/api/v1/pod
 k8s.io/kubernetes/pkg/api/v1/resource
 k8s.io/kubernetes/pkg/api/v1/service
 k8s.io/kubernetes/pkg/apis/apps
-k8s.io/kubernetes/pkg/apis/apps/validation
 k8s.io/kubernetes/pkg/apis/autoscaling
 k8s.io/kubernetes/pkg/apis/batch
 k8s.io/kubernetes/pkg/apis/certificates
@@ -3663,13 +3312,10 @@ k8s.io/kubernetes/pkg/apis/core/pods
 k8s.io/kubernetes/pkg/apis/core/v1
 k8s.io/kubernetes/pkg/apis/core/v1/helper
 k8s.io/kubernetes/pkg/apis/core/v1/helper/qos
-k8s.io/kubernetes/pkg/apis/core/v1/validation
 k8s.io/kubernetes/pkg/apis/core/validation
 k8s.io/kubernetes/pkg/apis/extensions
 k8s.io/kubernetes/pkg/apis/networking
 k8s.io/kubernetes/pkg/apis/node
-k8s.io/kubernetes/pkg/apis/policy
-k8s.io/kubernetes/pkg/apis/policy/validation
 k8s.io/kubernetes/pkg/apis/scheduling
 k8s.io/kubernetes/pkg/capabilities
 k8s.io/kubernetes/pkg/client/conditions
@@ -3679,242 +3325,52 @@ k8s.io/kubernetes/pkg/controller/daemon
 k8s.io/kubernetes/pkg/controller/daemon/metrics
 k8s.io/kubernetes/pkg/controller/daemon/util
 k8s.io/kubernetes/pkg/controller/deployment/util
-k8s.io/kubernetes/pkg/controller/tainteviction
-k8s.io/kubernetes/pkg/controller/tainteviction/metrics
-k8s.io/kubernetes/pkg/controller/util/consistency
-k8s.io/kubernetes/pkg/controller/util/node
 k8s.io/kubernetes/pkg/credentialprovider
 k8s.io/kubernetes/pkg/credentialprovider/plugin
 k8s.io/kubernetes/pkg/credentialprovider/secrets
 k8s.io/kubernetes/pkg/features
 k8s.io/kubernetes/pkg/fieldpath
-k8s.io/kubernetes/pkg/kubelet
-k8s.io/kubernetes/pkg/kubelet/allocation
-k8s.io/kubernetes/pkg/kubelet/allocation/state
 k8s.io/kubernetes/pkg/kubelet/apis/config
-k8s.io/kubernetes/pkg/kubelet/apis/config/scheme
 k8s.io/kubernetes/pkg/kubelet/apis/config/v1
 k8s.io/kubernetes/pkg/kubelet/apis/config/v1alpha1
 k8s.io/kubernetes/pkg/kubelet/apis/config/v1beta1
-k8s.io/kubernetes/pkg/kubelet/apis/config/validation
-k8s.io/kubernetes/pkg/kubelet/apis/grpc
-k8s.io/kubernetes/pkg/kubelet/apis/podresources
-k8s.io/kubernetes/pkg/kubelet/apis/pods
-k8s.io/kubernetes/pkg/kubelet/cadvisor
-k8s.io/kubernetes/pkg/kubelet/certificate
-k8s.io/kubernetes/pkg/kubelet/certificate/bootstrap
-k8s.io/kubernetes/pkg/kubelet/checkpointmanager
-k8s.io/kubernetes/pkg/kubelet/checkpointmanager/checksum
-k8s.io/kubernetes/pkg/kubelet/checkpointmanager/errors
-k8s.io/kubernetes/pkg/kubelet/clustertrustbundle
-k8s.io/kubernetes/pkg/kubelet/cm
-k8s.io/kubernetes/pkg/kubelet/cm/admission
-k8s.io/kubernetes/pkg/kubelet/cm/containermap
-k8s.io/kubernetes/pkg/kubelet/cm/cpumanager
-k8s.io/kubernetes/pkg/kubelet/cm/cpumanager/state
-k8s.io/kubernetes/pkg/kubelet/cm/cpumanager/topology
-k8s.io/kubernetes/pkg/kubelet/cm/devicemanager
-k8s.io/kubernetes/pkg/kubelet/cm/devicemanager/checkpoint
-k8s.io/kubernetes/pkg/kubelet/cm/devicemanager/plugin/v1beta1
-k8s.io/kubernetes/pkg/kubelet/cm/dra
-k8s.io/kubernetes/pkg/kubelet/cm/dra/plugin
-k8s.io/kubernetes/pkg/kubelet/cm/dra/state
-k8s.io/kubernetes/pkg/kubelet/cm/memorymanager
-k8s.io/kubernetes/pkg/kubelet/cm/memorymanager/state
-k8s.io/kubernetes/pkg/kubelet/cm/qos
-k8s.io/kubernetes/pkg/kubelet/cm/resourceupdates
-k8s.io/kubernetes/pkg/kubelet/cm/topologymanager
-k8s.io/kubernetes/pkg/kubelet/cm/topologymanager/bitmask
-k8s.io/kubernetes/pkg/kubelet/cm/util
-k8s.io/kubernetes/pkg/kubelet/config
-k8s.io/kubernetes/pkg/kubelet/configmap
 k8s.io/kubernetes/pkg/kubelet/container
-k8s.io/kubernetes/pkg/kubelet/container/testing
-k8s.io/kubernetes/pkg/kubelet/envvars
 k8s.io/kubernetes/pkg/kubelet/events
-k8s.io/kubernetes/pkg/kubelet/eviction
-k8s.io/kubernetes/pkg/kubelet/eviction/api
 k8s.io/kubernetes/pkg/kubelet/images
 k8s.io/kubernetes/pkg/kubelet/images/pullmanager
-k8s.io/kubernetes/pkg/kubelet/kubeletconfig
-k8s.io/kubernetes/pkg/kubelet/kubeletconfig/configfiles
-k8s.io/kubernetes/pkg/kubelet/kubeletconfig/util/codec
-k8s.io/kubernetes/pkg/kubelet/kuberuntime
-k8s.io/kubernetes/pkg/kubelet/kuberuntime/util
-k8s.io/kubernetes/pkg/kubelet/lifecycle
-k8s.io/kubernetes/pkg/kubelet/logs
-k8s.io/kubernetes/pkg/kubelet/managed
 k8s.io/kubernetes/pkg/kubelet/metrics
-k8s.io/kubernetes/pkg/kubelet/metrics/collectors
-k8s.io/kubernetes/pkg/kubelet/network/dns
-k8s.io/kubernetes/pkg/kubelet/nodeshutdown
-k8s.io/kubernetes/pkg/kubelet/nodeshutdown/systemd
-k8s.io/kubernetes/pkg/kubelet/nodestatus
-k8s.io/kubernetes/pkg/kubelet/oom
-k8s.io/kubernetes/pkg/kubelet/pleg
-k8s.io/kubernetes/pkg/kubelet/pluginmanager
-k8s.io/kubernetes/pkg/kubelet/pluginmanager/cache
-k8s.io/kubernetes/pkg/kubelet/pluginmanager/metrics
-k8s.io/kubernetes/pkg/kubelet/pluginmanager/operationexecutor
-k8s.io/kubernetes/pkg/kubelet/pluginmanager/pluginwatcher
-k8s.io/kubernetes/pkg/kubelet/pluginmanager/pluginwatcher/example_plugin_apis/v1beta1
-k8s.io/kubernetes/pkg/kubelet/pluginmanager/pluginwatcher/example_plugin_apis/v1beta2
-k8s.io/kubernetes/pkg/kubelet/pluginmanager/reconciler
-k8s.io/kubernetes/pkg/kubelet/pod
-k8s.io/kubernetes/pkg/kubelet/podcertificate
-k8s.io/kubernetes/pkg/kubelet/preemption
-k8s.io/kubernetes/pkg/kubelet/prober
-k8s.io/kubernetes/pkg/kubelet/prober/results
-k8s.io/kubernetes/pkg/kubelet/prober/testing
 k8s.io/kubernetes/pkg/kubelet/qos
 k8s.io/kubernetes/pkg/kubelet/runtimeclass
 k8s.io/kubernetes/pkg/kubelet/runtimeclass/testing
-k8s.io/kubernetes/pkg/kubelet/secret
-k8s.io/kubernetes/pkg/kubelet/server
 k8s.io/kubernetes/pkg/kubelet/server/metrics
-k8s.io/kubernetes/pkg/kubelet/server/stats
-k8s.io/kubernetes/pkg/kubelet/sharedcpus
-k8s.io/kubernetes/pkg/kubelet/stats
-k8s.io/kubernetes/pkg/kubelet/stats/pidlimit
-k8s.io/kubernetes/pkg/kubelet/status
-k8s.io/kubernetes/pkg/kubelet/sysctl
-k8s.io/kubernetes/pkg/kubelet/token
 k8s.io/kubernetes/pkg/kubelet/types
-k8s.io/kubernetes/pkg/kubelet/userns
-k8s.io/kubernetes/pkg/kubelet/util
-k8s.io/kubernetes/pkg/kubelet/util/cache
-k8s.io/kubernetes/pkg/kubelet/util/env
 k8s.io/kubernetes/pkg/kubelet/util/format
-k8s.io/kubernetes/pkg/kubelet/util/ioutils
-k8s.io/kubernetes/pkg/kubelet/util/manager
-k8s.io/kubernetes/pkg/kubelet/util/queue
 k8s.io/kubernetes/pkg/kubelet/util/sliceutils
-k8s.io/kubernetes/pkg/kubelet/util/store
-k8s.io/kubernetes/pkg/kubelet/util/swap
-k8s.io/kubernetes/pkg/kubelet/volumemanager
-k8s.io/kubernetes/pkg/kubelet/volumemanager/cache
-k8s.io/kubernetes/pkg/kubelet/volumemanager/metrics
-k8s.io/kubernetes/pkg/kubelet/volumemanager/populator
-k8s.io/kubernetes/pkg/kubelet/volumemanager/reconciler
-k8s.io/kubernetes/pkg/kubelet/volumemanager/volumehealth
-k8s.io/kubernetes/pkg/kubelet/watchdog
-k8s.io/kubernetes/pkg/kubelet/winstats
-k8s.io/kubernetes/pkg/kubemark
-k8s.io/kubernetes/pkg/probe
-k8s.io/kubernetes/pkg/probe/exec
-k8s.io/kubernetes/pkg/probe/grpc
-k8s.io/kubernetes/pkg/probe/http
-k8s.io/kubernetes/pkg/probe/tcp
-k8s.io/kubernetes/pkg/registry/core/service/allocator
-k8s.io/kubernetes/pkg/scheduler
-k8s.io/kubernetes/pkg/scheduler/apis/config
-k8s.io/kubernetes/pkg/scheduler/apis/config/scheme
-k8s.io/kubernetes/pkg/scheduler/apis/config/v1
-k8s.io/kubernetes/pkg/scheduler/apis/config/validation
-k8s.io/kubernetes/pkg/scheduler/backend/api_cache
-k8s.io/kubernetes/pkg/scheduler/backend/api_dispatcher
-k8s.io/kubernetes/pkg/scheduler/backend/cache
-k8s.io/kubernetes/pkg/scheduler/backend/cache/debugger
-k8s.io/kubernetes/pkg/scheduler/backend/heap
-k8s.io/kubernetes/pkg/scheduler/backend/queue
-k8s.io/kubernetes/pkg/scheduler/framework
-k8s.io/kubernetes/pkg/scheduler/framework/api_calls
-k8s.io/kubernetes/pkg/scheduler/framework/parallelize
-k8s.io/kubernetes/pkg/scheduler/framework/plugins
-k8s.io/kubernetes/pkg/scheduler/framework/plugins/defaultbinder
-k8s.io/kubernetes/pkg/scheduler/framework/plugins/defaultpreemption
-k8s.io/kubernetes/pkg/scheduler/framework/plugins/deferredpodscheduling
-k8s.io/kubernetes/pkg/scheduler/framework/plugins/dynamicresources
-k8s.io/kubernetes/pkg/scheduler/framework/plugins/feature
-k8s.io/kubernetes/pkg/scheduler/framework/plugins/gangscheduling
-k8s.io/kubernetes/pkg/scheduler/framework/plugins/helper
-k8s.io/kubernetes/pkg/scheduler/framework/plugins/imagelocality
-k8s.io/kubernetes/pkg/scheduler/framework/plugins/interpodaffinity
-k8s.io/kubernetes/pkg/scheduler/framework/plugins/names
-k8s.io/kubernetes/pkg/scheduler/framework/plugins/nodeaffinity
-k8s.io/kubernetes/pkg/scheduler/framework/plugins/nodedeclaredfeatures
-k8s.io/kubernetes/pkg/scheduler/framework/plugins/nodename
-k8s.io/kubernetes/pkg/scheduler/framework/plugins/nodeports
-k8s.io/kubernetes/pkg/scheduler/framework/plugins/noderesources
-k8s.io/kubernetes/pkg/scheduler/framework/plugins/nodeunschedulable
-k8s.io/kubernetes/pkg/scheduler/framework/plugins/nodevolumelimits
-k8s.io/kubernetes/pkg/scheduler/framework/plugins/podgrouppodscount
-k8s.io/kubernetes/pkg/scheduler/framework/plugins/podtopologyspread
-k8s.io/kubernetes/pkg/scheduler/framework/plugins/queuesort
-k8s.io/kubernetes/pkg/scheduler/framework/plugins/schedulinggates
-k8s.io/kubernetes/pkg/scheduler/framework/plugins/tainttoleration
-k8s.io/kubernetes/pkg/scheduler/framework/plugins/topologyaware
-k8s.io/kubernetes/pkg/scheduler/framework/plugins/volumebinding
-k8s.io/kubernetes/pkg/scheduler/framework/plugins/volumebinding/metrics
-k8s.io/kubernetes/pkg/scheduler/framework/plugins/volumerestrictions
-k8s.io/kubernetes/pkg/scheduler/framework/plugins/volumezone
-k8s.io/kubernetes/pkg/scheduler/framework/preemption
-k8s.io/kubernetes/pkg/scheduler/framework/runtime
-k8s.io/kubernetes/pkg/scheduler/metrics
-k8s.io/kubernetes/pkg/scheduler/profile
-k8s.io/kubernetes/pkg/scheduler/util
-k8s.io/kubernetes/pkg/scheduler/util/assumecache
-k8s.io/kubernetes/pkg/security/apparmor
 k8s.io/kubernetes/pkg/securitycontext
-k8s.io/kubernetes/pkg/util/filesystem
-k8s.io/kubernetes/pkg/util/flag
-k8s.io/kubernetes/pkg/util/flock
-k8s.io/kubernetes/pkg/util/goroutinemap
-k8s.io/kubernetes/pkg/util/goroutinemap/exponentialbackoff
 k8s.io/kubernetes/pkg/util/hash
-k8s.io/kubernetes/pkg/util/iptables
-k8s.io/kubernetes/pkg/util/kernel
 k8s.io/kubernetes/pkg/util/labels
-k8s.io/kubernetes/pkg/util/node
-k8s.io/kubernetes/pkg/util/oom
 k8s.io/kubernetes/pkg/util/parsers
-k8s.io/kubernetes/pkg/util/pod
-k8s.io/kubernetes/pkg/util/removeall
-k8s.io/kubernetes/pkg/util/rlimit
-k8s.io/kubernetes/pkg/util/tail
+k8s.io/kubernetes/pkg/util/slice
 k8s.io/kubernetes/pkg/util/taints
 k8s.io/kubernetes/pkg/volume
-k8s.io/kubernetes/pkg/volume/configmap
-k8s.io/kubernetes/pkg/volume/csi
-k8s.io/kubernetes/pkg/volume/csi/nodeinfomanager
-k8s.io/kubernetes/pkg/volume/csimigration
-k8s.io/kubernetes/pkg/volume/downwardapi
-k8s.io/kubernetes/pkg/volume/emptydir
-k8s.io/kubernetes/pkg/volume/fc
-k8s.io/kubernetes/pkg/volume/flexvolume
-k8s.io/kubernetes/pkg/volume/git_repo
-k8s.io/kubernetes/pkg/volume/hostpath
-k8s.io/kubernetes/pkg/volume/image
-k8s.io/kubernetes/pkg/volume/iscsi
-k8s.io/kubernetes/pkg/volume/local
-k8s.io/kubernetes/pkg/volume/nfs
-k8s.io/kubernetes/pkg/volume/projected
-k8s.io/kubernetes/pkg/volume/secret
 k8s.io/kubernetes/pkg/volume/util
 k8s.io/kubernetes/pkg/volume/util/fs
 k8s.io/kubernetes/pkg/volume/util/fsquota
 k8s.io/kubernetes/pkg/volume/util/fsquota/common
 k8s.io/kubernetes/pkg/volume/util/hostutil
-k8s.io/kubernetes/pkg/volume/util/nestedpendingoperations
-k8s.io/kubernetes/pkg/volume/util/operationexecutor
 k8s.io/kubernetes/pkg/volume/util/recyclerclient
 k8s.io/kubernetes/pkg/volume/util/subpath
 k8s.io/kubernetes/pkg/volume/util/types
 k8s.io/kubernetes/pkg/volume/util/volumepathhandler
-k8s.io/kubernetes/pkg/volume/validation
-k8s.io/kubernetes/pkg/windows/service
 k8s.io/kubernetes/test/e2e
 k8s.io/kubernetes/test/e2e/common
 k8s.io/kubernetes/test/e2e/common/apimachinery
 k8s.io/kubernetes/test/e2e/common/network
 k8s.io/kubernetes/test/e2e/common/node
 k8s.io/kubernetes/test/e2e/common/node/framework/cgroups
+k8s.io/kubernetes/test/e2e/common/node/framework/podexec
 k8s.io/kubernetes/test/e2e/common/node/framework/podresize
 k8s.io/kubernetes/test/e2e/common/storage
-k8s.io/kubernetes/test/e2e/dra/test-driver/app
-k8s.io/kubernetes/test/e2e/dra/test-driver/deploy/example
-k8s.io/kubernetes/test/e2e/dra/test-driver/gomega
-k8s.io/kubernetes/test/e2e/dra/utils
 k8s.io/kubernetes/test/e2e/environment
 k8s.io/kubernetes/test/e2e/feature
 k8s.io/kubernetes/test/e2e/framework
@@ -3935,13 +3391,11 @@ k8s.io/kubernetes/test/e2e/framework/pod/output
 k8s.io/kubernetes/test/e2e/framework/providers/aws
 k8s.io/kubernetes/test/e2e/framework/providers/azure
 k8s.io/kubernetes/test/e2e/framework/providers/gce
-k8s.io/kubernetes/test/e2e/framework/providers/kubemark
 k8s.io/kubernetes/test/e2e/framework/providers/openstack
 k8s.io/kubernetes/test/e2e/framework/providers/vsphere
 k8s.io/kubernetes/test/e2e/framework/pv
 k8s.io/kubernetes/test/e2e/framework/rc
 k8s.io/kubernetes/test/e2e/framework/registry
-k8s.io/kubernetes/test/e2e/framework/replicaset
 k8s.io/kubernetes/test/e2e/framework/resource
 k8s.io/kubernetes/test/e2e/framework/skipper
 k8s.io/kubernetes/test/e2e/framework/ssh
@@ -3961,27 +3415,18 @@ k8s.io/kubernetes/test/e2e/storage/podlogs
 k8s.io/kubernetes/test/e2e/storage/utils
 k8s.io/kubernetes/test/e2e/testing-manifests
 k8s.io/kubernetes/test/utils
-k8s.io/kubernetes/test/utils/client-go/ktesting
 k8s.io/kubernetes/test/utils/image
-k8s.io/kubernetes/test/utils/ktesting
-k8s.io/kubernetes/test/utils/ktesting/format
-k8s.io/kubernetes/test/utils/ktesting/initoption
-k8s.io/kubernetes/test/utils/ktesting/internal
 k8s.io/kubernetes/test/utils/kubeconfig
-k8s.io/kubernetes/third_party/forked/cadvisor/oomparser
-k8s.io/kubernetes/third_party/forked/go-kmsg-parser/kmsgparser
 k8s.io/kubernetes/third_party/forked/golang/expansion
-k8s.io/kubernetes/third_party/forked/libcontainer/apparmor
-k8s.io/kubernetes/third_party/forked/libcontainer/utils
-# k8s.io/mount-utils v0.0.0 => github.com/openshift/kubernetes/staging/src/k8s.io/mount-utils v0.0.0-20261001225056-adecb44d9f88
+# k8s.io/mount-utils v0.0.0 => github.com/harche/kubernetes/staging/src/k8s.io/mount-utils v0.0.0-20261208205004-2a7694b5caba
 ## explicit; go 1.26.0
 k8s.io/mount-utils
-# k8s.io/pod-security-admission v0.0.0 => github.com/openshift/kubernetes/staging/src/k8s.io/pod-security-admission v0.0.0-20261001225056-adecb44d9f88
-## explicit; go 1.26.0
+# k8s.io/pod-security-admission v0.0.0 => github.com/harche/kubernetes/staging/src/k8s.io/pod-security-admission v0.0.0-20261208205004-2a7694b5caba
+## explicit; go 1.27.0
 k8s.io/pod-security-admission/api
 k8s.io/pod-security-admission/policy
 k8s.io/pod-security-admission/test
-# k8s.io/streaming v0.37.1 => github.com/openshift/kubernetes/staging/src/k8s.io/streaming v0.0.0-20261001225056-adecb44d9f88
+# k8s.io/streaming v0.38.0-rc.0 => github.com/harche/kubernetes/staging/src/k8s.io/streaming v0.0.0-20261208205004-2a7694b5caba
 ## explicit; go 1.26.0
 k8s.io/streaming/pkg/httpstream
 k8s.io/streaming/pkg/httpstream/spdy
@@ -3992,11 +3437,8 @@ k8s.io/streaming/pkg/runtime
 k8s.io/utils/buffer
 k8s.io/utils/clock
 k8s.io/utils/clock/testing
-k8s.io/utils/cpuset
 k8s.io/utils/dump
 k8s.io/utils/exec
-k8s.io/utils/inotify
-k8s.io/utils/integer
 k8s.io/utils/internal/third_party/forked/golang/golang-lru
 k8s.io/utils/internal/third_party/forked/golang/net
 k8s.io/utils/io
@@ -4007,7 +3449,6 @@ k8s.io/utils/path
 k8s.io/utils/pointer
 k8s.io/utils/ptr
 k8s.io/utils/strings
-k8s.io/utils/third_party/forked/golang/btree
 k8s.io/utils/trace
 # mvdan.cc/gofumpt v0.7.0
 ## explicit; go 1.22
@@ -4019,8 +3460,8 @@ mvdan.cc/gofumpt/internal/version
 # mvdan.cc/unparam v0.0.0-20240528143540-8a5130ca722f
 ## explicit; go 1.21
 mvdan.cc/unparam/check
-# sigs.k8s.io/apiserver-network-proxy/konnectivity-client v0.36.0
-## explicit; go 1.24.0
+# sigs.k8s.io/apiserver-network-proxy/konnectivity-client v0.37.1
+## explicit; go 1.25.0
 sigs.k8s.io/apiserver-network-proxy/konnectivity-client/pkg/client
 sigs.k8s.io/apiserver-network-proxy/konnectivity-client/pkg/client/metrics
 sigs.k8s.io/apiserver-network-proxy/konnectivity-client/pkg/common/metrics
@@ -4078,8 +3519,8 @@ sigs.k8s.io/kube-storage-version-migrator/pkg/apis/migration/v1alpha1
 sigs.k8s.io/kube-storage-version-migrator/pkg/clients/clientset
 sigs.k8s.io/kube-storage-version-migrator/pkg/clients/clientset/scheme
 sigs.k8s.io/kube-storage-version-migrator/pkg/clients/clientset/typed/migration/v1alpha1
-# sigs.k8s.io/kustomize/api v0.21.1
-## explicit; go 1.24.0
+# sigs.k8s.io/kustomize/api v0.21.3
+## explicit; go 1.27.0
 sigs.k8s.io/kustomize/api/filters/annotations
 sigs.k8s.io/kustomize/api/filters/fieldspec
 sigs.k8s.io/kustomize/api/filters/filtersutil
@@ -4124,8 +3565,8 @@ sigs.k8s.io/kustomize/api/provider
 sigs.k8s.io/kustomize/api/resmap
 sigs.k8s.io/kustomize/api/resource
 sigs.k8s.io/kustomize/api/types
-# sigs.k8s.io/kustomize/kyaml v0.21.1
-## explicit; go 1.24.0
+# sigs.k8s.io/kustomize/kyaml v0.21.3
+## explicit; go 1.27.0
 sigs.k8s.io/kustomize/kyaml/comments
 sigs.k8s.io/kustomize/kyaml/errors
 sigs.k8s.io/kustomize/kyaml/ext
@@ -4137,9 +3578,7 @@ sigs.k8s.io/kustomize/kyaml/fn/runtime/runtimeutil
 sigs.k8s.io/kustomize/kyaml/kio
 sigs.k8s.io/kustomize/kyaml/kio/kioutil
 sigs.k8s.io/kustomize/kyaml/openapi
-sigs.k8s.io/kustomize/kyaml/openapi/kubernetesapi
-sigs.k8s.io/kustomize/kyaml/openapi/kubernetesapi/v1_21_2
-sigs.k8s.io/kustomize/kyaml/openapi/kustomizationapi
+sigs.k8s.io/kustomize/kyaml/openapi/internal/builtinopenapi
 sigs.k8s.io/kustomize/kyaml/order
 sigs.k8s.io/kustomize/kyaml/resid
 sigs.k8s.io/kustomize/kyaml/runfn
@@ -4160,52 +3599,57 @@ sigs.k8s.io/kustomize/kyaml/yaml/walk
 ## explicit; go 1.18
 sigs.k8s.io/randfill
 sigs.k8s.io/randfill/bytesource
-# sigs.k8s.io/structured-merge-diff/v6 v6.4.2
-## explicit; go 1.23
-sigs.k8s.io/structured-merge-diff/v6/fieldpath
-sigs.k8s.io/structured-merge-diff/v6/merge
-sigs.k8s.io/structured-merge-diff/v6/schema
-sigs.k8s.io/structured-merge-diff/v6/typed
-sigs.k8s.io/structured-merge-diff/v6/value
+# sigs.k8s.io/structured-merge-diff/v7 v7.0.1
+## explicit; go 1.27
+sigs.k8s.io/structured-merge-diff/v7/fieldpath
+sigs.k8s.io/structured-merge-diff/v7/internal/json
+sigs.k8s.io/structured-merge-diff/v7/merge
+sigs.k8s.io/structured-merge-diff/v7/schema
+sigs.k8s.io/structured-merge-diff/v7/typed
+sigs.k8s.io/structured-merge-diff/v7/value
 # sigs.k8s.io/yaml v1.6.0
 ## explicit; go 1.22
 sigs.k8s.io/yaml
 sigs.k8s.io/yaml/kyaml
-# tags.cncf.io/container-device-interface/specs-go v1.1.0
-## explicit; go 1.19
-tags.cncf.io/container-device-interface/specs-go
 # github.com/olekukonko/tablewriter => github.com/olekukonko/tablewriter v0.0.5
 # github.com/onsi/ginkgo/v2 => github.com/openshift/onsi-ginkgo/v2 v2.6.1-0.20260424201627-4d4cc33d669d
-# k8s.io/api => github.com/openshift/kubernetes/staging/src/k8s.io/api v0.0.0-20261001225056-adecb44d9f88
-# k8s.io/apiextensions-apiserver => github.com/openshift/kubernetes/staging/src/k8s.io/apiextensions-apiserver v0.0.0-20261001225056-adecb44d9f88
-# k8s.io/apimachinery => github.com/openshift/kubernetes/staging/src/k8s.io/apimachinery v0.0.0-20261001225056-adecb44d9f88
-# k8s.io/apiserver => github.com/openshift/kubernetes/staging/src/k8s.io/apiserver v0.0.0-20261001225056-adecb44d9f88
-# k8s.io/cli-runtime => github.com/openshift/kubernetes/staging/src/k8s.io/cli-runtime v0.0.0-20261001225056-adecb44d9f88
-# k8s.io/client-go => github.com/openshift/kubernetes/staging/src/k8s.io/client-go v0.0.0-20261001225056-adecb44d9f88
-# k8s.io/cloud-provider => github.com/openshift/kubernetes/staging/src/k8s.io/cloud-provider v0.0.0-20261001225056-adecb44d9f88
-# k8s.io/cluster-bootstrap => github.com/openshift/kubernetes/staging/src/k8s.io/cluster-bootstrap v0.0.0-20261001225056-adecb44d9f88
-# k8s.io/code-generator => github.com/openshift/kubernetes/staging/src/k8s.io/code-generator v0.0.0-20261001225056-adecb44d9f88
-# k8s.io/component-base => github.com/openshift/kubernetes/staging/src/k8s.io/component-base v0.0.0-20261001225056-adecb44d9f88
-# k8s.io/component-helpers => github.com/openshift/kubernetes/staging/src/k8s.io/component-helpers v0.0.0-20261001225056-adecb44d9f88
-# k8s.io/controller-manager => github.com/openshift/kubernetes/staging/src/k8s.io/controller-manager v0.0.0-20261001225056-adecb44d9f88
-# k8s.io/cri-api => github.com/openshift/kubernetes/staging/src/k8s.io/cri-api v0.0.0-20261001225056-adecb44d9f88
-# k8s.io/cri-client => github.com/openshift/kubernetes/staging/src/k8s.io/cri-client v0.0.0-20261001225056-adecb44d9f88
-# k8s.io/cri-streaming => github.com/openshift/kubernetes/staging/src/k8s.io/cri-streaming v0.0.0-20261001225056-adecb44d9f88
-# k8s.io/csi-translation-lib => github.com/openshift/kubernetes/staging/src/k8s.io/csi-translation-lib v0.0.0-20261001225056-adecb44d9f88
-# k8s.io/dynamic-resource-allocation => github.com/openshift/kubernetes/staging/src/k8s.io/dynamic-resource-allocation v0.0.0-20261001225056-adecb44d9f88
-# k8s.io/endpointslice => github.com/openshift/kubernetes/staging/src/k8s.io/endpointslice v0.0.0-20261001225056-adecb44d9f88
-# k8s.io/externaljwt => github.com/openshift/kubernetes/staging/src/k8s.io/externaljwt v0.0.0-20261001225056-adecb44d9f88
-# k8s.io/kube-aggregator => github.com/openshift/kubernetes/staging/src/k8s.io/kube-aggregator v0.0.0-20261001225056-adecb44d9f88
-# k8s.io/kube-controller-manager => github.com/openshift/kubernetes/staging/src/k8s.io/kube-controller-manager v0.0.0-20261001225056-adecb44d9f88
-# k8s.io/kube-proxy => github.com/openshift/kubernetes/staging/src/k8s.io/kube-proxy v0.0.0-20261001225056-adecb44d9f88
-# k8s.io/kube-scheduler => github.com/openshift/kubernetes/staging/src/k8s.io/kube-scheduler v0.0.0-20261001225056-adecb44d9f88
-# k8s.io/kubectl => github.com/openshift/kubernetes/staging/src/k8s.io/kubectl v0.0.0-20261001225056-adecb44d9f88
-# k8s.io/kubelet => github.com/openshift/kubernetes/staging/src/k8s.io/kubelet v0.0.0-20261001225056-adecb44d9f88
-# k8s.io/kubernetes => github.com/openshift/kubernetes v1.37.0-alpha.3.0.20261001225056-adecb44d9f88
-# k8s.io/metrics => github.com/openshift/kubernetes/staging/src/k8s.io/metrics v0.0.0-20261001225056-adecb44d9f88
-# k8s.io/mount-utils => github.com/openshift/kubernetes/staging/src/k8s.io/mount-utils v0.0.0-20261001225056-adecb44d9f88
-# k8s.io/pod-security-admission => github.com/openshift/kubernetes/staging/src/k8s.io/pod-security-admission v0.0.0-20261001225056-adecb44d9f88
-# k8s.io/sample-apiserver => github.com/openshift/kubernetes/staging/src/k8s.io/sample-apiserver v0.0.0-20261001225056-adecb44d9f88
-# k8s.io/sample-cli-plugin => github.com/openshift/kubernetes/staging/src/k8s.io/sample-cli-plugin v0.0.0-20261001225056-adecb44d9f88
-# k8s.io/sample-controller => github.com/openshift/kubernetes/staging/src/k8s.io/sample-controller v0.0.0-20261001225056-adecb44d9f88
-# k8s.io/streaming => github.com/openshift/kubernetes/staging/src/k8s.io/streaming v0.0.0-20261001225056-adecb44d9f88
+# k8s.io/api => github.com/harche/kubernetes/staging/src/k8s.io/api v0.0.0-20261208205004-2a7694b5caba
+# k8s.io/apiextensions-apiserver => github.com/harche/kubernetes/staging/src/k8s.io/apiextensions-apiserver v0.0.0-20261208205004-2a7694b5caba
+# k8s.io/apimachinery => github.com/harche/kubernetes/staging/src/k8s.io/apimachinery v0.0.0-20261208205004-2a7694b5caba
+# k8s.io/apiserver => github.com/harche/kubernetes/staging/src/k8s.io/apiserver v0.0.0-20261208205004-2a7694b5caba
+# k8s.io/cli-runtime => github.com/harche/kubernetes/staging/src/k8s.io/cli-runtime v0.0.0-20261208205004-2a7694b5caba
+# k8s.io/client-go => github.com/harche/kubernetes/staging/src/k8s.io/client-go v0.0.0-20261208205004-2a7694b5caba
+# k8s.io/cloud-provider => github.com/harche/kubernetes/staging/src/k8s.io/cloud-provider v0.0.0-20261208205004-2a7694b5caba
+# k8s.io/cluster-bootstrap => github.com/harche/kubernetes/staging/src/k8s.io/cluster-bootstrap v0.0.0-20261208205004-2a7694b5caba
+# k8s.io/code-generator => github.com/harche/kubernetes/staging/src/k8s.io/code-generator v0.0.0-20261208205004-2a7694b5caba
+# k8s.io/component-base => github.com/harche/kubernetes/staging/src/k8s.io/component-base v0.0.0-20261208205004-2a7694b5caba
+# k8s.io/component-helpers => github.com/harche/kubernetes/staging/src/k8s.io/component-helpers v0.0.0-20261208205004-2a7694b5caba
+# k8s.io/controller-manager => github.com/harche/kubernetes/staging/src/k8s.io/controller-manager v0.0.0-20261208205004-2a7694b5caba
+# k8s.io/cri-api => github.com/harche/kubernetes/staging/src/k8s.io/cri-api v0.0.0-20261208205004-2a7694b5caba
+# k8s.io/cri-client => github.com/harche/kubernetes/staging/src/k8s.io/cri-client v0.0.0-20261208205004-2a7694b5caba
+# k8s.io/cri-streaming => github.com/harche/kubernetes/staging/src/k8s.io/cri-streaming v0.0.0-20261208205004-2a7694b5caba
+# k8s.io/csi-translation-lib => github.com/harche/kubernetes/staging/src/k8s.io/csi-translation-lib v0.0.0-20261208205004-2a7694b5caba
+# k8s.io/dynamic-resource-allocation => github.com/harche/kubernetes/staging/src/k8s.io/dynamic-resource-allocation v0.0.0-20261208205004-2a7694b5caba
+# k8s.io/endpointslice => github.com/harche/kubernetes/staging/src/k8s.io/endpointslice v0.0.0-20261208205004-2a7694b5caba
+# k8s.io/externaljwt => github.com/harche/kubernetes/staging/src/k8s.io/externaljwt v0.0.0-20261208205004-2a7694b5caba
+# k8s.io/kube-aggregator => github.com/harche/kubernetes/staging/src/k8s.io/kube-aggregator v0.0.0-20261208205004-2a7694b5caba
+# k8s.io/kube-controller-manager => github.com/harche/kubernetes/staging/src/k8s.io/kube-controller-manager v0.0.0-20261208205004-2a7694b5caba
+# k8s.io/kube-proxy => github.com/harche/kubernetes/staging/src/k8s.io/kube-proxy v0.0.0-20261208205004-2a7694b5caba
+# k8s.io/kube-scheduler => github.com/harche/kubernetes/staging/src/k8s.io/kube-scheduler v0.0.0-20261208205004-2a7694b5caba
+# k8s.io/kubectl => github.com/harche/kubernetes/staging/src/k8s.io/kubectl v0.0.0-20261208205004-2a7694b5caba
+# k8s.io/kubelet => github.com/harche/kubernetes/staging/src/k8s.io/kubelet v0.0.0-20261208205004-2a7694b5caba
+# k8s.io/kubernetes => github.com/harche/kubernetes v1.13.0-alpha.3.0.20261208205004-2a7694b5caba
+# k8s.io/metrics => github.com/harche/kubernetes/staging/src/k8s.io/metrics v0.0.0-20261208205004-2a7694b5caba
+# k8s.io/mount-utils => github.com/harche/kubernetes/staging/src/k8s.io/mount-utils v0.0.0-20261208205004-2a7694b5caba
+# k8s.io/pod-security-admission => github.com/harche/kubernetes/staging/src/k8s.io/pod-security-admission v0.0.0-20261208205004-2a7694b5caba
+# k8s.io/sample-apiserver => github.com/harche/kubernetes/staging/src/k8s.io/sample-apiserver v0.0.0-20261208205004-2a7694b5caba
+# k8s.io/sample-cli-plugin => github.com/harche/kubernetes/staging/src/k8s.io/sample-cli-plugin v0.0.0-20261208205004-2a7694b5caba
+# k8s.io/sample-controller => github.com/harche/kubernetes/staging/src/k8s.io/sample-controller v0.0.0-20261208205004-2a7694b5caba
+# k8s.io/streaming => github.com/harche/kubernetes/staging/src/k8s.io/streaming v0.0.0-20261208205004-2a7694b5caba
+# k8s.io/ktesting => github.com/harche/kubernetes/staging/src/k8s.io/ktesting v0.0.0-20261208205004-2a7694b5caba
+# k8s.io/apiextensions-api => github.com/harche/kubernetes/staging/src/k8s.io/apiextensions-api v0.0.0-20261208205004-2a7694b5caba
+# k8s.io/kms => github.com/harche/kubernetes/staging/src/k8s.io/kms v0.0.0-20261208205004-2a7694b5caba
+# github.com/openshift/api => github.com/jacobsee/openshift-api v0.0.0-20261206012634-f5f963afb4da
+# github.com/openshift/client-go => github.com/jacobsee/client-go v0.0.0-20261206012949-e2d2a8d426f0
+# github.com/openshift/library-go => github.com/jacobsee/library-go v0.0.0-20261206013053-5a5f1f14276b
+# github.com/openshift/apiserver-library-go => github.com/jacobsee/apiserver-library-go v0.0.0-20261206013200-b3d40ef5af18
