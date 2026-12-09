@@ -272,7 +272,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 
 	})
 
-	g.It("[PolarionID:54974][OTP] silence audit log events for container infra", func() {
+	g.It("[PolarionID:54974][OTP] silence audit log events for container infra", g.Label("known-issue: OCPBUGS-129120"), func() {
 
 		auditRuleFile := "/etc/audit/rules.d/mco-audit-quiet-containers.rules"
 		auditLogFile := "/var/log/audit/audit.log"

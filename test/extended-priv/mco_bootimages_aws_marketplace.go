@@ -66,7 +66,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/disruptive
 		logger.Infof("OK!\n")
 	})
 
-	g.It("[PolarionID:89828][OTP] MCO updates marketplace boot images to the correct product line", g.Label("Platform:aws"), func() {
+	g.It("[PolarionID:89828][OTP] MCO updates marketplace boot images to the correct product line", g.Label("Platform:aws"), g.Label("known-issue-no-skip: OCPBUGS-120702 only in SNO"), func() {
 		testMarketplaceBootImagesProductLine(oc, MAPI)
 	})
 })
