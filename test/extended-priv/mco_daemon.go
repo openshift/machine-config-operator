@@ -462,7 +462,11 @@ ExecStartPre=/bin/bash -c "echo 'exec start pre'; /bin/sleep 15; echo 'exec star
 
 		// Build the new osImage
 		osImageBuilder := NewOsImageBuilder(node, dockerFileCommands, builderOpts...)
-		defer func() { _ = osImageBuilder.CleanUp() }()
+		defer func() {
+			if err := osImageBuilder.CleanUp(); err != nil {
+				logger.Errorf("Failed to clean up the osImage builder resources for node %s: %v", node.GetName(), err)
+			}
+		}()
 		digestedImage, err := osImageBuilder.CreateAndDigestOsImage()
 		o.Expect(err).NotTo(o.HaveOccurred(),
 			"Error creating the new osImage")

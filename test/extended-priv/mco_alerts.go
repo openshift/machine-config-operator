@@ -142,7 +142,11 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		// Build a new osImage that we will use to force a rebase in the broken node
 		exutil.By("Build new OSImage")
 		osImageBuilder := NewOsImageBuilder(node, dockerFileCommands, builderOpts...)
-		defer func() { _ = osImageBuilder.CleanUp() }()
+		defer func() {
+			if err := osImageBuilder.CleanUp(); err != nil {
+				logger.Errorf("Failed to clean up the osImage builder resources for node %s: %v", node.GetName(), err)
+			}
+		}()
 		digestedImage, err := osImageBuilder.CreateAndDigestOsImage()
 		o.Expect(err).NotTo(o.HaveOccurred(),
 			"Error creating the new osImage")
