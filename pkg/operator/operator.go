@@ -93,6 +93,20 @@ type Operator struct {
 	eventRecorder record.EventRecorder
 	libgoRecorder events.Recorder
 
+	// lastDegradedEvent records the reason and message of the most recent
+	// OperatorDegraded warning event emitted by syncDegradedStatus. It
+	// deduplicates that warning across sync loops: while a degraded condition
+	// persists unchanged, the warning is emitted once rather than on every sync
+	// attempt. This matters when the status write cannot be persisted -- for
+	// example on a single-node (SNO) cluster whose API server is unreachable
+	// while its only node reboots during an upgrade, where every sync fails
+	// identically and the degraded condition never reaches the API server, so
+	// the persisted-condition guard below would otherwise re-emit the same
+	// warning on every attempt. It is only read and written by syncDegradedStatus,
+	// which runs under the operator's single work-queue key, so at most one sync
+	// touches it at a time and it needs no additional locking.
+	lastDegradedEvent degradedEvent
+
 	syncHandler func(ic string) error
 
 	imgLister                configlistersv1.ImageLister
