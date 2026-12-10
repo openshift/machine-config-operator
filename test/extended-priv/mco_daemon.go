@@ -419,7 +419,7 @@ ExecStartPre=/bin/bash -c "echo 'exec start pre'; /bin/sleep 15; echo 'exec star
 
 	})
 
-	g.It("[PolarionID:83943][OTP] CoreDNS Static Pod Redeploy Causes DNS Failure and rpm-ostree disable on vSphere IPI [Disruptive]", func() {
+	g.It("[PolarionID:83943][OTP][Skipped:Disconnected] CoreDNS Static Pod Redeploy Causes DNS Failure and rpm-ostree disable on vSphere IPI [Disruptive]", func() {
 		skipTestIfSupportedPlatformNotMatched(oc, VspherePlatform)
 		var (
 			mcName              = "custom-coredns-and-osimage"
