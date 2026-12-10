@@ -51,7 +51,9 @@ var updateBackoff = wait.Backoff{
 
 // Controller defines the InternalReleaseImage controller.
 type Controller struct {
+	ctx           context.Context
 	client        mcfgclientset.Interface
+	kubeClient    clientset.Interface
 	eventRecorder record.EventRecorder
 
 	syncHandler func(mcp string) error
@@ -106,6 +108,7 @@ func New(
 
 	ctrl := &Controller{
 		client:        mcfgClient,
+		kubeClient:    kubeClient,
 		eventRecorder: ctrlcommon.NamespacedEventRecorder(eventBroadcaster.NewRecorder(scheme.Scheme, corev1.EventSource{Component: "machineconfigcontroller-internalreleaseimagecontroller"})),
 		queue: workqueue.NewTypedRateLimitingQueueWithConfig(
 			workqueue.DefaultTypedControllerRateLimiter[string](),
@@ -193,6 +196,8 @@ func New(
 func (ctrl *Controller) Run(ctx context.Context, workers int) {
 	defer utilruntime.HandleCrash()
 	defer ctrl.queue.ShutDown()
+
+	ctrl.ctx = ctx
 
 	if !cache.WaitForCacheSync(ctx.Done(), ctrl.iriListerSynced, ctrl.ccListerSynced, ctrl.mcListerSynced, ctrl.clusterVersionListerSynced, ctrl.apiServerListerSynced, ctrl.secretListerSynced, ctrl.mcnListerSynced, ctrl.nodeListerSynced, ctrl.infraListerSynced) {
 		return
@@ -636,12 +641,50 @@ func (ctrl *Controller) syncInternalReleaseImage(key string) (syncErr error) {
 		return fmt.Errorf("could not add finalizer: %w", err)
 	}
 
+	if err := ctrl.mergeIRICredentialsIntoGlobalPullSecret(ctrl.ctx, iriRegistryCredentialsSecret, cconfig); err != nil {
+		return fmt.Errorf("could not merge IRI credentials into global pull secret: %w", err)
+	}
+
 	// Initialize status if empty
 	if err := ctrl.initializeInternalReleaseImageStatus(iri); err != nil {
 		return fmt.Errorf("could not initialize status: %w", err)
 	}
 
 	return nil
+}
+
+// mergeIRICredentialsIntoGlobalPullSecret ensures the global pull secret
+// in openshift-config contains IRI registry authentication entries so the
+// machine-config-server serves ignition with credentials that let joining
+// nodes pull from the IRI registry.
+func (ctrl *Controller) mergeIRICredentialsIntoGlobalPullSecret(ctx context.Context, authSecret *corev1.Secret, cconfig *mcfgv1.ControllerConfig) error {
+	password, baseDomain, err := ctrlcommon.ExtractIRICredentials(authSecret, cconfig)
+	if err != nil {
+		return err
+	}
+
+	reqCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+
+	globalPullSecret, err := ctrl.kubeClient.CoreV1().Secrets(ctrlcommon.OpenshiftConfigNamespace).Get(reqCtx, ctrlcommon.GlobalPullSecretName, metav1.GetOptions{})
+	if err != nil {
+		return fmt.Errorf("could not get global pull secret: %w", err)
+	}
+
+	pullSecretRaw := globalPullSecret.Data[corev1.DockerConfigJsonKey]
+	merged, changed, err := ctrlcommon.MergeIRIRegistryCredentialsIntoPullSecret(pullSecretRaw, password, baseDomain)
+	if err != nil {
+		return fmt.Errorf("could not merge IRI credentials: %w", err)
+	}
+	if !changed {
+		return nil
+	}
+
+	klog.Infof("Updating global pull secret with IRI registry credentials")
+	updated := globalPullSecret.DeepCopy()
+	updated.Data[corev1.DockerConfigJsonKey] = merged
+	_, err = ctrl.kubeClient.CoreV1().Secrets(ctrlcommon.OpenshiftConfigNamespace).Update(reqCtx, updated, metav1.UpdateOptions{})
+	return err
 }
 
 // initializeInternalReleaseImageStatus initializes the status of an InternalReleaseImage
