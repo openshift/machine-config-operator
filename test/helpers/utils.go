@@ -976,6 +976,25 @@ func ExecCmdOnNodeWithStdinAndError(cs *framework.ClientSet, node corev1.Node, s
 	return string(out), err
 }
 
+// ExecCmdOnNodeWithErrorContext behaves like ExecCmdOnNodeWithError but binds
+// the underlying oc process to ctx so that context cancellation or deadline
+// expiry kills a stalled command.
+func ExecCmdOnNodeWithErrorContext(ctx context.Context, cs *framework.ClientSet, node corev1.Node, subArgs ...string) (string, error) {
+	return ExecCmdOnNodeWithStdinAndErrorContext(ctx, cs, node, "", subArgs...)
+}
+
+// ExecCmdOnNodeWithStdinAndErrorContext behaves like
+// ExecCmdOnNodeWithStdinAndError but binds the underlying oc process to ctx.
+func ExecCmdOnNodeWithStdinAndErrorContext(ctx context.Context, cs *framework.ClientSet, node corev1.Node, stdin string, subArgs ...string) (string, error) {
+	cmd, err := execCmdOnNodeContext(ctx, cs, node, stdin, subArgs...)
+	if err != nil {
+		return "", err
+	}
+
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
 // ExecCmdOnNode finds a node's mcd, and oc rsh's into it to execute a command on the node
 // all commands should use /rootfs as root
 func execCmdOnNode(cs *framework.ClientSet, node corev1.Node, stdin string, subArgs ...string) (*exec.Cmd, error) {
