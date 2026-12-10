@@ -967,7 +967,7 @@ func (optr *Operator) getTrustedBundle(proxy *configv1.Proxy) ([]byte, error) {
 		if !certPool.AppendCertsFromPEM(additionalTrustBundle) {
 			return nil, fmt.Errorf("configmap %s/%s doesn't have a valid PEM bundle", ctrlcommon.OpenshiftConfigNamespace, "user-ca-bundle")
 		}
-		trustBundle = append(trustBundle, additionalTrustBundle...)
+		trustBundle = appendPEMBundle(trustBundle, additionalTrustBundle)
 	}
 
 	// this is the trusted bundle specific for proxy things and can differ from the generic one above.
@@ -980,10 +980,27 @@ func (optr *Operator) getTrustedBundle(proxy *configv1.Proxy) ([]byte, error) {
 			if !certPool.AppendCertsFromPEM(proxyTrustBundle) {
 				return nil, fmt.Errorf("configmap %s/%s doesn't have a valid PEM bundle", ctrlcommon.OpenshiftConfigNamespace, proxy.Spec.TrustedCA.Name)
 			}
-			trustBundle = append(trustBundle, proxyTrustBundle...)
+			trustBundle = appendPEMBundle(trustBundle, proxyTrustBundle)
 		}
 	}
 	return trustBundle, nil
+}
+
+// appendPEMBundle appends the PEM bundle next to bundle. When bundle is non-empty and does
+// not already end with a newline, a single newline is inserted first so that the last block
+// of bundle and the first block of next are not fused into one malformed line
+// ("-----END CERTIFICATE----------BEGIN CERTIFICATE-----"). Nothing else is changed: no
+// certificate is filtered, re-encoded or normalized, and no trailing newline is added, so the
+// result is byte-identical to a plain concatenation whenever bundle already ends with "\n".
+// bundle may be appended to in place, so callers must pass a slice they own.
+func appendPEMBundle(bundle, next []byte) []byte {
+	if len(next) == 0 {
+		return bundle
+	}
+	if len(bundle) > 0 && bundle[len(bundle)-1] != '\n' {
+		bundle = append(bundle, '\n')
+	}
+	return append(bundle, next...)
 }
 
 func (optr *Operator) syncMachineConfigPools(config *renderConfig, _ *configv1.ClusterOperator) error {
