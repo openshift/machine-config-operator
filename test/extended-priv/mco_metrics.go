@@ -24,7 +24,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		PreChecks(oc)
 	})
 
-	g.It("[PolarionID:77356][OTP] Test mcd_local_unsupported_packages metric [Disruptive]", func() {
+	g.It("[PolarionID:77356][OTP][Skipped:Disconnected] Test mcd_local_unsupported_packages metric [Disruptive]", func() {
 		majorVersion := GetOSImageStreamMajorVersion(OrFail(GetEffectiveOsImageStream(mcp)))
 
 		var (

@@ -108,7 +108,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		checkFixedAlert(oc, mcp, expectedAlertName)
 	})
 
-	g.It("[PolarionID:63866][OTP] MCDPivotError alert [Disruptive]", func() {
+	g.It("[PolarionID:63866][OTP][Skipped:Disconnected] MCDPivotError alert [Disruptive]", func() {
 		var (
 			mcName                = "mco-tc-63866-pivot-alert"
 			expectedAlertName     = "MCDPivotError"
