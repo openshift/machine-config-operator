@@ -454,6 +454,14 @@ ExecStartPre=/bin/bash -c "echo 'exec start pre'; /bin/sleep 15; echo 'exec star
 		modifiedCoreDNS = memoryRegex.ReplaceAllString(modifiedCoreDNS, "memory: "+newMemory)
 		logger.Infof("OK!\n")
 
+		// We create the builder before pausing the MCP, so that its cleanup runs after the MCP is unpaused (deferred calls run in LIFO order)
+		osImageBuilder := NewOsImageBuilder(node, dockerFileCommands, builderOpts...)
+		defer func() {
+			if err := osImageBuilder.CleanUp(); err != nil {
+				logger.Errorf("Failed to clean up the osImage builder resources for node %s: %v", node.GetName(), err)
+			}
+		}()
+
 		exutil.By("Pause the MCP")
 		mcp.pause(true)
 		defer mcp.pause(false)
@@ -461,12 +469,6 @@ ExecStartPre=/bin/bash -c "echo 'exec start pre'; /bin/sleep 15; echo 'exec star
 		logger.Infof("OK!\n")
 
 		// Build the new osImage
-		osImageBuilder := NewOsImageBuilder(node, dockerFileCommands, builderOpts...)
-		defer func() {
-			if err := osImageBuilder.CleanUp(); err != nil {
-				logger.Errorf("Failed to clean up the osImage builder resources for node %s: %v", node.GetName(), err)
-			}
-		}()
 		digestedImage, err := osImageBuilder.CreateAndDigestOsImage()
 		o.Expect(err).NotTo(o.HaveOccurred(),
 			"Error creating the new osImage")

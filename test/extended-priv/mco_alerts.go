@@ -129,6 +129,13 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		exutil.By("Break the reboot process in a node")
 		// We sort the coreOs list to make sure that we break the first updated not to make the test faster
 		node := sortNodeList(coMcp.GetCoreOsNodesOrFail())[0]
+		// We create the builder before breaking the node, so that its cleanup runs after the node is fixed (deferred calls run in LIFO order)
+		osImageBuilder := NewOsImageBuilder(node, dockerFileCommands, builderOpts...)
+		defer func() {
+			if err := osImageBuilder.CleanUp(); err != nil {
+				logger.Errorf("Failed to clean up the osImage builder resources for node %s: %v", node.GetName(), err)
+			}
+		}()
 		defer func() {
 			defer coMcp.WaitForUpdatedStatus()
 			if OrFail(coMcp.GetDegradedStatus()) == TrueString {
@@ -141,12 +148,6 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 
 		// Build a new osImage that we will use to force a rebase in the broken node
 		exutil.By("Build new OSImage")
-		osImageBuilder := NewOsImageBuilder(node, dockerFileCommands, builderOpts...)
-		defer func() {
-			if err := osImageBuilder.CleanUp(); err != nil {
-				logger.Errorf("Failed to clean up the osImage builder resources for node %s: %v", node.GetName(), err)
-			}
-		}()
 		digestedImage, err := osImageBuilder.CreateAndDigestOsImage()
 		o.Expect(err).NotTo(o.HaveOccurred(),
 			"Error creating the new osImage")
