@@ -419,8 +419,16 @@ ExecStartPre=/bin/bash -c "echo 'exec start pre'; /bin/sleep 15; echo 'exec star
 
 	})
 
-	g.It("[PolarionID:83943][OTP][Skipped:Disconnected] CoreDNS Static Pod Redeploy Causes DNS Failure and rpm-ostree disable on vSphere IPI [Disruptive]", func() {
+	g.It("[PolarionID:83943][OTP] CoreDNS Static Pod Redeploy Causes DNS Failure and rpm-ostree disable on vSphere IPI [Disruptive]", func() {
 		skipTestIfSupportedPlatformNotMatched(oc, VspherePlatform)
+
+		// In disconnected clusters the external layering repository cannot be reached, so we store the osImage in the internal registry
+		builderOpts := []BuildOption{}
+		if IsDisconnectedCluster(oc.AsAdmin()) {
+			SkipTestIfCannotUseInternalRegistry(oc.AsAdmin())
+			builderOpts = append(builderOpts, WithInternalRegistry())
+		}
+
 		var (
 			mcName              = "custom-coredns-and-osimage"
 			coreDNSManifestPath = "/etc/kubernetes/manifests/coredns.yaml"
@@ -453,7 +461,8 @@ ExecStartPre=/bin/bash -c "echo 'exec start pre'; /bin/sleep 15; echo 'exec star
 		logger.Infof("OK!\n")
 
 		// Build the new osImage
-		osImageBuilder := NewOsImageBuilder(node, dockerFileCommands)
+		osImageBuilder := NewOsImageBuilder(node, dockerFileCommands, builderOpts...)
+		defer func() { _ = osImageBuilder.CleanUp() }()
 		digestedImage, err := osImageBuilder.CreateAndDigestOsImage()
 		o.Expect(err).NotTo(o.HaveOccurred(),
 			"Error creating the new osImage")

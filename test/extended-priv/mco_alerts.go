@@ -108,7 +108,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		checkFixedAlert(oc, mcp, expectedAlertName)
 	})
 
-	g.It("[PolarionID:63866][OTP][Skipped:Disconnected] MCDPivotError alert [Disruptive]", func() {
+	g.It("[PolarionID:63866][OTP] MCDPivotError alert [Disruptive]", func() {
 		var (
 			mcName                = "mco-tc-63866-pivot-alert"
 			expectedAlertName     = "MCDPivotError"
@@ -116,6 +116,15 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 			dockerFileCommands    = `RUN echo 'Hello world' >  /etc/hello-world-file`
 			expectedAlertSeverity = "warning"
 		)
+
+		// In disconnected clusters the external layering repository cannot be reached, so we store the osImage in the internal registry.
+		// We check it before breaking the node, so that skipping the test does not leave the node's rebase process broken.
+		builderOpts := []BuildOption{}
+		if IsDisconnectedCluster(oc.AsAdmin()) {
+			SkipTestIfCannotUseInternalRegistry(oc.AsAdmin())
+			builderOpts = append(builderOpts, WithInternalRegistry())
+		}
+
 		// We use master MCP because like that we make sure that we are using a CoreOs node
 		exutil.By("Break the reboot process in a node")
 		// We sort the coreOs list to make sure that we break the first updated not to make the test faster
@@ -132,7 +141,8 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 
 		// Build a new osImage that we will use to force a rebase in the broken node
 		exutil.By("Build new OSImage")
-		osImageBuilder := NewOsImageBuilder(node, dockerFileCommands)
+		osImageBuilder := NewOsImageBuilder(node, dockerFileCommands, builderOpts...)
+		defer func() { _ = osImageBuilder.CleanUp() }()
 		digestedImage, err := osImageBuilder.CreateAndDigestOsImage()
 		o.Expect(err).NotTo(o.HaveOccurred(),
 			"Error creating the new osImage")
