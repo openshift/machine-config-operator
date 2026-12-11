@@ -1583,13 +1583,14 @@ func getMachineConfigOperatorPod(oc *exutil.CLI) (string, error) {
 
 // IsDisconnectedCluster returns true if the cluster has no external network
 // access by attempting to reach an external endpoint from a node.
+// The cluster proxy settings, if any, are sourced from the node's
+// /etc/mco/proxy.env so that connectivity is checked through the proxy.
 func IsDisconnectedCluster(oc *exutil.CLI) bool {
-	nodes, err := NewNodeList(oc.AsAdmin()).GetAll()
-	if err != nil || len(nodes) == 0 {
-		return false
-	}
-	output, _ := nodes[0].DebugNodeWithChroot("sh", "-c",
-		"curl -s --connect-timeout 5 https://fedoraproject.org/static/hotspot.txt &>/dev/null && echo Connected || echo Disconnected")
+	// Use a master node from the master pool, since oc debug is not supported in Windows nodes
+	masterPool := NewMachineConfigPool(oc.AsAdmin(), MachineConfigPoolMaster)
+	node := masterPool.GetNodesOrFail()[0]
+	output, _ := node.DebugNodeWithChroot("sh", "-c",
+		"set -a; source /etc/mco/proxy.env; curl -s --connect-timeout 5 https://fedoraproject.org/static/hotspot.txt &>/dev/null && echo Connected || echo Disconnected")
 	return !strings.Contains(output, "Connected")
 }
 
