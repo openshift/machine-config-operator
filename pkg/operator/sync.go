@@ -1829,9 +1829,17 @@ func (optr *Operator) reconcileGlobalPullSecretCopy(layeredMCPs []*mcfgv1.Machin
 	}
 
 	// Atleast one pool is opted-in, let's create or update the copy if needed. First, grab the global pull secret.
-	globalPullSecret, err := optr.ocSecretLister.Secrets(ctrlcommon.OpenshiftConfigNamespace).Get("pull-secret")
+	globalPullSecret, err := optr.ocSecretLister.Secrets(ctrlcommon.OpenshiftConfigNamespace).Get(ctrlcommon.GlobalPullSecretName)
 	if err != nil {
 		return fmt.Errorf("fetching cluster pull secret: %w", err)
+	}
+	if optr.fgHandler != nil && optr.fgHandler.Enabled(ctrlcommon.MultiSecretGlobalPullConfig) {
+		mergedPullSecret, err := optr.ocSecretLister.Secrets(ctrlcommon.OpenshiftConfigNamespace).Get(ctrlcommon.GlobalPullSecretMergedName)
+		if err == nil {
+			globalPullSecret = mergedPullSecret
+		} else if !apierrors.IsNotFound(err) {
+			return fmt.Errorf("fetching merged pull secret: %w", err)
+		}
 	}
 
 	// Create a clone of clusterPullSecret, and modify it to be in the MCO namespace.
