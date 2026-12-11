@@ -65,6 +65,9 @@ type OsImageBuilderInNode struct {
 	httpProxy          string
 	httpsProxy         string
 	noProxy            string
+
+	// Set by preparePushToInternalRegistry() when the registry-admin cluster role is granted, so that CleanUp() revokes it
+	registryAdminGranted bool
 }
 
 // BuildOption configures optional behavior for OsImageBuilderInNode.
@@ -227,6 +230,7 @@ func (b *OsImageBuilderInNode) preparePushToInternalRegistry() error {
 	if admErr != nil {
 		return fmt.Errorf("error creating ServiceAccount %s: %s", layeringRegistryAdminSAName, admErr)
 	}
+	b.registryAdminGranted = true
 
 	logger.Infof("Get SA token")
 	saToken, err := b.node.oc.Run("create").Args("-n", layeringTestsTmpNamespace, "token", layeringRegistryAdminSAName).Output()
@@ -258,18 +262,33 @@ func (b *OsImageBuilderInNode) CleanUp() error {
 		}
 	}
 
+	var cleanupErrs []error
 	if b.useInternalRegistry {
+		// The registry-admin cluster role binding is cluster scoped, so deleting the namespace does not remove it.
+		// We only revoke it if this builder granted it, because the command fails when there is nothing to remove.
+		if b.registryAdminGranted {
+			logger.Infof("Removing registry-admin cluster role from ServiceAccount %s/%s", layeringTestsTmpNamespace, layeringRegistryAdminSAName)
+			err := b.node.oc.Run("adm").Args("-n", layeringTestsTmpNamespace, "policy", "remove-cluster-role-from-user", "registry-admin", "-z", layeringRegistryAdminSAName).Execute()
+			if err != nil {
+				logger.Errorf("Error removing registry-admin cluster role from ServiceAccount %s/%s: %s", layeringTestsTmpNamespace, layeringRegistryAdminSAName, err)
+				cleanupErrs = append(cleanupErrs, fmt.Errorf("error removing registry-admin cluster role from ServiceAccount %s/%s. Error: %s",
+					layeringTestsTmpNamespace, layeringRegistryAdminSAName, err))
+			} else {
+				b.registryAdminGranted = false
+			}
+		}
+
 		logger.Infof("Removing namespace %s", layeringTestsTmpNamespace)
 		err := b.node.oc.Run("delete").Args("namespace", layeringTestsTmpNamespace, "--ignore-not-found").Execute()
 		if err != nil {
-			return fmt.Errorf("error deleting namespace %s. Error: %s",
-				layeringTestsTmpNamespace, err)
+			cleanupErrs = append(cleanupErrs, fmt.Errorf("error deleting namespace %s. Error: %s",
+				layeringTestsTmpNamespace, err))
 		}
 
 	} else {
 		logger.Infof("Not using internal registry, nothing to clean")
 	}
-	return nil
+	return errors.Join(cleanupErrs...)
 }
 
 // buildImage builds a custom OS image on a cluster node using podman by:
