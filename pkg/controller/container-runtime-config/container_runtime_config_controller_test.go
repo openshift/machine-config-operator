@@ -96,9 +96,7 @@ func newFixture(t *testing.T) *fixture {
 	f.t = t
 	f.objects = []runtime.Object{}
 	f.fgHandler = ctrlcommon.NewFeatureGatesHardcodedHandler(
-		[]apicfgv1.FeatureGateName{
-			features.FeatureGateCRIOCredentialProviderConfig,
-		},
+		[]apicfgv1.FeatureGateName{},
 		[]apicfgv1.FeatureGateName{},
 	)
 	return f
@@ -351,10 +349,6 @@ func (f *fixture) runController(mcpname string, expectError bool) {
 	if !c.addedPolicyObservers {
 		c.addImagePolicyObservers()
 		c.addedPolicyObservers = true
-	}
-	if !c.addedCRIOCPObservers {
-		c.addCRIOCPObservers()
-		c.addedCRIOCPObservers = true
 	}
 	err := c.syncImgHandler(mcpname)
 	if !expectError && err != nil {
