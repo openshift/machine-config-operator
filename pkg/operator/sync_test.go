@@ -3,14 +3,22 @@ package operator
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
+	"math/big"
 	"net"
 	"os"
 	"path/filepath"
 	"testing"
 	"text/template"
+	"time"
 
 	configv1 "github.com/openshift/api/config/v1"
 	features "github.com/openshift/api/features"
@@ -1759,4 +1767,228 @@ func TestFRRConfTemplateTimersAndPort(t *testing.T) {
 	assert.Contains(t, string(day2), "{{`{{- if and .HoldTime .KeepaliveTime}}`}}")
 	assert.Contains(t, string(day2), "port {{`{{.Port}}`}}")
 	assert.Contains(t, string(day2), "disable-connected-check")
+}
+
+func TestGetTrustedBundle(t *testing.T) {
+	userA := newTrustedBundleTestCA(t, "user-a")
+	userB := newTrustedBundleTestCA(t, "user-b")
+	proxyA := newTrustedBundleTestCA(t, "proxy-a")
+	proxyB := newTrustedBundleTestCA(t, "proxy-b")
+
+	const proxyCAName = "proxy-ca"
+	proxyWithTrustedCA := func(name string) *configv1.Proxy {
+		return &configv1.Proxy{Spec: configv1.ProxySpec{TrustedCA: configv1.ConfigMapNameReference{Name: name}}}
+	}
+
+	cases := []struct {
+		name                string
+		configMaps          []*corev1.ConfigMap
+		proxy               *configv1.Proxy
+		expectedBundle      []byte
+		expectedCommonNames []string
+		expectedError       string
+	}{
+		{
+			// Both inputs already end with a newline, so the merged bytes must be exactly
+			// the plain concatenation that has always been rendered.
+			name: "both bundles end with a newline",
+			configMaps: []*corev1.ConfigMap{
+				trustedBundleConfigMap("user-ca-bundle", userA),
+				trustedBundleConfigMap(proxyCAName, proxyA),
+			},
+			proxy:               proxyWithTrustedCA(proxyCAName),
+			expectedBundle:      joinPEM(userA, proxyA),
+			expectedCommonNames: []string{"user-a", "proxy-a"},
+		},
+		{
+			name: "user bundle without a trailing newline",
+			configMaps: []*corev1.ConfigMap{
+				trustedBundleConfigMap("user-ca-bundle", noTrailingNewline(userA)),
+				trustedBundleConfigMap(proxyCAName, proxyA),
+			},
+			proxy:               proxyWithTrustedCA(proxyCAName),
+			expectedBundle:      joinPEM(noTrailingNewline(userA), []byte("\n"), proxyA),
+			expectedCommonNames: []string{"user-a", "proxy-a"},
+		},
+		{
+			// Without a separator, the last user certificate and the first proxy certificate
+			// are fused and dropped while the others still parse, so the loss is partial.
+			name: "multi-certificate bundles without trailing newlines",
+			configMaps: []*corev1.ConfigMap{
+				trustedBundleConfigMap("user-ca-bundle", noTrailingNewline(joinPEM(userA, userB))),
+				trustedBundleConfigMap(proxyCAName, noTrailingNewline(joinPEM(proxyA, proxyB))),
+			},
+			proxy:               proxyWithTrustedCA(proxyCAName),
+			expectedBundle:      joinPEM(noTrailingNewline(joinPEM(userA, userB)), []byte("\n"), noTrailingNewline(joinPEM(proxyA, proxyB))),
+			expectedCommonNames: []string{"user-a", "user-b", "proxy-a", "proxy-b"},
+		},
+		{
+			name:                "user bundle only, without a proxy",
+			configMaps:          []*corev1.ConfigMap{trustedBundleConfigMap("user-ca-bundle", noTrailingNewline(userA))},
+			proxy:               nil,
+			expectedBundle:      noTrailingNewline(userA),
+			expectedCommonNames: []string{"user-a"},
+		},
+		{
+			name:                "user bundle only, proxy without a trusted CA",
+			configMaps:          []*corev1.ConfigMap{trustedBundleConfigMap("user-ca-bundle", noTrailingNewline(userA))},
+			proxy:               proxyWithTrustedCA(""),
+			expectedBundle:      noTrailingNewline(userA),
+			expectedCommonNames: []string{"user-a"},
+		},
+		{
+			name:                "proxy bundle only",
+			configMaps:          []*corev1.ConfigMap{trustedBundleConfigMap(proxyCAName, noTrailingNewline(proxyA))},
+			proxy:               proxyWithTrustedCA(proxyCAName),
+			expectedBundle:      noTrailingNewline(proxyA),
+			expectedCommonNames: []string{"proxy-a"},
+		},
+		{
+			name:                "proxy trusted CA references user-ca-bundle",
+			configMaps:          []*corev1.ConfigMap{trustedBundleConfigMap("user-ca-bundle", noTrailingNewline(userA))},
+			proxy:               proxyWithTrustedCA("user-ca-bundle"),
+			expectedBundle:      noTrailingNewline(userA),
+			expectedCommonNames: []string{"user-a"},
+		},
+		{
+			name: "empty user bundle with a proxy bundle",
+			configMaps: []*corev1.ConfigMap{
+				trustedBundleConfigMap("user-ca-bundle", nil),
+				trustedBundleConfigMap(proxyCAName, noTrailingNewline(proxyA)),
+			},
+			proxy:               proxyWithTrustedCA(proxyCAName),
+			expectedBundle:      noTrailingNewline(proxyA),
+			expectedCommonNames: []string{"proxy-a"},
+		},
+		{
+			name:  "no trust bundles configured",
+			proxy: proxyWithTrustedCA(""),
+		},
+		{
+			name:          "invalid user bundle",
+			configMaps:    []*corev1.ConfigMap{trustedBundleConfigMap("user-ca-bundle", []byte("not a certificate"))},
+			proxy:         nil,
+			expectedError: "configmap openshift-config/user-ca-bundle doesn't have a valid PEM bundle",
+		},
+		{
+			name: "invalid proxy bundle",
+			configMaps: []*corev1.ConfigMap{
+				trustedBundleConfigMap("user-ca-bundle", userA),
+				trustedBundleConfigMap(proxyCAName, []byte("not a certificate")),
+			},
+			proxy:         proxyWithTrustedCA(proxyCAName),
+			expectedError: "configmap openshift-config/proxy-ca doesn't have a valid PEM bundle",
+		},
+		{
+			name:          "missing proxy trusted CA configmap",
+			configMaps:    []*corev1.ConfigMap{trustedBundleConfigMap("user-ca-bundle", userA)},
+			proxy:         proxyWithTrustedCA(proxyCAName),
+			expectedError: `"proxy-ca" not found`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			client := fake.NewSimpleClientset()
+			cmInformer := informers.NewSharedInformerFactory(client, 0).Core().V1().ConfigMaps()
+			for _, cm := range tc.configMaps {
+				require.NoError(t, cmInformer.Informer().GetIndexer().Add(cm))
+			}
+			optr := &Operator{
+				clusterCmLister: cmInformer.Lister(),
+			}
+
+			trustBundle, err := optr.getTrustedBundle(tc.proxy)
+			if tc.expectedError != "" {
+				require.ErrorContains(t, err, tc.expectedError)
+				return
+			}
+			require.NoError(t, err)
+			// Compare as strings so that a mismatch is printed as readable PEM.
+			assert.Equal(t, string(tc.expectedBundle), string(trustBundle))
+			assert.Equal(t, tc.expectedCommonNames, trustedBundleCommonNames(t, trustBundle))
+		})
+	}
+}
+
+func TestAppendPEMBundle(t *testing.T) {
+	cases := []struct {
+		name     string
+		bundle   []byte
+		next     []byte
+		expected string
+	}{
+		{name: "empty bundle", bundle: nil, next: []byte("b"), expected: "b"},
+		{name: "bundle ending with a newline", bundle: []byte("a\n"), next: []byte("b"), expected: "a\nb"},
+		{name: "bundle without a trailing newline", bundle: []byte("a"), next: []byte("b"), expected: "a\nb"},
+		{name: "bundle ending with CRLF", bundle: []byte("a\r\n"), next: []byte("b"), expected: "a\r\nb"},
+		{name: "empty next adds no trailing newline", bundle: []byte("a"), next: nil, expected: "a"},
+		{name: "both empty", bundle: nil, next: nil, expected: ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.expected, string(appendPEMBundle(tc.bundle, tc.next)))
+		})
+	}
+}
+
+// newTrustedBundleTestCA returns a PEM-encoded, self-signed CA certificate with the given
+// CommonName. The encoded block always ends with a newline.
+func newTrustedBundleTestCA(t *testing.T, commonName string) []byte {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(time.Now().UnixNano()),
+		Subject:               pkix.Name{CommonName: commonName},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	require.NoError(t, err)
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+}
+
+// trustedBundleCommonNames decodes every PEM block in bundle, in order, and returns the
+// CommonName of each certificate. pem.Decode skips data it cannot decode, so a certificate
+// lost to a malformed block boundary shows up as a missing name; any undecodable data left
+// after the last block fails the test.
+func trustedBundleCommonNames(t *testing.T, bundle []byte) []string {
+	t.Helper()
+	var names []string
+	rest := bundle
+	for {
+		var block *pem.Block
+		block, rest = pem.Decode(rest)
+		if block == nil {
+			break
+		}
+		require.Equal(t, "CERTIFICATE", block.Type)
+		cert, err := x509.ParseCertificate(block.Bytes)
+		require.NoError(t, err)
+		names = append(names, cert.Subject.CommonName)
+	}
+	require.Empty(t, string(bytes.TrimSpace(rest)), "trust bundle has undecodable data after the last certificate")
+	return names
+}
+
+// trustedBundleConfigMap returns an openshift-config ConfigMap that holds bundle under the
+// ca-bundle.crt key, the way user-ca-bundle and proxy trusted CA ConfigMaps are stored.
+func trustedBundleConfigMap(name string, bundle []byte) *corev1.ConfigMap {
+	return &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Namespace: ctrlcommon.OpenshiftConfigNamespace, Name: name},
+		Data:       map[string]string{"ca-bundle.crt": string(bundle)},
+	}
+}
+
+// joinPEM concatenates parts into a newly allocated slice.
+func joinPEM(parts ...[]byte) []byte {
+	return bytes.Join(parts, nil)
+}
+
+// noTrailingNewline returns b without its trailing newlines.
+func noTrailingNewline(b []byte) []byte {
+	return bytes.TrimRight(b, "\n")
 }
