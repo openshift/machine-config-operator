@@ -1242,8 +1242,8 @@ func TestSyncMachineConfiguration(t *testing.T) {
 			expectedManagedBootImagesStatus: opv1.ManagedBootImages{
 				MachineManagers: []opv1.MachineManager{
 					{Resource: opv1.MachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
-					{Resource: opv1.MachineSets, APIGroup: opv1.ClusterAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
-					{Resource: opv1.MachineDeployments, APIGroup: opv1.ClusterAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
+					{Resource: opv1.MachineSets, APIGroup: opv1.ClusterAPIGroup, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
+					{Resource: opv1.MachineDeployments, APIGroup: opv1.ClusterAPIGroup, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
 				},
 			},
 			expectedSkewEnforcementStatus: apihelpers.GetSkewEnforcementStatusAutomaticWithOCPVersion("4.18.0"),
@@ -1258,8 +1258,8 @@ func TestSyncMachineConfiguration(t *testing.T) {
 			expectedManagedBootImagesStatus: opv1.ManagedBootImages{
 				MachineManagers: []opv1.MachineManager{
 					{Resource: opv1.MachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
-					{Resource: opv1.MachineSets, APIGroup: opv1.ClusterAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
-					{Resource: opv1.MachineDeployments, APIGroup: opv1.ClusterAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
+					{Resource: opv1.MachineSets, APIGroup: opv1.ClusterAPIGroup, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
+					{Resource: opv1.MachineDeployments, APIGroup: opv1.ClusterAPIGroup, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
 				},
 			},
 			expectedSkewEnforcementStatus: apihelpers.GetSkewEnforcementStatusAutomaticWithOCPVersion("4.18.0"),
@@ -1274,8 +1274,8 @@ func TestSyncMachineConfiguration(t *testing.T) {
 			expectedManagedBootImagesStatus: opv1.ManagedBootImages{
 				MachineManagers: []opv1.MachineManager{
 					{Resource: opv1.MachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
-					{Resource: opv1.MachineSets, APIGroup: opv1.ClusterAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
-					{Resource: opv1.MachineDeployments, APIGroup: opv1.ClusterAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
+					{Resource: opv1.MachineSets, APIGroup: opv1.ClusterAPIGroup, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
+					{Resource: opv1.MachineDeployments, APIGroup: opv1.ClusterAPIGroup, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
 				},
 			},
 			expectedSkewEnforcementStatus: apihelpers.GetSkewEnforcementStatusAutomaticWithOCPVersion("4.18.0"),
@@ -1290,8 +1290,8 @@ func TestSyncMachineConfiguration(t *testing.T) {
 			expectedManagedBootImagesStatus: opv1.ManagedBootImages{
 				MachineManagers: []opv1.MachineManager{
 					{Resource: opv1.MachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
-					{Resource: opv1.MachineSets, APIGroup: opv1.ClusterAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
-					{Resource: opv1.MachineDeployments, APIGroup: opv1.ClusterAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
+					{Resource: opv1.MachineSets, APIGroup: opv1.ClusterAPIGroup, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
+					{Resource: opv1.MachineDeployments, APIGroup: opv1.ClusterAPIGroup, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
 				},
 			},
 			expectedSkewEnforcementStatus: apihelpers.GetSkewEnforcementStatusAutomaticWithOCPVersion("4.18.0"),
@@ -1307,8 +1307,8 @@ func TestSyncMachineConfiguration(t *testing.T) {
 			expectedManagedBootImagesStatus: opv1.ManagedBootImages{
 				MachineManagers: []opv1.MachineManager{
 					{Resource: opv1.MachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
-					{Resource: opv1.MachineSets, APIGroup: opv1.ClusterAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
-					{Resource: opv1.MachineDeployments, APIGroup: opv1.ClusterAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
+					{Resource: opv1.MachineSets, APIGroup: opv1.ClusterAPIGroup, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
+					{Resource: opv1.MachineDeployments, APIGroup: opv1.ClusterAPIGroup, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
 				},
 			},
 			expectedSkewEnforcementStatus: apihelpers.GetSkewEnforcementStatusAutomaticWithOCPVersion("4.18.0"),
@@ -1324,8 +1324,8 @@ func TestSyncMachineConfiguration(t *testing.T) {
 			expectedManagedBootImagesStatus: opv1.ManagedBootImages{
 				MachineManagers: []opv1.MachineManager{
 					{Resource: opv1.MachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
-					{Resource: opv1.MachineSets, APIGroup: opv1.ClusterAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.None}},
-					{Resource: opv1.MachineDeployments, APIGroup: opv1.ClusterAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
+					{Resource: opv1.MachineSets, APIGroup: opv1.ClusterAPIGroup, Selection: opv1.MachineManagerSelector{Mode: opv1.None}},
+					{Resource: opv1.MachineDeployments, APIGroup: opv1.ClusterAPIGroup, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
 				},
 			},
 			expectedSkewEnforcementStatus: apihelpers.GetSkewEnforcementStatusManualWithOCPVersion("4.18.0"),
@@ -1340,8 +1340,8 @@ func TestSyncMachineConfiguration(t *testing.T) {
 			expectedManagedBootImagesStatus: opv1.ManagedBootImages{
 				MachineManagers: []opv1.MachineManager{
 					{Resource: opv1.MachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
-					{Resource: opv1.MachineSets, APIGroup: opv1.ClusterAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
-					{Resource: opv1.MachineDeployments, APIGroup: opv1.ClusterAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.None}},
+					{Resource: opv1.MachineSets, APIGroup: opv1.ClusterAPIGroup, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
+					{Resource: opv1.MachineDeployments, APIGroup: opv1.ClusterAPIGroup, Selection: opv1.MachineManagerSelector{Mode: opv1.None}},
 				},
 			},
 			expectedSkewEnforcementStatus: apihelpers.GetSkewEnforcementStatusManualWithOCPVersion("4.18.0"),
@@ -1661,8 +1661,8 @@ func buildMachineConfigurationWithCAPIMachineSetsAndDeploymentsEnabled() *opv1.M
 		Spec: opv1.MachineConfigurationSpec{
 			ManagedBootImages: opv1.ManagedBootImages{
 				MachineManagers: []opv1.MachineManager{
-					{Resource: opv1.MachineSets, APIGroup: opv1.ClusterAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
-					{Resource: opv1.MachineDeployments, APIGroup: opv1.ClusterAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
+					{Resource: opv1.MachineSets, APIGroup: opv1.ClusterAPIGroup, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
+					{Resource: opv1.MachineDeployments, APIGroup: opv1.ClusterAPIGroup, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
 				},
 			},
 		},
@@ -1675,7 +1675,7 @@ func buildMachineConfigurationWithCAPIMachineDeploymentsDisabled() *opv1.Machine
 		Spec: opv1.MachineConfigurationSpec{
 			ManagedBootImages: opv1.ManagedBootImages{
 				MachineManagers: []opv1.MachineManager{
-					{Resource: opv1.MachineDeployments, APIGroup: opv1.ClusterAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.None}},
+					{Resource: opv1.MachineDeployments, APIGroup: opv1.ClusterAPIGroup, Selection: opv1.MachineManagerSelector{Mode: opv1.None}},
 				},
 			},
 		},
@@ -1688,7 +1688,7 @@ func buildMachineConfigurationWithCAPIMachineSetsDisabled() *opv1.MachineConfigu
 		Spec: opv1.MachineConfigurationSpec{
 			ManagedBootImages: opv1.ManagedBootImages{
 				MachineManagers: []opv1.MachineManager{
-					{Resource: opv1.MachineSets, APIGroup: opv1.ClusterAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.None}},
+					{Resource: opv1.MachineSets, APIGroup: opv1.ClusterAPIGroup, Selection: opv1.MachineManagerSelector{Mode: opv1.None}},
 				},
 			},
 		},
