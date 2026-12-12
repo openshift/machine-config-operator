@@ -35,8 +35,8 @@ spec:
           params.status.defaultStream == "rhel-9")
       message: "Removing the OS stream spec would revert the pool to the cluster default rhel-9; RHEL 10 nodes cannot be downgraded to RHEL 9"
     - expression: |
-        !((request.operation == "CREATE" ||
-           (request.operation == "UPDATE" && !has(oldObject.spec.osImageStream))) &&
+        !(request.operation == "UPDATE" &&
+          !has(oldObject.spec.osImageStream) &&
           has(object.spec.osImageStream) &&
           object.spec.osImageStream.name == "rhel-9" &&
           params.status.defaultStream in ["rhel-10", "centos-10"])
