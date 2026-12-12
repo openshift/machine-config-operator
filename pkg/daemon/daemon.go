@@ -1533,6 +1533,11 @@ func (dn *Daemon) onConfigDrift(err error) {
 	}
 }
 
+// Called when previously detected config drift matches the MachineConfig again.
+func (dn *Daemon) onConfigDriftResolved() {
+	dn.nodeWriter.Eventf(corev1.EventTypeNormal, "ConfigDriftResolved", "Config drift resolved")
+}
+
 // getCurrentConfigFromNode fetch the current config through node annotations to respond to getCurrentConfigDisk
 // calls where the ODC is missing due to manual deletion and other reasons.
 func (dn *Daemon) getCurrentConfigFromNode() (*onDiskConfig, error) {
@@ -1604,10 +1609,11 @@ func (dn *Daemon) startConfigDriftMonitor() {
 	}
 
 	opts := ConfigDriftMonitorOpts{
-		OnDrift:       dn.onConfigDrift,
-		SystemdPath:   pathSystemd,
-		ErrChan:       dn.exitCh,
-		MachineConfig: odc.currentConfig,
+		OnDrift:         dn.onConfigDrift,
+		OnDriftResolved: dn.onConfigDriftResolved,
+		SystemdPath:     pathSystemd,
+		ErrChan:         dn.exitCh,
+		MachineConfig:   odc.currentConfig,
 	}
 
 	if err := dn.configDriftMonitor.Start(opts); err != nil {

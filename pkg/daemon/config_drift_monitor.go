@@ -12,6 +12,7 @@ import (
 	"github.com/fsnotify/fsnotify"
 	mcfgv1 "github.com/openshift/api/machineconfiguration/v1"
 	ctrlcommon "github.com/openshift/machine-config-operator/pkg/controller/common"
+	dto "github.com/prometheus/client_model/go"
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/klog/v2"
 )
@@ -41,6 +42,9 @@ type ConfigDriftMonitor interface {
 type ConfigDriftMonitorOpts struct {
 	// Called whenever a config drift is detected.
 	OnDrift func(error)
+	// Called once when on-disk state matches the MachineConfig again after the
+	// drift metric was set. Optional.
+	OnDriftResolved func()
 	// The currently applied MachineConfig.
 	MachineConfig *mcfgv1.MachineConfig
 	// The Systemd dropin path location.
@@ -258,9 +262,21 @@ func (c *configDriftWatcher) stop() {
 // Handles the filesystem event for any of the files we're watching and
 // filters any config drift errors to the provided callback.
 func (c *configDriftWatcher) handleFileEvent(event fsnotify.Event) error {
+	// Ignore events for files the MachineConfig does not manage. Those return
+	// success without validating on-disk state, so clearing the metric here
+	// would hide drift that is still present on a managed file.
+	if !c.filePaths.Has(event.Name) {
+		return nil
+	}
+
 	err := c.checkMachineConfigForEvent(event)
 
 	if err == nil {
+		// On-disk state matches the MachineConfig. Setting 0 when the gauge is
+		// already 0 is a no-op; the log and callback fire only on the transition.
+		if clearConfigDriftMetric() && c.OnDriftResolved != nil {
+			c.OnDriftResolved()
+		}
 		return nil
 	}
 
@@ -272,6 +288,28 @@ func (c *configDriftWatcher) handleFileEvent(event fsnotify.Event) error {
 	}
 
 	return fmt.Errorf("unknown config drift error: %w", err)
+}
+
+// clearConfigDriftMetric sets mcd_config_drift back to 0 once drift is gone.
+// While drift is present the gauge holds the detection timestamp. Returns true
+// when a non-zero value was cleared.
+func clearConfigDriftMetric() bool {
+	resolved := true
+
+	var metric dto.Metric
+	if err := mcdConfigDrift.Write(&metric); err != nil {
+		klog.Errorf("Could not read config drift metric: %v", err)
+	} else if gauge := metric.GetGauge(); gauge != nil && gauge.GetValue() == 0 {
+		resolved = false
+	}
+
+	if !resolved {
+		return false
+	}
+
+	mcdConfigDrift.Set(0)
+	klog.Info("Config drift resolved, metric cleared")
+	return true
 }
 
 // Validates on disk state for potential config drift.
