@@ -118,7 +118,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 	})
 
 	// AI-assisted: Test case to validate real-time kernel configuration across OS image streams (rhel9 -> rhel10)
-	g.It("[PolarionID:87095][OTP] Realtime kernel from rhel9 stream to rhel10 stream [Disruptive] [apigroup:machineconfiguration.openshift.io]", func() {
+	g.It("[PolarionID:87095][OTP] Realtime kernel from rhel9 stream to rhel10 stream [Disruptive] [apigroup:machineconfiguration.openshift.io]", g.Label("known-issue: OCPBUGS-145824"), func() {
 		SkipIfBaremetalDisconnectedRHEL10(oc.AsAdmin())
 		exutil.By("Check preconditions for MachineSet scale-up")
 		SkipOrPrepareForMachineSetScaleUp(oc.AsAdmin(), 1)
@@ -138,7 +138,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 	})
 
 	// AI-assisted: Test case to validate 64k-pages kernel configuration across OS image streams (rhel9 -> rhel10)
-	g.It("[PolarionID:87096][OTP] 64k pages kernel from rhel9 stream to rhel10 stream [Disruptive] [apigroup:machineconfiguration.openshift.io]", g.Label("NoPlatform:gce"), func() {
+	g.It("[PolarionID:87096][OTP] 64k pages kernel from rhel9 stream to rhel10 stream [Disruptive] [apigroup:machineconfiguration.openshift.io]", g.Label("NoPlatform:gce"), g.Label("known-issue: OCPBUGS-145824"), func() {
 		SkipIfBaremetalDisconnectedRHEL10(oc.AsAdmin())
 		exutil.By("Check preconditions for MachineSet scale-up")
 		SkipOrPrepareForMachineSetScaleUp(oc.AsAdmin(), 1)
@@ -159,7 +159,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 	})
 
 	// AI-assisted: Test case to validate extensions configuration survives osImageStream changes (rhel9 -> rhel10)
-	g.It("[PolarionID:87259][OTP] Extensions from rhel9 stream to rhel10 stream [Disruptive] [apigroup:machineconfiguration.openshift.io]", func() {
+	g.It("[PolarionID:87259][OTP] Extensions from rhel9 stream to rhel10 stream [Disruptive] [apigroup:machineconfiguration.openshift.io]", g.Label("known-issue: OCPBUGS-145824"), func() {
 		SkipIfBaremetalDisconnectedRHEL10(oc.AsAdmin())
 		exutil.By("Check preconditions for MachineSet scale-up")
 		SkipOrPrepareForMachineSetScaleUp(oc.AsAdmin(), 1)
@@ -228,7 +228,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		logger.Infof("OK!\n")
 	})
 
-	g.It("[PolarionID:88814] Invalid osImageURL degrades MCP and clears osImageStream status [apigroup:machineconfiguration.openshift.io]", func() {
+	g.It("[PolarionID:88814] Invalid osImageURL degrades MCP and clears osImageStream status [apigroup:machineconfiguration.openshift.io]", g.Label("known-issue: OCPBUGS-145824"), func() {
 		var (
 			testID         = GetCurrentTestPolarionIDNumber()
 			degradedMCName = fmt.Sprintf("tc-%s-degraded-test", testID)
@@ -293,7 +293,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		testCustomMCPInheritsStreamFromWorkerPool(oc.AsAdmin(), osis, nonDefaultStream)
 	})
 
-	g.It("[PolarionID:88203][OTP] In image-mode, verify the MOSB is triggered when osImageStream is patched [Disruptive] [apigroup:machineconfiguration.openshift.io]", func() {
+	g.It("[PolarionID:88203][OTP] In image-mode, verify the MOSB is triggered when osImageStream is patched [Disruptive] [apigroup:machineconfiguration.openshift.io]", g.Label("known-issue: OCPBUGS-145824"), func() {
 		SkipIfBaremetalDisconnectedRHEL10(oc.AsAdmin())
 		SkipIfCompactOrSNO(oc.AsAdmin())
 		exutil.By("Check preconditions for MachineSet scale-up")

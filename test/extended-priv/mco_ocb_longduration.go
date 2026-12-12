@@ -44,7 +44,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		testContainerFile([]ContainerFile{}, tmpNamespaceName, mcp, checkers, false)
 	})
 
-	g.It("[PolarionID:79137][OTP][Skipped:Disconnected] OCB Opting into on-cluster builds must respect maxUnavailable setting. Workers.[Disruptive]", func() {
+	g.It("[PolarionID:79137][OTP][Skipped:Disconnected] OCB Opting into on-cluster builds must respect maxUnavailable setting. Workers.[Disruptive]", g.Label("known-issue-no-skip: OCPBUGS-152355"), func() {
 		SkipIfCompactOrSNO(oc.AsAdmin()) // This test makes no sense in SNO or Compact
 
 		var (
@@ -803,7 +803,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		logger.Infof("OK!\n")
 	})
 
-	g.It("[PolarionID:87176][OTP][Skipped:Disconnected] External Registry In OCB to check when a image is removed the old build is triggered again and the MC should start updating directly. [Disruptive]", func() {
+	g.It("[PolarionID:87176][OTP][Skipped:Disconnected] External Registry In OCB to check when a image is removed the old build is triggered again and the MC should start updating directly. [Disruptive]", g.Label("known-issue: OCPBUGS-147956"), func() {
 		SkipIfCompactOrSNO(oc.AsAdmin())
 
 		var (
