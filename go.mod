@@ -41,10 +41,10 @@ require (
 	github.com/onsi/gomega v1.40.0
 	github.com/opencontainers/go-digest v1.0.0
 	github.com/openshift-eng/openshift-tests-extension v0.0.0-20260812190735-a8b44e9f9fed
-	github.com/openshift/api v0.0.0-20261023091600-9809689a2448
-	github.com/openshift/client-go v0.0.0-20261026144452-41e357d76bc8
+	github.com/openshift/api v0.0.0-20261109181719-0a8bc04b7618
+	github.com/openshift/client-go v0.0.0-20261109191322-505de3dc15d7
 	github.com/openshift/imagebuilder v1.2.22
-	github.com/openshift/library-go v0.0.0-20261030161254-298cf2d19148
+	github.com/openshift/library-go v0.0.0-20261204193326-b4b59726a7c4
 	github.com/openshift/runtime-utils v0.0.0-20230921210328-7bdb5b9c177b
 	github.com/prometheus/client_golang v1.24.0
 	github.com/rs/zerolog v1.34.0
