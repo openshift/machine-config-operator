@@ -566,7 +566,7 @@ func getSSHKeyValidator(user, privKeyPath string) []expect.Batcher {
 // GenerateSSHKeyPair returns private and public ssh keys
 func GenerateSSHKeyPair() (privateKey, publicKey string, err error) {
 	logger.Infof("Generating SSH keys")
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	key, err := rsa.GenerateKey(rand.Reader, 3072)
 	if err != nil {
 		return "", "", err
 	}
