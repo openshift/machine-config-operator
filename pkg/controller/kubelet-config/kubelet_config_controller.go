@@ -29,18 +29,21 @@ import (
 	"k8s.io/client-go/util/workqueue"
 	"k8s.io/klog/v2"
 	kubeletconfigv1beta1 "k8s.io/kubelet/config/v1beta1"
+	"k8s.io/utils/ptr"
 
 	configv1 "github.com/openshift/api/config/v1"
 	osev1 "github.com/openshift/api/config/v1"
+	configv1alpha1 "github.com/openshift/api/config/v1alpha1"
 	features "github.com/openshift/api/features"
 	mcfgv1 "github.com/openshift/api/machineconfiguration/v1"
 	configclientset "github.com/openshift/client-go/config/clientset/versioned"
-	oseinformersv1 "github.com/openshift/client-go/config/informers/externalversions/config/v1"
+	configinformers "github.com/openshift/client-go/config/informers/externalversions"
 	oselistersv1 "github.com/openshift/client-go/config/listers/config/v1"
 	mcfgclientset "github.com/openshift/client-go/machineconfiguration/clientset/versioned"
 	"github.com/openshift/client-go/machineconfiguration/clientset/versioned/scheme"
 	mcfginformersv1 "github.com/openshift/client-go/machineconfiguration/informers/externalversions/machineconfiguration/v1"
 	mcfglistersv1 "github.com/openshift/client-go/machineconfiguration/listers/machineconfiguration/v1"
+	"github.com/openshift/library-go/pkg/pki"
 	"github.com/openshift/machine-config-operator/pkg/apihelpers"
 	ctrlcommon "github.com/openshift/machine-config-operator/pkg/controller/common"
 	mtmpl "github.com/openshift/machine-config-operator/pkg/controller/template"
@@ -100,6 +103,9 @@ type Controller struct {
 	apiserverLister       oselistersv1.APIServerLister
 	apiserverListerSynced cache.InformerSynced
 
+	pkiConfigProvider pki.ConfigProvider
+	pkiListerSynced   cache.InformerSynced
+
 	queue           workqueue.TypedRateLimitingInterface[string]
 	featureQueue    workqueue.TypedRateLimitingInterface[string]
 	nodeConfigQueue workqueue.TypedRateLimitingInterface[string]
@@ -115,9 +121,7 @@ func New(
 	mcInformer mcfginformersv1.MachineConfigInformer,
 	ccInformer mcfginformersv1.ControllerConfigInformer,
 	mkuInformer mcfginformersv1.KubeletConfigInformer,
-	featInformer oseinformersv1.FeatureGateInformer,
-	nodeConfigInformer oseinformersv1.NodeInformer,
-	apiserverInformer oseinformersv1.APIServerInformer,
+	configInformerFactory configinformers.SharedInformerFactory,
 	kubeClient clientset.Interface,
 	mcfgClient mcfgclientset.Interface,
 	configclient configclientset.Interface,
@@ -149,6 +153,25 @@ func New(
 		UpdateFunc: ctrl.updateKubeletConfig,
 		DeleteFunc: ctrl.deleteKubeletConfig,
 	})
+
+	featInformer := configInformerFactory.Config().V1().FeatureGates()
+	nodeConfigInformer := configInformerFactory.Config().V1().Nodes()
+	apiserverInformer := configInformerFactory.Config().V1().APIServers()
+
+	if fgHandler.Enabled(features.FeatureGateConfigurablePKI) {
+		pkis := configInformerFactory.Config().V1alpha1().PKIs()
+		ctrl.pkiConfigProvider = pki.NewClusterConfigProvider(pkis.Lister())
+		ctrl.pkiListerSynced = pkis.Informer().HasSynced
+		pkis.Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
+			AddFunc: ctrl.enqueuePKI,
+			UpdateFunc: func(old, cur interface{}) {
+				if !reflect.DeepEqual(old.(*configv1alpha1.PKI).Spec, cur.(*configv1alpha1.PKI).Spec) {
+					ctrl.enqueuePKI(cur)
+				}
+			},
+			DeleteFunc: ctrl.enqueuePKI,
+		})
+	}
 
 	featInformer.Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
 		AddFunc:    ctrl.addFeature,
@@ -203,7 +226,11 @@ func (ctrl *Controller) Run(ctx context.Context, workers int) {
 
 	ctrl.tlsGroupPreferencesEnabled = ctrl.fgHandler.Enabled(features.FeatureGateTLSGroupPreferences)
 
-	if !cache.WaitForCacheSync(ctx.Done(), ctrl.mcpListerSynced, ctrl.mcListerSynced, ctrl.mckListerSynced, ctrl.ccListerSynced, ctrl.featListerSynced, ctrl.apiserverListerSynced) {
+	synced := []cache.InformerSynced{ctrl.mcpListerSynced, ctrl.mcListerSynced, ctrl.mckListerSynced, ctrl.ccListerSynced, ctrl.featListerSynced, ctrl.nodeConfigListerSynced, ctrl.apiserverListerSynced}
+	if ctrl.pkiListerSynced != nil {
+		synced = append(synced, ctrl.pkiListerSynced)
+	}
+	if !cache.WaitForCacheSync(ctx.Done(), synced...) {
 		return
 	}
 
@@ -223,6 +250,18 @@ func (ctrl *Controller) Run(ctx context.Context, workers int) {
 	}
 
 	<-ctx.Done()
+}
+
+func (ctrl *Controller) enqueuePKI(obj interface{}) {
+	key, err := cache.DeletionHandlingMetaNamespaceKeyFunc(obj)
+	if err != nil {
+		utilruntime.HandleError(err)
+		return
+	}
+	if key == "cluster" {
+		// Node sync also reconciles all KubeletConfigs and the feature gate MCs.
+		ctrl.nodeConfigQueue.Add(ctrlcommon.ClusterNodeInstanceName)
+	}
 }
 
 func (ctrl *Controller) filterAPIServer(apiServer *configv1.APIServer) {
@@ -418,10 +457,31 @@ func (ctrl *Controller) handleFeatureErr(err error, key string) {
 	ctrl.featureQueue.AddAfter(key, 1*time.Minute)
 }
 
-// generateOriginalKubeletConfigWithFeatureGates generates a KubeletConfig and ensure the correct feature gates are set
-// based on the given FeatureGate.
-func generateOriginalKubeletConfigWithFeatureGates(cc *mcfgv1.ControllerConfig, templatesDir, role string, fgHandler ctrlcommon.FeatureGatesHandler, apiServer *configv1.APIServer, groupOpts ctrlcommon.TLSGroupsOptions) (*kubeletconfigv1beta1.KubeletConfiguration, error) {
-	originalKubeletIgn, err := generateOriginalKubeletConfigIgn(cc, templatesDir, role, fgHandler, apiServer, groupOpts)
+func (ctrl *Controller) renderOptions() (RenderOptions, error) {
+	apiServer, err := ctrl.apiserverLister.Get(ctrlcommon.APIServerInstanceName)
+	if err != nil && !macherrors.IsNotFound(err) {
+		return RenderOptions{}, fmt.Errorf("could not get the TLSSecurityProfile from %v: %w", ctrlcommon.APIServerInstanceName, err)
+	}
+	fipsEnabled, err := ctrlcommon.IsFIPSEnabledForCluster(ctrl.mcLister)
+	if err != nil {
+		return RenderOptions{}, err
+	}
+	groups := ctrlcommon.TLSGroupsOptions{
+		FIPSEnabled: fipsEnabled,
+		Enabled:     ctrl.tlsGroupPreferencesEnabled,
+	}
+	opts, err := NewRenderOptions(apiServer, groups, ctrl.pkiConfigProvider)
+	if err != nil {
+		// Only PKI resolution can fail here. Keep the other settings and
+		// recover the previous keys after fetching each MachineConfig.
+		return RenderOptions{apiServer: apiServer, groups: groups, pkiErr: err}, nil
+	}
+	return opts, nil
+}
+
+// generateOriginalKubeletConfigWithFeatureGates applies cluster settings to the role's template.
+func generateOriginalKubeletConfigWithFeatureGates(cc *mcfgv1.ControllerConfig, templatesDir, role string, fgHandler ctrlcommon.FeatureGatesHandler, opts RenderOptions) (*kubeletconfigv1beta1.KubeletConfiguration, error) {
+	originalKubeletIgn, err := generateOriginalKubeletConfigIgn(cc, templatesDir, role, fgHandler, opts.apiServer, opts.groups)
 	if err != nil {
 		return nil, fmt.Errorf("could not generate the original Kubelet config ignition: %w", err)
 	}
@@ -446,6 +506,8 @@ func generateOriginalKubeletConfigWithFeatureGates(cc *mcfgv1.ControllerConfig, 
 		return nil, fmt.Errorf("could not merge feature gates: %w", err)
 	}
 
+	// Apply cluster defaults before merging any explicit per-field KubeletConfig overrides.
+	opts.applyCertificateKeys(originalKubeConfig)
 	return originalKubeConfig, nil
 }
 
@@ -617,21 +679,9 @@ func (ctrl *Controller) syncKubeletConfig(key string) error {
 		nodeConfig = createNewDefaultNodeconfig()
 	}
 
-	// Grab APIServer to populate TLS settings in the default kubelet config
-	apiServer, err := ctrl.apiserverLister.Get(ctrlcommon.APIServerInstanceName)
-	if err != nil && !macherrors.IsNotFound(err) {
-		return ctrl.syncStatusOnly(cfg, err, "could not get the TLSSecurityProfile from %v: %v", ctrlcommon.APIServerInstanceName, err)
-	}
-
-	// The FIPS state of the nodes being configured, which decides whether
-	// non-FIPS-approved TLS groups are dropped from the rendered config.
-	fipsEnabled, err := ctrlcommon.IsFIPSEnabledForCluster(ctrl.mcLister)
+	clusterOpts, err := ctrl.renderOptions()
 	if err != nil {
 		return ctrl.syncStatusOnly(cfg, err)
-	}
-	groupOpts := ctrlcommon.TLSGroupsOptions{
-		FIPSEnabled: fipsEnabled,
-		Enabled:     ctrl.tlsGroupPreferencesEnabled,
 	}
 
 	for _, pool := range mcpPools {
@@ -651,6 +701,10 @@ func (ctrl *Controller) syncKubeletConfig(key string) error {
 			return ctrl.syncStatusOnly(cfg, err, "could not find MachineConfig: %v", managedKey)
 		}
 		isNotFound := macherrors.IsNotFound(err)
+		opts, err := ctrl.poolRenderOptions(clusterOpts, pool, mc)
+		if err != nil {
+			return ctrl.syncStatusOnly(cfg, err)
+		}
 
 		// Generate the original KubeletConfig
 		cc, err := ctrl.ccLister.Get(ctrlcommon.ControllerConfigName)
@@ -658,7 +712,7 @@ func (ctrl *Controller) syncKubeletConfig(key string) error {
 			return fmt.Errorf("could not get ControllerConfig %w", err)
 		}
 
-		originalKubeConfig, err := generateOriginalKubeletConfigWithFeatureGates(cc, ctrl.templatesDir, role, ctrl.fgHandler, apiServer, groupOpts)
+		originalKubeConfig, err := generateOriginalKubeletConfigWithFeatureGates(cc, ctrl.templatesDir, role, ctrl.fgHandler, opts)
 		if err != nil {
 			return ctrl.syncStatusOnly(cfg, err, "could not get original kubelet config: %v", err)
 		}
@@ -667,11 +721,30 @@ func (ctrl *Controller) syncKubeletConfig(key string) error {
 			updateOriginalKubeConfigwithNodeConfig(nodeConfig, originalKubeConfig)
 		}
 
+		// If the provided kubeletconfig has a TLS profile, override the one generated from templates.
+		if cfg.Spec.TLSSecurityProfile != nil {
+			klog.Infof("Using tlsSecurityProfile provided by KubeletConfig %s", cfg.Name)
+			observedMinTLSVersion, observedCipherSuites := ctrlcommon.GetSecurityProfileCiphers(cfg.Spec.TLSSecurityProfile)
+			originalKubeConfig.TLSMinVersion = observedMinTLSVersion
+			originalKubeConfig.TLSCipherSuites = observedCipherSuites
+			originalKubeConfig.TLSCurvePreferences = ctrlcommon.GetSecurityProfileGroups(cfg.Spec.TLSSecurityProfile, opts.groups)
+		}
+
+		var systemGomaxprocsBehavior mcfgv1.GomaxprocsBehaviorType
+		if ctrl.fgHandler.Enabled(features.FeatureGateGomaxprocsInjection) {
+			systemGomaxprocsBehavior = cfg.Spec.SystemGomaxprocsBehavior
+		}
+		kubeletIgnition, logLevelIgnition, autoSizingReservedIgnition, systemGomaxprocsIgnition, err := generateKubeletIgnFiles(cfg, originalKubeConfig, systemGomaxprocsBehavior, opts.groups.FIPSEnabled)
+		if err != nil {
+			return ctrl.syncStatusOnly(cfg, err)
+		}
+
 		if !isNotFound {
-			// When a Machine Config already exists, let's check if it needs an update on the feature Gates
-			match, err := machineConfigFeatureGatesMatchesOriginalFeatureGates(mc, originalKubeConfig)
+			// PKI changes do not bump the KubeletConfig generation. Compare the
+			// effective keys after merging user overrides, not just the cluster defaults.
+			match, err := machineConfigMatchesKubeletSettings(mc, originalKubeConfig)
 			if err != nil {
-				return ctrl.syncStatusOnly(cfg, err, "could not check if original and machine config feature gates match: %v", err)
+				return ctrl.syncStatusOnly(cfg, err, "could not compare generated kubelet settings: %v", err)
 			}
 			configSuccess := false
 			if len(cfg.Status.Conditions) > 0 {
@@ -687,24 +760,6 @@ func (ctrl *Controller) syncKubeletConfig(key string) error {
 					continue
 				}
 			}
-		}
-
-		// If the provided kubeletconfig has a TLS profile, override the one generated from templates.
-		if cfg.Spec.TLSSecurityProfile != nil {
-			klog.Infof("Using tlsSecurityProfile provided by KubeletConfig %s", cfg.Name)
-			observedMinTLSVersion, observedCipherSuites := ctrlcommon.GetSecurityProfileCiphers(cfg.Spec.TLSSecurityProfile)
-			originalKubeConfig.TLSMinVersion = observedMinTLSVersion
-			originalKubeConfig.TLSCipherSuites = observedCipherSuites
-			originalKubeConfig.TLSCurvePreferences = ctrlcommon.GetSecurityProfileGroups(cfg.Spec.TLSSecurityProfile, groupOpts)
-		}
-
-		var systemGomaxprocsBehavior mcfgv1.GomaxprocsBehaviorType
-		if ctrl.fgHandler.Enabled(features.FeatureGateGomaxprocsInjection) {
-			systemGomaxprocsBehavior = cfg.Spec.SystemGomaxprocsBehavior
-		}
-		kubeletIgnition, logLevelIgnition, autoSizingReservedIgnition, systemGomaxprocsIgnition, err := generateKubeletIgnFiles(cfg, originalKubeConfig, systemGomaxprocsBehavior, groupOpts.FIPSEnabled)
-		if err != nil {
-			return ctrl.syncStatusOnly(cfg, err)
 		}
 
 		if isNotFound {
@@ -819,20 +874,17 @@ func (ctrl *Controller) cleanUpDuplicatedMC(prefix string) error {
 	return nil
 }
 
-// machineConfigFeatureGatesMatchesOriginalFeatureGates checks if the Kubelet Config defined at the Machine Config matches the latest
-// feature gate defined.
-func machineConfigFeatureGatesMatchesOriginalFeatureGates(mc *mcfgv1.MachineConfig, originalKubeConfig *kubeletconfigv1beta1.KubeletConfiguration) (bool, error) {
+func machineConfigMatchesKubeletSettings(mc *mcfgv1.MachineConfig, desired *kubeletconfigv1beta1.KubeletConfiguration) (bool, error) {
 	if len(mc.Spec.Config.Raw) == 0 {
-		if len(originalKubeConfig.FeatureGates) > 0 {
-			return false, nil
-		}
-		return true, nil
+		return false, nil
 	}
-	kubeleteConfig, err := findMachineConfigKubeletConfig(mc)
+	current, err := findMachineConfigKubeletConfig(mc)
 	if err != nil {
 		return false, err
 	}
-	return reflect.DeepEqual(kubeleteConfig.FeatureGates, originalKubeConfig.FeatureGates), nil
+	return reflect.DeepEqual(current.FeatureGates, desired.FeatureGates) &&
+		ptr.Equal(current.ClientCertificateKeyAlgorithm, desired.ClientCertificateKeyAlgorithm) &&
+		ptr.Equal(current.ServerCertificateKeyAlgorithm, desired.ServerCertificateKeyAlgorithm), nil
 }
 
 // findMachineConfigKubeletConfig finds the kubeletconfig in the MachineConfig
