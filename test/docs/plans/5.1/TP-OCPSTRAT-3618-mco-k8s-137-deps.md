@@ -1,29 +1,12 @@
 # Test Plan — Update MCO Dependencies to Kubernetes 1.37
 
-**Jira Feature (OCPSTRAT):** [OCPSTRAT-3618](https://redhat.atlassian.net/browse/OCPSTRAT-3618) — Upgrade to Kubernetes 1.37
-
-**Jira Epic/Story (implementation ticket):** [MCO-2538](https://redhat.atlassian.net/browse/MCO-2538) — Update MCO dependencies to Kubernetes 1.37 (epic; single child story [MCO-2622](https://redhat.atlassian.net/browse/MCO-2622), closed)
-
-**Related items:**
-- [MCO-2244](https://redhat.atlassian.net/browse/MCO-2244) — predecessor epic: Update MCO dependencies to Kubernetes 1.36 (implemented by [PR #6321](https://github.com/openshift/machine-config-operator/pull/6321))
-- [openshift/kubernetes#2738](https://github.com/openshift/kubernetes/pull/2738) — downstream Kubernetes 1.37 rebase that MCO's replace directives pin to
-- [PR #6549](https://github.com/openshift/machine-config-operator/pull/6549) — superseded Chai-bot draft CI-plan PR (documents long-duration shards only; not an IEEE 829 plan)
-
-**Feature status at time of writing:** Dev Complete; implementation merged to `main` and `release-5.1`; targeted OCP 5.1
-
-**Snapshot pin:** This plan reflects `openshift/machine-config-operator` at commit `19d25ab56` (merge of [PR #6661](https://github.com/openshift/machine-config-operator/pull/6661), merged 2026-10-22; present on both `main` and `upstream/release-5.1`) as of 2026-11-26. Re-verify scope if the referenced code has since changed (see Risks).
-
----
-
 ## 1. Test Plan Identifier
 
 | Field | Value |
 |---|---|
 | **Identifier** | TP-OCPSTRAT-3618-mco-k8s-137-deps |
-
-`[short-slug]`: 2–5 lowercase hyphenated words, max 40 characters.
-| **Revision** | 1 |
-| **Date** | 2026-11-26 |
+| **Revision** | 2 — clean-up after initial review |
+| **Date** | 2026-12-14 |
 
 ---
 
@@ -55,20 +38,18 @@ Grounded in the codebase at commit `19d25ab56` (`main`, also in `release-5.1`):
   ([PR #6655](https://github.com/openshift/machine-config-operator/pull/6655), OPNET-811) was closed unmerged
   and superseded by PR #6661.
 - [PR #6661](https://github.com/openshift/machine-config-operator/pull/6661) ("Update MCO dependencies to Kubernetes 1.37", merged 2026-10-22) is the entire implementation:
-  - `go.mod:70` — `k8s.io/kubernetes v1.37.1`
+  - `k8s.io/kubernetes` bumped to v1.37.1
   - All 33 `openshift/kubernetes` staging replace directives pinned to the openshift/kubernetes#2738 merge commit `20261001225056-adecb44d9f88`
-  - `go.mod:74` — `sigs.k8s.io/controller-runtime v0.25.2` (k8s 1.37 aligned)
-  - `go.mod:44` — `github.com/openshift/api` bumped (Oct 2026 snapshot)
-  - `go.mod:3` — Go toolchain 1.26
-  - `Dockerfile:2` — builder image `registry.ci.openshift.org/ocp/builder:rhel-9-golang-1.26-openshift-5.1`; `Dockerfile:8` — base image `ocp/5.1:base-rhel9` (same for `Dockerfile.rhel7`)
+  - `sigs.k8s.io/controller-runtime` bumped to v0.25.2 (k8s 1.37 aligned)
+  - `github.com/openshift/api` bumped (Oct 2026 snapshot)
+  - Go toolchain upgraded to 1.26
+  - Builder and base images moved to OCP 5.1 (golang-1.26 builder, 5.1 base)
   - Key transitive bumps: `go.etcd.io/etcd` v3.6.8 → v3.7.0, `cel-go` v0.26.0 → v0.29.2, `prometheus/common` v0.67.5 → v0.70.0, `konnectivity-client` v0.34.0 → v0.36.0, `kube-openapi`/`gengo/v2` to latest
-  - Fixed non-constant format string errors in 14 `test/extended-priv/*` files caused by stricter vet checks in the Go 1.26 toolchain
-- Per the requester, no new test development is tracked by this plan: validation relies on the existing automated corpus (295 PolarionID-tagged Ginkgo cases in `test/extended-priv/`, the non-Polarion `test/extended/` suite, and the long-duration shards in `test/e2e-*`), all of which now build and run against the upgraded dependency set.
+  - Fixed non-constant format string errors in 14 extended-priv test files caused by stricter vet checks in the Go 1.26 toolchain
+- Per the requester, no new test development is tracked by this plan: validation relies on the existing automated corpus (295 PolarionID-tagged Ginkgo cases in the extended-priv suite, the extended suite, and the long-duration shards), all of which now build and run against the upgraded dependency set.
 - Indirect upgrade-path evidence: 5.1 nightly payloads have included the rebased MCO since late October 2026 (release-controller reported "Feature partially included in release 5.1.0-0.nightly-2026-10-26-164535" on OCPSTRAT-3618).
 
 ### 2.4 References
-
-Each reference gets its own row — never combine multiple links in a single row. Add R# rows as needed.
 
 | Ref | Document |
 |---|---|
@@ -80,44 +61,37 @@ Each reference gets its own row — never combine multiple links in a single row
 | R6 | [MCO-2244](https://redhat.atlassian.net/browse/MCO-2244) / [PR #6321](https://github.com/openshift/machine-config-operator/pull/6321) — predecessor: Kubernetes 1.36 bump (regression baseline) |
 | R7 | [PR #6655](https://github.com/openshift/machine-config-operator/pull/6655) — superseded first attempt (closed unmerged) |
 | R8 | [PR #6549](https://github.com/openshift/machine-config-operator/pull/6549) — superseded Chai-bot draft CI-plan PR |
-| R9 | `go.mod`, `Dockerfile`, `Dockerfile.rhel7` — dependency and image definitions at `19d25ab56` |
-| R10 | `test/extended-priv/`, `test/extended/`, `test/e2e-*` — existing test corpus |
-| R11 | `test/README.md` — how MCO disruptive/long-duration tests are executed (periodic job naming) |
 
 ---
 
 ## 3. Test Items
 
-- **Go module dependency set** — `go.mod` at `19d25ab56`: `k8s.io/kubernetes v1.37.1`, 33 `openshift/kubernetes` staging replace directives pinned to `adecb44d9f88`, `sigs.k8s.io/controller-runtime v0.25.2`, `openshift/api`, `openshift/client-go`, and k8s staging libraries (client-go, apimachinery, api, apiextensions-apiserver, cli-runtime, kube-scheduler, kubelet, kube-proxy, resource, etc.)
+- **Go module dependency set** — Kubernetes 1.37, OpenShift client/API, and controller-runtime libraries consumed by MCO (versions listed in Section 2.3)
 - **Go toolchain** — Go 1.26 build of the MCO operator, controller, and daemon binaries
-- **Container images** — `Dockerfile`/`Dockerfile.rhel7` on OCP 5.1 builder (`rhel-9-golang-1.26-openshift-5.1`) and base (`5.1:base-rhel9`) images
-- **Transitive dependencies** — etcd client v3.7.0, cel-go v0.29.2, prometheus/common v0.70.0, konnectivity-client v0.36.0, kube-openapi/gengo v2
-- **Test harness** — the 14 `test/extended-priv/*` files adjusted for Go 1.26 vet strictness in PR #6661
-- **CI signal** — PR CI on `main`/`release-5.1`, periodic extended-priv/extended e2e jobs, long-duration `test/e2e-*` shards, and 5.1 nightly payloads containing the rebased MCO
+- **Container images** — OCP 5.1 builder and base images
+- **Transitive dependencies** — etcd client, cel-go, prometheus/common, konnectivity-client, kube-openapi/gengo (versions listed in Section 2.3)
+- **Test harness** — extended-priv test files adjusted for Go 1.26 vet strictness in PR #6661
+- **CI signal** — PR CI on `main`/`release-5.1`, periodic extended e2e jobs, long-duration shards, and 5.1 nightly payloads containing the rebased MCO (details in Section 6)
 
 ---
 
 ## 4. Features to Be Tested
 
-One row per scenario. Every scenario gets a permanent ID (F1, F2, ...) referenced everywhere else in this document — never re-describe a scenario, reference its ID.
-
 | ID | Requirement / Scenario | Priority | Status | Test location / evidence |
 |---|---|---|---|---|
-| F1 | MCO builds with the Go 1.26 toolchain and OCP 5.1 builder/base images; operator comes up healthy (ClusterOperator Available, not Degraded) | High | Implemented | `test/extended-priv/mco.go:149` PolarionID:42347 (operator health check); image build via PR #6661 CI |
-| F2 | Repo unit/integration tests pass on the Go 1.26 toolchain with the upgraded dependency set (incl. stricter vet) | High | Implemented | `pkg/**/*_test.go`, `test/e2e-*` unit harnesses; PR CI on #6661 (all checks green at merge) |
-| F3 | MCC render/reconcile and MachineConfigPool rollouts work on k8s 1.37 client libraries: custom pool create/delete, canary rollout inheritance, paused-pool update, node update frequencies | High | Implemented | `test/extended-priv/mco_machineconfigpool.go:23` PolarionID:43048/43064; `:418` PolarionID:76108; `:234` PolarionID:70125; `:300` PolarionID:72007; `:324` PolarionID:75149 |
-| F4 | KubeletConfig and ContainerRuntimeConfig controllers operate correctly against the 1.37 API surface (max pods, container runtime config, per-cluster limits, custom pool priority, kubelet start after reboot) | High | Implemented | `test/extended-priv/mco_kubelet_and_containerruntime.go` PolarionIDs: 42368, 42369, 45239, 48468, 68797, 80771, 74540 |
-| F5 | MCD node-side flows on new client-go/apimachinery: config apply/update/reboot, SIGTERM shutdown, crash-loop reporting, kubeconfig permissions, bootstrap pivot skip, drain ordering | High | Implemented | `test/extended-priv/mco_daemon.go` PolarionIDs: 43084, 42704, 43085, 68687, 68688, 69091; `mco_drain.go` PolarionIDs: 51381, 49568, 49672 |
-| F6 | On-cluster builds and layering work on controller-runtime v0.25.2: MachineOSConfig/Build lifecycle, rebuild, failure degradation, layered osImage updates and error paths | High | Implemented | `test/extended-priv/mco_ocb.go` PolarionIDs: 83141, 83138, 83140, 77781, 77782; `mco_layering.go` PolarionIDs: 54085, 54052, 54054, 54159 |
-| F7 | Boot image management and node scale-up on new client libs: BootImages MachineSet update, scale-up from cloud images, MCS CA rotation | High | Implemented | `test/extended-priv/mco_bootimages.go:79` PolarionID:81403; `test/extended-priv/mco_scale.go:85` PolarionID:89097; `:103` PolarionID:90923; `:172` PolarionID:64623 |
-| F8 | Config drift detection and irreconcilable-change handling unchanged after the bump | Medium | Implemented | `test/extended-priv/mco_configdrift.go:20` PolarionID:46943; `:60` PolarionID:46999; `:100` PolarionID:47045; `:140` PolarionID:47008 |
-| F9 | Observability unaffected: MCO metrics, alerts (incl. MCDPivotError), telemetry counters still present and firing correctly | Medium | Implemented | `test/extended-priv/mco_alerts.go:113` PolarionID:63866; `test/extended-priv/mco_observability.go`; `test/extended-priv/mco_metrics.go`; `test/extended-priv/mco_layering.go:932` PolarionID:55002 |
-| F10 | Full `test/extended-priv` and `test/extended` suites (295 PolarionID-tagged cases) pass in periodic CI on `main` and `release-5.1` with the upgraded components | High | Implemented | Periodic MCO e2e jobs (openshift-release); suite sources in `test/extended-priv/`, `test/extended/` |
-| F11 | Long-duration shards (disruptive, tech-preview, SNO, OCL, bootstrap, IRI) pass on their periodic jobs | Medium | Implemented | `test/e2e-1of2`, `test/e2e-2of2`, `test/e2e-bootstrap`, `test/e2e-iri`, `test/e2e-ocl-1of2`/`2of2`, `test/e2e-single-node`, `test/e2e-techpreview` via `periodic-ci-openshift-machine-config-operator-*` jobs (see `test/README.md`) |
-| F12 | Upgrade-in-use: clusters upgrade to 5.1 payloads containing the rebased MCO without MCO degradation; blocking payload tests pass | High | Implemented | 5.1 nightly payloads since 2026-10-26 (e.g. `5.1.0-0.nightly-2026-10-26-164535` include the MCO rebase; release-controller signal on OCPSTRAT-3618) |
-| F13 | Test-harness vet compliance: the 14 `test/extended-priv/*` files adjusted in PR #6661 compile and pass under Go 1.26 vet | Medium | Implemented | The 14-file diff in PR #6661 (`test/extended-priv/{inside_node_containers,mco,mco_bootimages_skew,mco_capi_bootimages,...}.go`); PR CI |
-
-Include interaction / non-interference checks as regular F# rows here — anything this change could break in adjacent, already-shipped functionality (e.g. user-supplied config, existing upgrade paths, other feature gates). The associated risks belong in Section 15 (Risks and Contingencies).
+| F1 | MCO builds with the Go 1.26 toolchain and OCP 5.1 builder/base images; operator comes up healthy (ClusterOperator Available, not Degraded) | High | Implemented | [OCP-42347] health check for machine-config-operator; image build via PR #6661 CI |
+| F2 | Repo unit/integration tests pass on the Go 1.26 toolchain with the upgraded dependency set (incl. stricter vet) | High | Implemented | Unit/integration suites in the PR CI run of PR #6661 (all checks green at merge) |
+| F3 | MCC render/reconcile and MachineConfigPool rollouts work on k8s 1.37 client libraries: custom pool create/delete, canary rollout inheritance, paused-pool update, node update frequencies | High | Implemented | [OCP-43048], [OCP-43064], [OCP-76108], [OCP-70125], [OCP-72007], [OCP-75149] |
+| F4 | KubeletConfig and ContainerRuntimeConfig controllers operate correctly against the 1.37 API surface (max pods, container runtime config, per-cluster limits, custom pool priority, kubelet start after reboot) | High | Implemented | [OCP-42368], [OCP-42369], [OCP-45239], [OCP-48468], [OCP-68797], [OCP-80771], [OCP-74540] |
+| F5 | MCD node-side flows on new client-go/apimachinery: config apply/update/reboot, SIGTERM shutdown, crash-loop reporting, kubeconfig permissions, bootstrap pivot skip, drain ordering | High | Implemented | [OCP-43084], [OCP-42704], [OCP-43085], [OCP-68687], [OCP-68688], [OCP-69091]; drain ordering: [OCP-51381], [OCP-49568], [OCP-49672] |
+| F6 | On-cluster builds and layering work on controller-runtime v0.25.2: MachineOSConfig/Build lifecycle, rebuild, failure degradation, layered osImage updates and error paths | High | Implemented | [OCP-83141], [OCP-83138], [OCP-83140], [OCP-77781], [OCP-77782]; layering: [OCP-54085], [OCP-54052], [OCP-54054], [OCP-54159] |
+| F7 | Boot image management and node scale-up on new client libs: BootImages MachineSet update, scale-up from cloud images, MCS CA rotation | High | Implemented | [OCP-81403], [OCP-89097], [OCP-90923], [OCP-64623] |
+| F8 | Config drift detection and irreconcilable-change handling unchanged after the bump | Medium | Implemented | [OCP-46943], [OCP-46999], [OCP-47045], [OCP-47008] |
+| F9 | Observability unaffected: MCO metrics, alerts (incl. MCDPivotError), telemetry counters still present and firing correctly | Medium | Implemented | [OCP-63866] MCDPivotError alert; observability and metrics suites; [OCP-55002] OSImageURL override metric in telemetry |
+| F10 | Full `test/extended-priv` and `test/extended` suites (295 PolarionID-tagged cases) pass in periodic CI on `main` and `release-5.1` with the upgraded components | High | Implemented | Periodic MCO e2e jobs (openshift-release) running the extended-priv and extended suites |
+| F11 | Long-duration shards (disruptive, tech-preview, SNO, OCL, bootstrap, IRI) pass on their periodic jobs | Medium | Implemented | Long-duration shards via the `periodic-ci-openshift-machine-config-operator-*` periodic jobs (see the MCO test README) |
+| F12 | Upgrade-in-use: clusters upgrade to 5.1 payloads containing the rebased MCO without MCO degradation; blocking payload tests pass | High | Implemented (indirect) | Indirect payload signal: 5.1 nightly payloads since 2026-10-26 (e.g. `5.1.0-0.nightly-2026-10-26-164535`) include the rebased MCO; release-controller signal on OCPSTRAT-3618 |
+| F13 | Test-harness vet compliance: the 14 `test/extended-priv/*` files adjusted in PR #6661 compile and pass under Go 1.26 vet | Medium | Implemented | Vet fixes in the PR #6661 diff; PR CI |
 
 ---
 
@@ -165,7 +139,7 @@ The Go 1.26 vet strictness already surfaced one real interaction (non-constant f
 
 ### 6.3 Security / ProdSec Review
 
-N/A — no new key material, credentials, or security-sensitive data paths are introduced; this is a dependency-only change. Existing security-relevant tests re-run as regression: kubeconfig 600 permissions (PolarionID:68688, `test/extended-priv/mco_daemon.go:184`) and `test/extended-priv/mco_security.go`.
+N/A — no new key material, credentials, or security-sensitive data paths are introduced; this is a dependency-only change. Existing security-relevant tests re-run as regression: kubeconfig 600 permissions ([OCP-68688] — kubeconfig must have 600 permissions in all nodes) and MCS ignition config CA handling ([OCP-85749] — MCS generates ignition configs with kubelet CA cert).
 
 ### 6.4 Regression
 
@@ -182,9 +156,9 @@ Existing suites to re-run to confirm no regression, tied to the interaction/non-
 
 ## 7. Item Pass/Fail Criteria
 
-- Per case: passes only when actual matches expected; else fails and a defect is filed.
+- Per case: passes only when actual matches expected; else fails, a defect is filed, and acceptance of the case's F# row is blocked until the defect is resolved — regardless of defect severity.
 - Unit tests: all unit tests must pass; both new unit tests and old unit tests. No regression should happen at unit test level.
-- Feature acceptance: every High-priority F# item has ≥1 passing case with zero Blocker/Critical defects.
+- Feature acceptance: every High-priority F# item is accepted only when **all** of its cases pass with zero open defects. A failing case with a non-critical defect still blocks the row — e.g. F4 lists seven cases; if the max-pods case passes but the kubelet-reboot case fails with a non-critical defect, F4 is not accepted.
 - Epic acceptance: "CI is running successfully with the upgraded components against the 5.1/main branch" — F10 periodic suites green on both branches constitutes the acceptance signal.
 - **GA graduation:** N/A — MCO-2538 introduces no feature gate; this is a dependency rebase. The criteria defined in https://github.com/openshift/api#defining-featuregate-e2e-tests do not apply to this ticket or any sibling under MCO-2538.
 
@@ -252,7 +226,7 @@ Tracked in the Jira feature: [MCO-2538](https://redhat.atlassian.net/browse/MCO-
 | R-1 | controller-runtime v0.25.2 behavioral changes (informers, leader election, webhook plumbing) may only surface under long-duration or scaled workloads, not in PR CI runs | Latent degradation of MCC/MCO/MCS controllers or OCB in production | Long-duration shards (F11) and scale-up tests (PolarionIDs 89097/90923) are the regression net; monitor periodic job history through the 5.1 cycle |
 | R-2 | Nightly payload signal is only "partially included" for OCPSTRAT-3618 — MCO-2538 is done but sibling components are still in flight, so payload-level failures may be caused by other teams' work | F12 evidence is noisy; MCO regressions could be masked or falsely attributed | Treat MCO-scoped CI (F10) as the primary acceptance signal; attribute payload failures by component |
 | R-3 | Transitive dependency changes (etcd client v3.7.0, cel-go v0.29.2, konnectivity-client v0.36.0) have no dedicated MCO unit tests | Regressions in these libraries surface indirectly through controller/daemon tests, complicating root-cause analysis | Rely on the full corpus (F3–F10); if a failure traces to a transitive dep, file an OCPBUGS and pin or bump the dependency deliberately |
-| R-4 | `release-5.1` continues to take merges after `19d25ab56`; future dependency-touching PRs may conflict with or partially revert the 1.37 pin | Silent version skew between `main` and `release-5.1` | Re-verify `go.mod` (k8s.io/kubernetes v1.37.1, 33 replace directives at `adecb44d9f88`) whenever a dependency PR lands on either branch; update this plan's Snapshot pin |
+| R-4 | `release-5.1` continues to take merges after `19d25ab56`; future dependency-touching PRs may conflict with or partially revert the 1.37 pin | Silent version skew between `main` and `release-5.1` | Re-verify `go.mod` (k8s.io/kubernetes v1.37.1, 33 replace directives at `adecb44d9f88`) whenever a dependency PR lands on either branch; update the commit pin in Section 2.3 |
 | R-5 | Go 1.26 vet/toolchain strictness will apply to all future PRs, not just the bump | Contributor friction and CI breakage unrelated to MCO-2538 | Pattern for fixes established in PR #6661 (F13); pre-commit/CI catches it at PR time |
 
 ---
@@ -263,4 +237,49 @@ Tracked in the Jira feature: [MCO-2538](https://redhat.atlassian.net/browse/MCO-
 
 ---
 
-*Generated to accompany OCPSTRAT-3618/MCO-2538. File paths, line numbers, and commit references correspond to the revision named in the Snapshot pin above; re-verify after the referenced PRs merge.*
+*Generated to accompany OCPSTRAT-3618/MCO-2538. File paths, line numbers, and commit references correspond to the revision named in Section 2.3; re-verify after the referenced PRs merge.*
+
+<!-- Polarion test-case links (rendered as clickable OCP-XXXXXX references above) -->
+[OCP-42347]: https://polarion.engineering.redhat.com/polarion/#/project/OSE/workitem?id=OCP-42347
+[OCP-42368]: https://polarion.engineering.redhat.com/polarion/#/project/OSE/workitem?id=OCP-42368
+[OCP-42369]: https://polarion.engineering.redhat.com/polarion/#/project/OSE/workitem?id=OCP-42369
+[OCP-42704]: https://polarion.engineering.redhat.com/polarion/#/project/OSE/workitem?id=OCP-42704
+[OCP-43048]: https://polarion.engineering.redhat.com/polarion/#/project/OSE/workitem?id=OCP-43048
+[OCP-43064]: https://polarion.engineering.redhat.com/polarion/#/project/OSE/workitem?id=OCP-43064
+[OCP-43084]: https://polarion.engineering.redhat.com/polarion/#/project/OSE/workitem?id=OCP-43084
+[OCP-43085]: https://polarion.engineering.redhat.com/polarion/#/project/OSE/workitem?id=OCP-43085
+[OCP-45239]: https://polarion.engineering.redhat.com/polarion/#/project/OSE/workitem?id=OCP-45239
+[OCP-46943]: https://polarion.engineering.redhat.com/polarion/#/project/OSE/workitem?id=OCP-46943
+[OCP-46999]: https://polarion.engineering.redhat.com/polarion/#/project/OSE/workitem?id=OCP-46999
+[OCP-47008]: https://polarion.engineering.redhat.com/polarion/#/project/OSE/workitem?id=OCP-47008
+[OCP-47045]: https://polarion.engineering.redhat.com/polarion/#/project/OSE/workitem?id=OCP-47045
+[OCP-48468]: https://polarion.engineering.redhat.com/polarion/#/project/OSE/workitem?id=OCP-48468
+[OCP-49568]: https://polarion.engineering.redhat.com/polarion/#/project/OSE/workitem?id=OCP-49568
+[OCP-49672]: https://polarion.engineering.redhat.com/polarion/#/project/OSE/workitem?id=OCP-49672
+[OCP-51381]: https://polarion.engineering.redhat.com/polarion/#/project/OSE/workitem?id=OCP-51381
+[OCP-54052]: https://polarion.engineering.redhat.com/polarion/#/project/OSE/workitem?id=OCP-54052
+[OCP-54054]: https://polarion.engineering.redhat.com/polarion/#/project/OSE/workitem?id=OCP-54054
+[OCP-54085]: https://polarion.engineering.redhat.com/polarion/#/project/OSE/workitem?id=OCP-54085
+[OCP-54159]: https://polarion.engineering.redhat.com/polarion/#/project/OSE/workitem?id=OCP-54159
+[OCP-55002]: https://polarion.engineering.redhat.com/polarion/#/project/OSE/workitem?id=OCP-55002
+[OCP-63866]: https://polarion.engineering.redhat.com/polarion/#/project/OSE/workitem?id=OCP-63866
+[OCP-64623]: https://polarion.engineering.redhat.com/polarion/#/project/OSE/workitem?id=OCP-64623
+[OCP-68687]: https://polarion.engineering.redhat.com/polarion/#/project/OSE/workitem?id=OCP-68687
+[OCP-68688]: https://polarion.engineering.redhat.com/polarion/#/project/OSE/workitem?id=OCP-68688
+[OCP-68797]: https://polarion.engineering.redhat.com/polarion/#/project/OSE/workitem?id=OCP-68797
+[OCP-69091]: https://polarion.engineering.redhat.com/polarion/#/project/OSE/workitem?id=OCP-69091
+[OCP-70125]: https://polarion.engineering.redhat.com/polarion/#/project/OSE/workitem?id=OCP-70125
+[OCP-72007]: https://polarion.engineering.redhat.com/polarion/#/project/OSE/workitem?id=OCP-72007
+[OCP-74540]: https://polarion.engineering.redhat.com/polarion/#/project/OSE/workitem?id=OCP-74540
+[OCP-75149]: https://polarion.engineering.redhat.com/polarion/#/project/OSE/workitem?id=OCP-75149
+[OCP-76108]: https://polarion.engineering.redhat.com/polarion/#/project/OSE/workitem?id=OCP-76108
+[OCP-77781]: https://polarion.engineering.redhat.com/polarion/#/project/OSE/workitem?id=OCP-77781
+[OCP-77782]: https://polarion.engineering.redhat.com/polarion/#/project/OSE/workitem?id=OCP-77782
+[OCP-80771]: https://polarion.engineering.redhat.com/polarion/#/project/OSE/workitem?id=OCP-80771
+[OCP-81403]: https://polarion.engineering.redhat.com/polarion/#/project/OSE/workitem?id=OCP-81403
+[OCP-83138]: https://polarion.engineering.redhat.com/polarion/#/project/OSE/workitem?id=OCP-83138
+[OCP-83140]: https://polarion.engineering.redhat.com/polarion/#/project/OSE/workitem?id=OCP-83140
+[OCP-83141]: https://polarion.engineering.redhat.com/polarion/#/project/OSE/workitem?id=OCP-83141
+[OCP-85749]: https://polarion.engineering.redhat.com/polarion/#/project/OSE/workitem?id=OCP-85749
+[OCP-89097]: https://polarion.engineering.redhat.com/polarion/#/project/OSE/workitem?id=OCP-89097
+[OCP-90923]: https://polarion.engineering.redhat.com/polarion/#/project/OSE/workitem?id=OCP-90923
