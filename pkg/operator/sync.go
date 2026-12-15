@@ -1115,6 +1115,25 @@ func (optr *Operator) syncMachineConfigPools(config *renderConfig, _ *configv1.C
 		if err != nil {
 			return err
 		}
+
+		// Machines created by Cluster API MachineSets read their user-data from the
+		// openshift-cluster-api namespace. The CAPI providers expect the Ignition config under
+		// "value" and a "format" key, not the Machine API "userData"/"disableTemplating" keys.
+		capiSecret := p.DeepCopy()
+		capiSecret.Namespace = ctrlcommon.ClusterAPINamespace
+		capiSecret.Data = map[string][]byte{
+			"format": []byte("ignition"),
+			"value":  pointerConfigData,
+		}
+		_, _, err = resourceapply.ApplySecret(context.TODO(), optr.kubeClient.CoreV1(), optr.libgoRecorder, capiSecret)
+		if err != nil {
+			// The Cluster API namespace only exists when Cluster API is in use.
+			if apierrors.IsNotFound(err) {
+				klog.V(4).Infof("Skipping secret %s: namespace %s not found", capiSecret.Name, capiSecret.Namespace)
+				continue
+			}
+			return err
+		}
 	}
 
 	return nil
