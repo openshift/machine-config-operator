@@ -61,9 +61,54 @@ func TestOnPremAPIHAProxyPreservesConnectingSessions(t *testing.T) {
 			if len(masters.servers) != 1 {
 				t.Fatalf("backend masters must have one server template, got %d", len(masters.servers))
 			}
-			want := "server {{ .Host }} {{ .Address }}:{{ .Port }} weight 256 verify none check check-ssl inter 5s fall 3 rise 3 slowstart 60s"
+			want := "server {{ .Host }} {{ .Address }}:{{ .Port }} weight 256 verify none check check-ssl inter 5s fall 3 rise 3 slowstart 60s tcp-ut 5s"
 			if masters.servers[0] != want {
 				t.Errorf("backend masters must retain its health-check settings without fastinter or on-marked-down shutdown-sessions:\ngot:  %s\nwant: %s", masters.servers[0], want)
+			}
+		})
+	}
+}
+
+// TestOnPremAPIHAProxyDetectsDeadMasterConnections verifies that the API VIP
+// load balancer detects a blackholed master on each connection: tcp-ut
+// (TCP_USER_TIMEOUT) on the server lines and TCP keepalives to the masters close
+// established sessions to it in about 5-12s. Clients such as the kubelet lease
+// and watches then reconnect to a healthy master instead of hanging until
+// client-go's HTTP/2 health check gives up (about 45s, longer than the default
+// 40s node-monitor-grace-period) (OCPBUGS-156064).
+//
+// on-marked-down shutdown-sessions must not be set instead: on HAProxy 3.2 it
+// also kills connections still being established when a master is marked
+// DOWN, before option redispatch can move them
+// (openshift/machine-config-operator#6716), and it cuts sessions to a master
+// that drains gracefully while /readyz returns 503.
+func TestOnPremAPIHAProxyDetectsDeadMasterConnections(t *testing.T) {
+	for _, platform := range []string{"baremetal", "vsphere", "openstack", "nutanix"} {
+		t.Run(platform, func(t *testing.T) {
+			masters := parseHAProxyBackend(t, renderOnPremHAProxyConfigTemplate(t, platform), "masters")
+
+			if len(masters.servers) == 0 {
+				t.Fatal("backend masters has no server lines")
+			}
+			for _, server := range masters.servers {
+				if !haproxyServerHasOption(server, "tcp-ut", "5s") {
+					t.Errorf("backend masters server line must set tcp-ut 5s, got: %s", server)
+				}
+				if haproxyServerHasOption(server, "on-marked-down", "shutdown-sessions") {
+					t.Errorf("backend masters server line must not set on-marked-down shutdown-sessions, got: %s", server)
+				}
+			}
+			if !masters.srvTCPKeepAlive {
+				t.Error("backend masters must send TCP keepalives to the masters (option srvtcpka)")
+			}
+			if masters.srvTCPKeepAliveIdle != 5*time.Second {
+				t.Errorf("backend masters srvtcpka-idle must be 5s, got %s (0 means the kernel default)", masters.srvTCPKeepAliveIdle)
+			}
+			if masters.srvTCPKeepAliveInterval != 2*time.Second {
+				t.Errorf("backend masters srvtcpka-intvl must be 2s, got %s (0 means the kernel default)", masters.srvTCPKeepAliveInterval)
+			}
+			if masters.srvTCPKeepAliveCount != 3 {
+				t.Errorf("backend masters srvtcpka-cnt must be 3, got %d (0 means the kernel default)", masters.srvTCPKeepAliveCount)
 			}
 		})
 	}
@@ -104,8 +149,9 @@ func renderOnPremHAProxyConfigTemplate(t *testing.T, platform string) string {
 	return ""
 }
 
-// haproxyBackend records rendered server lines and explicit retry settings,
-// including directives inherited from the defaults section.
+// haproxyBackend records rendered server lines, explicit retry settings and
+// server-side TCP keepalive settings, including directives inherited from the
+// defaults section.
 type haproxyBackend struct {
 	servers []string
 	retries int
@@ -116,6 +162,14 @@ type haproxyBackend struct {
 	// redispatch is disabled, -1 (the default interval) for the last retry only,
 	// and N > 0 for every Nth retry.
 	redispatchInterval int
+	// srvTCPKeepAlive follows "[no] option srvtcpka".
+	srvTCPKeepAlive bool
+	// srvTCPKeepAliveIdle, srvTCPKeepAliveInterval and srvTCPKeepAliveCount
+	// follow srvtcpka-idle, srvtcpka-intvl and srvtcpka-cnt. They are zero when
+	// not set (the kernel's tcp_keepalive_* settings then apply).
+	srvTCPKeepAliveIdle     time.Duration
+	srvTCPKeepAliveInterval time.Duration
+	srvTCPKeepAliveCount    int
 }
 
 var haproxySectionKeywords = map[string]bool{
@@ -168,7 +222,8 @@ func parseHAProxyBackend(t *testing.T, cfg, name string) haproxyBackend {
 	return backend
 }
 
-// applyHAProxyDirective records a rendered server or retry directive on a backend.
+// applyHAProxyDirective records a rendered server, retry or server-side TCP
+// keepalive directive on a backend.
 func applyHAProxyDirective(b *haproxyBackend, fields []string) error {
 	switch {
 	case fields[0] == "server":
@@ -196,8 +251,42 @@ func applyHAProxyDirective(b *haproxyBackend, fields []string) error {
 		}
 	case fields[0] == "no" && len(fields) >= 3 && fields[1] == "option" && fields[2] == "redispatch":
 		b.redispatchInterval = 0
+	case fields[0] == "option" && len(fields) == 2 && fields[1] == "srvtcpka":
+		b.srvTCPKeepAlive = true
+	case fields[0] == "no" && len(fields) == 3 && fields[1] == "option" && fields[2] == "srvtcpka":
+		b.srvTCPKeepAlive = false
+	case fields[0] == "srvtcpka-idle" && len(fields) == 2:
+		idle, err := parseHAProxySeconds(fields[1])
+		if err != nil {
+			return err
+		}
+		b.srvTCPKeepAliveIdle = idle
+	case fields[0] == "srvtcpka-intvl" && len(fields) == 2:
+		interval, err := parseHAProxySeconds(fields[1])
+		if err != nil {
+			return err
+		}
+		b.srvTCPKeepAliveInterval = interval
+	case fields[0] == "srvtcpka-cnt" && len(fields) == 2:
+		count, err := strconv.Atoi(fields[1])
+		if err != nil {
+			return fmt.Errorf("invalid srvtcpka-cnt %q: %w", fields[1], err)
+		}
+		b.srvTCPKeepAliveCount = count
 	}
 	return nil
+}
+
+// haproxyServerHasOption reports whether an haproxy server line sets keyword to
+// value, as in "tcp-ut 5s".
+func haproxyServerHasOption(server, keyword, value string) bool {
+	fields := strings.Fields(server)
+	for i := 0; i+1 < len(fields); i++ {
+		if fields[i] == keyword && fields[i+1] == value {
+			return true
+		}
+	}
+	return false
 }
 
 // parseHAProxyTime parses an haproxy time value, which is in milliseconds
@@ -222,4 +311,13 @@ func parseHAProxyTime(value string) (time.Duration, error) {
 		return 0, fmt.Errorf("invalid haproxy time %q: %w", value, err)
 	}
 	return time.Duration(n) * unit, nil
+}
+
+// parseHAProxySeconds parses an haproxy time value that is in seconds unless a
+// unit is given, as for srvtcpka-idle and srvtcpka-intvl.
+func parseHAProxySeconds(value string) (time.Duration, error) {
+	if _, err := strconv.Atoi(value); err == nil {
+		value += "s"
+	}
+	return parseHAProxyTime(value)
 }
