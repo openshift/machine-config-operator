@@ -1,0 +1,58 @@
+{{if eq .NetworkType "OVNKubernetes" -}}
+mode: 0755
+path: "/etc/systemd/system-generators/mco-ovs-kubelet-dependencies"
+contents:
+  inline: |
+    #!/bin/bash
+    set -eu
+    umask 022
+    PATH="${PATH:-/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin}"
+    export PATH
+
+    # systemd passes normal, early, and late generator output directories.
+    if [ "$#" -ne 3 ]; then
+      exit 1
+    fi
+
+    # Query the installed systemd binary without contacting the manager.
+    version_output=$(/usr/lib/systemd/systemd --version 2>/dev/null) || exit 0
+    if [ -z "$version_output" ]; then
+      exit 0
+    fi
+    read -r implementation major _ <<< "$version_output"
+    if [ "$implementation" != "systemd" ]; then
+      exit 0
+    fi
+    if [[ "$major" =~ ^([0-9]+) ]]; then
+      major=${BASH_REMATCH[1]}
+    else
+      exit 0
+    fi
+    if [ "$major" -lt 249 ]; then
+      exit 0
+    fi
+
+    normal_dir=$1
+
+    install_dropin() {
+      local unit="$1"
+      local name="$2"
+      local directive="$3"
+      local dir="$normal_dir/$unit.d"
+
+      mkdir -p "$dir"
+      cat > "$dir/$name" <<EOF
+    [Unit]
+    $directive
+    EOF
+    }
+
+    install_dropin ovsdb-server.service 05-mco-ovsdb-upholds-vswitchd.conf \
+      "Upholds=ovs-vswitchd.service"
+    install_dropin ovs-vswitchd.service 05-mco-vswitchd-upholds-openvswitch.conf \
+      "Upholds=openvswitch.service"
+    install_dropin openvswitch.service 10-mco-openvswitch-wants-ovs-configuration.conf \
+      "Wants=ovs-configuration.service"
+    install_dropin kubelet-dependencies.target 10-mco-kubelet-dependencies-onfailure.conf \
+      "OnFailure=crio.service kubelet.service"
+{{end -}}

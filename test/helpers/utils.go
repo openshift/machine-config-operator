@@ -976,6 +976,18 @@ func ExecCmdOnNodeWithStdinAndError(cs *framework.ClientSet, node corev1.Node, s
 	return string(out), err
 }
 
+// ExecCmdOnNodeWithContext runs a node command and stops the local oc process
+// when ctx is cancelled. Use it for polling paths that must honor a deadline.
+func ExecCmdOnNodeWithContext(ctx context.Context, cs *framework.ClientSet, node corev1.Node, subArgs ...string) (string, error) {
+	cmd, err := execCmdOnNodeContext(ctx, cs, node, "", subArgs...)
+	if err != nil {
+		return "", err
+	}
+
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
 // ExecCmdOnNode finds a node's mcd, and oc rsh's into it to execute a command on the node
 // all commands should use /rootfs as root
 func execCmdOnNode(cs *framework.ClientSet, node corev1.Node, stdin string, subArgs ...string) (*exec.Cmd, error) {
