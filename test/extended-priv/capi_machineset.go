@@ -42,11 +42,28 @@ func (ms CAPIMachineSet) String() string {
 	return ms.GetName()
 }
 
+func capiAPIAvailable(oc *exutil.CLI) bool {
+	for _, crd := range []string{
+		CAPIMachineSetsFullName,
+		CAPIMachineDeploymentFullName,
+	} {
+		if !NewResource(oc.AsAdmin(), "customresourcedefinition", crd).Exists() {
+			return false
+		}
+	}
+	return true
+}
+
 // DeleteCAPIManagedTemplates deletes the CAPI infrastructure templates labeled with
 // CAPIManagedTemplateLabel, except those still referenced by a MachineSet or a
 // MachineDeployment: deleting a referenced template would leave a dangling
 // infrastructureRef that MCO does not repair.
 func DeleteCAPIManagedTemplates(oc *exutil.CLI) error {
+	if !capiAPIAvailable(oc) {
+		logger.Infof("CAPI API is not available, skipping CAPI template cleanup")
+		return nil
+	}
+
 	platform := exutil.CheckPlatform(oc)
 	kind := capiTemplateKindForPlatform(platform)
 	if kind == "" {
@@ -115,7 +132,7 @@ func referencedCAPITemplateNames(oc *exutil.CLI) (map[string]bool, error) {
 		}
 	}
 
-	machineDeployments, err := NewNamespacedResourceList(oc.AsAdmin(), "machinedeployments.cluster.x-k8s.io", ClusterAPINamespace).GetAll()
+	machineDeployments, err := NewNamespacedResourceList(oc.AsAdmin(), CAPIMachineDeploymentFullName, ClusterAPINamespace).GetAll()
 	if err != nil {
 		return nil, fmt.Errorf("error listing CAPI MachineDeployments: %w", err)
 	}

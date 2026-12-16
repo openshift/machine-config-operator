@@ -110,24 +110,27 @@ const (
 	MachinePhaseProvisioning = "Provisioning"
 	// Machine phase Deleting
 	MachinePhaseDeleting = "Deleting"
-	// We use full name to get machineset/machine xref: https://access.redhat.com/solutions/7040368
-	// MachineSetFullName is the MAPI machineset fully qualified name
-	MachineSetFullName = "machineset.machine.openshift.io"
-	// MachineFullName is the MAPI machine fully qualified name
-	MachineFullName = "machine.machine.openshift.io"
-	// CAPIMachineSetFullName is the CAPI machineset fully qualified name
-	CAPIMachineSetFullName = "machineset.cluster.x-k8s.io"
-	// CAPIManagedTemplateLabel labels infrastructure templates created by test code for a given machineset
-	CAPIManagedTemplateLabel = "mco-test/managed-by-machineset"
-	// BareMetalHostFullName is the metal3 BareMetalHost fully qualified name
-	BareMetalHostFullName = "baremetalhost.metal3.io"
-	// CAPIMachineFullName is the CAPI machine fully qualified name
-	CAPIMachineFullName = "machine.cluster.x-k8s.io"
-
 	// MAPIApiGroup is the MAPI apiGroup used in MachineConfiguration managedBootImages
 	MAPIApiGroup = "machine.openshift.io"
+	// We use full name to get machineset/machine xref: https://access.redhat.com/solutions/7040368
+	// MachineSetFullName is the MAPI machineset fully qualified name
+	MachineSetFullName = "machineset." + MAPIApiGroup
+	// MachineFullName is the MAPI machine fully qualified name
+	MachineFullName = "machine." + MAPIApiGroup
 	// CAPIApiGroup is the CAPI apiGroup used in MachineConfiguration managedBootImages
 	CAPIApiGroup = "cluster.x-k8s.io"
+	// CAPIMachineSetFullName is the CAPI machineset fully qualified name
+	CAPIMachineSetFullName = "machineset." + CAPIApiGroup
+	// CAPIManagedTemplateLabel labels infrastructure templates created by test code for a given machineset
+	CAPIManagedTemplateLabel = "mco-test/managed-by-machineset"
+	// CAPIMachineFullName is the CAPI machine fully qualified name
+	CAPIMachineFullName = "machine." + CAPIApiGroup
+	// CAPIMachineSetsFullName is the CAPI MachineSet CRD name
+	CAPIMachineSetsFullName = "machinesets." + CAPIApiGroup
+	// CAPIMachineDeploymentFullName is the CAPI MachineDeployment CRD name
+	CAPIMachineDeploymentFullName = "machinedeployments." + CAPIApiGroup
+	// BareMetalHostFullName is the metal3 BareMetalHost fully qualified name
+	BareMetalHostFullName = "baremetalhost.metal3.io"
 
 	// MachineSetResource is the resource name for machinesets
 	MachineSetResource = "machinesets"
