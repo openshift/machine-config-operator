@@ -967,7 +967,7 @@ func (optr *Operator) getTrustedBundle(proxy *configv1.Proxy) ([]byte, error) {
 		if !certPool.AppendCertsFromPEM(additionalTrustBundle) {
 			return nil, fmt.Errorf("configmap %s/%s doesn't have a valid PEM bundle", ctrlcommon.OpenshiftConfigNamespace, "user-ca-bundle")
 		}
-		trustBundle = append(trustBundle, additionalTrustBundle...)
+		trustBundle = appendPEMBundle(trustBundle, additionalTrustBundle)
 	}
 
 	// this is the trusted bundle specific for proxy things and can differ from the generic one above.
@@ -980,10 +980,21 @@ func (optr *Operator) getTrustedBundle(proxy *configv1.Proxy) ([]byte, error) {
 			if !certPool.AppendCertsFromPEM(proxyTrustBundle) {
 				return nil, fmt.Errorf("configmap %s/%s doesn't have a valid PEM bundle", ctrlcommon.OpenshiftConfigNamespace, proxy.Spec.TrustedCA.Name)
 			}
-			trustBundle = append(trustBundle, proxyTrustBundle...)
+			trustBundle = appendPEMBundle(trustBundle, proxyTrustBundle)
 		}
 	}
 	return trustBundle, nil
+}
+
+// appendPEMBundle appends next to bundle, adding a newline separator if bundle lacks a trailing one.
+func appendPEMBundle(bundle, next []byte) []byte {
+	if len(next) == 0 {
+		return bundle
+	}
+	if len(bundle) > 0 && bundle[len(bundle)-1] != '\n' {
+		bundle = append(bundle, '\n')
+	}
+	return append(bundle, next...)
 }
 
 func (optr *Operator) syncMachineConfigPools(config *renderConfig, _ *configv1.ClusterOperator) error {
