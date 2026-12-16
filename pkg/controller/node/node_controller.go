@@ -1940,7 +1940,9 @@ func (ctrl *Controller) setDesiredAnnotations(layered bool, mosc *mcfgv1.Machine
 }
 
 // sortNodeList sorts the list of candidate nodes by label topology.kubernetes.io/zone
-// nodes without label are at end of list and sorted by age (oldest to youngest)
+// nodes without label are at end of list and sorted by age (oldest to youngest).
+// Node name is used as a final tie-breaker so equal creationTimestamps have a
+// deterministic order (sort.Slice is unstable).
 func sortNodeList(nodes []*corev1.Node) []*corev1.Node {
 	sort.Slice(nodes, func(i, j int) bool {
 		iZone, iOk := nodes[i].Labels[zoneLabel]
@@ -1949,20 +1951,27 @@ func sortNodeList(nodes []*corev1.Node) []*corev1.Node {
 		switch {
 		case iOk && jOk:
 			if iZone == jZone {
-				// if nodes have same labels, sort by creationTime oldest to newest
-				return nodes[i].GetObjectMeta().GetCreationTimestamp().Time.Before(nodes[j].GetObjectMeta().GetCreationTimestamp().Time)
+				return compareNodesByCreationThenName(nodes[i], nodes[j])
 			}
 			return iZone < jZone
 		case jOk:
 			return false
 		case !iOk && !jOk:
-			// if nodes have no labels, sort by creationTime oldest to newest
-			return nodes[i].GetObjectMeta().GetCreationTimestamp().Time.Before(nodes[j].GetObjectMeta().GetCreationTimestamp().Time)
+			return compareNodesByCreationThenName(nodes[i], nodes[j])
 		default:
 			return true
 		}
 	})
 	return nodes
+}
+
+func compareNodesByCreationThenName(a, b *corev1.Node) bool {
+	aTime := a.GetObjectMeta().GetCreationTimestamp().Time
+	bTime := b.GetObjectMeta().GetCreationTimestamp().Time
+	if !aTime.Equal(bTime) {
+		return aTime.Before(bTime)
+	}
+	return a.Name < b.Name
 }
 
 // setUpdateInProgressTaint applies in progress taint to all the nodes that are to be updated.
