@@ -298,20 +298,32 @@ func (ms CAPIMachineSet) GetMachines() ([]*CAPIMachine, error) {
 	return ml.GetAll()
 }
 
-// GetMachinesByPhase gets CAPI machines by phase (e.g. Running, Provisioning, Deleting)
+// GetMachinesByPhase gets CAPI machines by phase (e.g. Running, Provisioning, Deleting).
+// A new CAPI machine starts in phase "Pending" and can reach "Provisioned" without a long
+// observable "Provisioning" window, so asking for "Provisioning" matches any of the three phases.
 func (ms CAPIMachineSet) GetMachinesByPhase(phase string) ([]ManagedMachine, error) {
+	phases := []string{phase}
+	timeout := 20 * time.Second
+	if phase == MachinePhaseProvisioning {
+		phases = []string{MachinePhasePending, MachinePhaseProvisioning, MachinePhaseProvisioned}
+		timeout = 5 * time.Minute
+	}
 	var machines []ManagedMachine
-	pollerr := wait.PollUntilContextTimeout(context.TODO(), 1*time.Second, 20*time.Second, true, func(_ context.Context) (bool, error) {
-		ml := NewCAPIMachineList(ms.oc, ms.GetNamespace())
-		ml.ByLabel("cluster.x-k8s.io/set-name=" + ms.GetName())
-		ml.SetItemsFilter(fmt.Sprintf(`?(@.status.phase=="%s")`, phase))
-		allMachines, err := ml.GetAll()
-		if err != nil {
-			return false, err
-		}
-		machines = make([]ManagedMachine, len(allMachines))
-		for i, m := range allMachines {
-			machines[i] = m
+	pollerr := wait.PollUntilContextTimeout(context.TODO(), 1*time.Second, timeout, true, func(_ context.Context) (bool, error) {
+		// jsonpath filters only support a single comparison, so query each phase separately.
+		// A machine has only one phase, so there are no duplicates.
+		machines = nil
+		for _, p := range phases {
+			ml := NewCAPIMachineList(ms.oc, ms.GetNamespace())
+			ml.ByLabel("cluster.x-k8s.io/set-name=" + ms.GetName())
+			ml.SetItemsFilter(fmt.Sprintf(`?(@.status.phase=="%s")`, p))
+			phaseMachines, err := ml.GetAll()
+			if err != nil {
+				return false, err
+			}
+			for _, m := range phaseMachines {
+				machines = append(machines, m)
+			}
 		}
 		return len(machines) > 0, nil
 	})
