@@ -70,8 +70,14 @@ const (
 var (
 	errInsufficientStorage = errors.New("storage available is less than minimum required")
 	errFailedToPullImage   = errors.New("failed to pull image")
+	errImageNotPinned      = errors.New("image not pinned by CRI-O")
 	errNotFound            = errors.New("not found")
 	errRequeueAfterTimeout = errors.New("requeue: prefetching images incomplete after timeout")
+
+	// pinnedStatusVerifyAttempts allows CRI-O time to recompile pinned_images
+	// after a reload before we treat missing pin status as a hard failure.
+	pinnedStatusVerifyAttempts = 5
+	pinnedStatusVerifyDelay    = 500 * time.Millisecond
 )
 
 // PinnedImageSetManager manages the prefetching of images.
@@ -284,6 +290,14 @@ func (p *PinnedImageSetManager) syncMachineConfigPools(ctx context.Context, pool
 	// images in an emergency
 	if err := ensureCrioPinnedImagesConfigFile(crioPinnedImagesDropInFilePath, imageNames); err != nil {
 		klog.Errorf("failed to write crio config file: %v", err)
+		return err
+	}
+
+	// Confirm CRI-O reports each image as pinned. ImageStatus can succeed for a
+	// digest ref when only a tag-only alias exists locally, so existence alone is
+	// not enough to mark the pinned image set complete.
+	if err := verifyImagesPinned(ctx, p.criClient, imageNames); err != nil {
+		p.cache.Clear()
 		return err
 	}
 
@@ -768,6 +782,15 @@ func (p *PinnedImageSetManager) prefetchWorker(ctx context.Context) {
 		if err := ensurePullImage(ctx, p.criClient, p.backoff, task.image, task.auth); err != nil {
 			task.monitor.Error(err)
 			klog.Warningf("failed to prefetch image %q: %v", task.image, err)
+			task.monitor.Done()
+			// Do not mark Pulled on failure; a later pass must retry the pull so the
+			// digest-qualified alias can be registered in container storage.
+			select {
+			case <-time.After(defaultPrefetchThrottleDuration):
+			case <-ctx.Done():
+				return
+			}
+			continue
 		}
 		task.monitor.Done()
 
@@ -777,9 +800,10 @@ func (p *PinnedImageSetManager) prefetchWorker(ctx context.Context) {
 			if !ok {
 				klog.Warningf("corrupted cache entry for image %q, deleting", task.image)
 				p.cache.Remove(strings.TrimSpace(task.image))
+			} else {
+				imageInfo.Pulled = true
+				p.cache.Add(strings.TrimSpace(task.image), imageInfo)
 			}
-			imageInfo.Pulled = true
-			p.cache.Add(strings.TrimSpace(task.image), imageInfo)
 		} else {
 			p.cache.Add(strings.TrimSpace(task.image), imageInfo{Name: task.image, Pulled: true})
 		}
@@ -1167,21 +1191,16 @@ func (p *PinnedImageSetManager) getImageSize(ctx context.Context, imageName, aut
 	return totalSize, nil
 }
 
-// ensurePullImage first checks if the image exists locally and then will attempt to pull
-// the image from the container runtime with a retry/backoff.
+// ensurePullImage always pulls the image reference through the container runtime
+// with retry/backoff. CRI-O ImageStatus can report a digest-qualified ref as
+// present when only a tag-only alias exists locally. Skipping PullImage in that
+// case leaves the digest name unregistered, so CRI-O later reports pinned=false.
+// Pulling an already-local image registers the digest-qualified alias without
+// re-downloading layers.
 func ensurePullImage(ctx context.Context, client *cri.Client, backoff wait.Backoff, image string, authConfig *runtimeapi.AuthConfig) error {
-	exists, err := client.ImageStatus(ctx, image)
-	if err != nil {
-		return err
-	}
-	if exists {
-		klog.V(4).Infof("image %q already exists", image)
-		return nil
-	}
-
 	var lastErr error
 	tries := 0
-	err = wait.ExponentialBackoffWithContext(ctx, backoff, func(ctx context.Context) (bool, error) {
+	err := wait.ExponentialBackoffWithContext(ctx, backoff, func(ctx context.Context) (bool, error) {
 		tries++
 		err := client.PullImage(ctx, image, authConfig)
 		if err != nil {
@@ -1201,6 +1220,45 @@ func ensurePullImage(ctx context.Context, client *cri.Client, backoff wait.Backo
 
 	// successful pull
 	klog.V(4).Infof("image %q pulled", image)
+	return nil
+}
+
+// verifyImagesPinned confirms CRI-O reports each image as pinned.
+func verifyImagesPinned(ctx context.Context, client *cri.Client, imageNames []string) error {
+	for _, image := range imageNames {
+		var lastErr error
+		pinned := false
+		for attempt := 0; attempt < pinnedStatusVerifyAttempts; attempt++ {
+			if attempt > 0 {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(pinnedStatusVerifyDelay):
+				}
+			}
+			img, err := client.GetImageStatus(ctx, image)
+			if err != nil {
+				lastErr = err
+				continue
+			}
+			if img == nil {
+				lastErr = fmt.Errorf("%w: %s", errFailedToPullImage, image)
+				continue
+			}
+			if !img.GetPinned() {
+				lastErr = fmt.Errorf("%w: %s", errImageNotPinned, image)
+				continue
+			}
+			pinned = true
+			break
+		}
+		if !pinned {
+			if lastErr != nil {
+				return lastErr
+			}
+			return fmt.Errorf("%w: %s", errImageNotPinned, image)
+		}
+	}
 	return nil
 }
 

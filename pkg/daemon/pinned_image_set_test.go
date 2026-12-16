@@ -557,6 +557,72 @@ func TestCheckNodeAllocatableStorage(t *testing.T) {
 	}
 }
 
+func TestEnsurePullImageAlwaysPullsDigestRef(t *testing.T) {
+	require := require.New(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	digestRef := "quay.io/openshift-release-dev/ocp-v4.0-art-dev@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	tagOnlyRef := "quay.io/openshift-release-dev/ocp-v4.0-art-dev:latest"
+
+	// Simulate CRI-O resolving the digest ref to an existing tag-only image that
+	// is not pinned. ensurePullImage must still call PullImage so the digest
+	// alias is registered.
+	runtime := newFakeRuntime([]string{tagOnlyRef}, []string{digestRef})
+	runtime.localImages[0].Pinned = false
+	listener, err := newTestListener()
+	require.NoError(err)
+	require.NoError(runtime.Start(listener))
+	defer runtime.Stop()
+
+	criClient, err := cri.NewClient(ctx, listener.Addr().String())
+	require.NoError(err)
+
+	exists, err := criClient.ImageStatus(ctx, tagOnlyRef)
+	require.NoError(err)
+	require.True(exists)
+
+	err = ensurePullImage(ctx, criClient, wait.Backoff{Steps: 1, Duration: time.Millisecond}, digestRef, nil)
+	require.NoError(err)
+	require.Equal(1, runtime.imagesPulled())
+
+	img, err := criClient.GetImageStatus(ctx, digestRef)
+	require.NoError(err)
+	require.NotNil(img)
+	require.True(img.GetPinned())
+}
+
+func TestVerifyImagesPinned(t *testing.T) {
+	require := require.New(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	pinnedStatusVerifyAttempts = 1
+	pinnedStatusVerifyDelay = 0
+	t.Cleanup(func() {
+		pinnedStatusVerifyAttempts = 5
+		pinnedStatusVerifyDelay = 500 * time.Millisecond
+	})
+
+	digestRef := "quay.io/openshift-release-dev/ocp-v4.0-art-dev@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	runtime := newFakeRuntime([]string{digestRef}, nil)
+	runtime.localImages[0].Pinned = false
+	listener, err := newTestListener()
+	require.NoError(err)
+	require.NoError(runtime.Start(listener))
+	defer runtime.Stop()
+
+	criClient, err := cri.NewClient(ctx, listener.Addr().String())
+	require.NoError(err)
+
+	err = verifyImagesPinned(ctx, criClient, []string{digestRef})
+	require.ErrorIs(err, errImageNotPinned)
+
+	runtime.localImages[0].Pinned = true
+	err = verifyImagesPinned(ctx, criClient, []string{digestRef})
+	require.NoError(err)
+}
+
 func TestEnsureCrioPinnedImagesConfigFile(t *testing.T) {
 	require := require.New(t)
 	tmpDir := t.TempDir()
@@ -750,6 +816,15 @@ func (r *FakeRuntime) PullImage(ctx context.Context, req *runtimeapi.PullImageRe
 	for _, img := range r.availableImages {
 		if img.Spec.Image == resp {
 			r.pulledImages++
+			// Register the pulled reference locally as pinned so GetImageStatus can
+			// reflect CRI-O pin status after a digest-qualified pull.
+			r.localImages = append(r.localImages, runtimeapi.Image{
+				Id: resp,
+				Spec: &runtimeapi.ImageSpec{
+					Image: resp,
+				},
+				Pinned: true,
+			})
 			return &runtimeapi.PullImageResponse{
 				ImageRef: resp,
 			}, nil
