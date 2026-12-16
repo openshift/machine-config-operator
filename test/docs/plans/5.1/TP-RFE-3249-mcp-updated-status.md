@@ -1,17 +1,5 @@
 # Test Plan — MCP Updated Status with Manual Node Actions
 
-**Jira Feature (RFE):** [RFE-3249](https://redhat.atlassian.net/browse/RFE-3249) — When cordoning a node, MCO should not show as UPDATING True
-
-**Jira Epic/Story (implementation tickets):** 
-- [MCO-2571](https://redhat.atlassian.net/browse/MCO-2571) — Feature epic
-- [MCO-2572](https://redhat.atlassian.net/browse/MCO-2572) — Update calculateStatus (PR [#6536](https://github.com/openshift/machine-config-operator/commit/5a89b3316ce79a07aab874e5b49f5cb7766c3e86), merged)
-- [MCO-2573](https://redhat.atlassian.net/browse/MCO-2573) — Update MCN functionality (PR [#6682](https://github.com/openshift/machine-config-operator/commit/d7cef366b8a6ebdb2d45adf651a117f678e1c410), merged)
-
-**Related items:**
-- [OCPBUGS-132697](https://redhat.atlassian.net/browse/OCPBUGS-132697) — Extended E2E tests scale-down wait logic update required by MCO-2573
-
-**Feature status:** All dev work complete
-
 ---
 
 ## 1. Test Plan Identifier
