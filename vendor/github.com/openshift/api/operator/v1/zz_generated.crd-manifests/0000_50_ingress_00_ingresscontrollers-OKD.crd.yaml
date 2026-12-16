@@ -181,7 +181,7 @@ spec:
                   name:
                     default: ""
                     description: |-
-                      Name of the referent.
+                      name of the referent.
                       This field is effectively required, but due to backwards compatibility is
                       allowed to be empty. Instances of this type with an empty value here are
                       almost certainly wrong.
@@ -544,6 +544,46 @@ spec:
                                     - TCP
                                     - PROXY
                                     type: string
+                                  securityGroups:
+                                    description: |-
+                                      securityGroups is a list of security group IDs to attach to the
+                                      Network Load Balancer. When specified, these security groups replace
+                                      the managed security group that the Cloud Controller Manager would
+                                      otherwise create automatically. The user is responsible for
+                                      configuring the ingress and egress rules on the specified security
+                                      groups.
+
+                                      The specified security groups must exist in the same VPC as the
+                                      cluster and must allow the necessary traffic for the
+                                      IngressController to function.
+
+                                      When this field is omitted, the Cloud Controller Manager
+                                      automatically creates and manages a security group for the NLB.
+
+                                      Each security group ID must be unique and must begin with "sg-"
+                                      followed by 8 or 17 lowercase hexadecimal characters
+                                      (e.g. "sg-abcd1234" or "sg-abcd1234abcd12345"). At least 1 and
+                                      at most 5 security groups can be specified.
+                                    items:
+                                      description: |-
+                                        SecurityGroupID is an AWS EC2 security group ID.
+                                        Values must begin with "sg-" followed by 8 or 17 lowercase
+                                        hexadecimal characters (e.g. "sg-abcd1234" or
+                                        "sg-abcd1234abcd12345").
+                                      maxLength: 20
+                                      minLength: 11
+                                      type: string
+                                      x-kubernetes-validations:
+                                      - message: securityGroups must be 'sg-' followed
+                                          by 8 or 17 lowercase hexadecimal characters
+                                        rule: self.startsWith('sg-') && self.substring(3).matches('^[0-9a-f]{8}$|^[0-9a-f]{17}$')
+                                    maxItems: 5
+                                    minItems: 1
+                                    type: array
+                                    x-kubernetes-list-type: atomic
+                                    x-kubernetes-validations:
+                                    - message: securityGroups cannot contain duplicates
+                                      rule: self.all(x, self.exists_one(y, x == y))
                                   subnets:
                                     description: |-
                                       subnets specifies the subnets to which the load balancer will
@@ -1894,17 +1934,17 @@ spec:
                       properties:
                         effect:
                           description: |-
-                            Effect indicates the taint effect to match. Empty means match all taint effects.
+                            effect indicates the taint effect to match. Empty means match all taint effects.
                             When specified, allowed values are NoSchedule, PreferNoSchedule and NoExecute.
                           type: string
                         key:
                           description: |-
-                            Key is the taint key that the toleration applies to. Empty means match all taint keys.
+                            key is the taint key that the toleration applies to. Empty means match all taint keys.
                             If the key is empty, operator must be Exists; this combination means to match all values and all keys.
                           type: string
                         operator:
                           description: |-
-                            Operator represents a key's relationship to the value.
+                            operator represents a key's relationship to the value.
                             Valid operators are Exists, Equal, Lt, and Gt. Defaults to Equal.
                             Exists is equivalent to wildcard for value, so that a pod can
                             tolerate all taints of a particular category.
@@ -1912,7 +1952,7 @@ spec:
                           type: string
                         tolerationSeconds:
                           description: |-
-                            TolerationSeconds represents the period of time the toleration (which must be
+                            tolerationSeconds represents the period of time the toleration (which must be
                             of effect NoExecute, otherwise this field is ignored) tolerates the taint. By default,
                             it is not set, which means tolerate the taint forever (do not evict). Zero and
                             negative values will be treated as 0 (evict immediately) by the system.
@@ -1920,7 +1960,7 @@ spec:
                           type: integer
                         value:
                           description: |-
-                            Value is the taint value the toleration matches to.
+                            value is the taint value the toleration matches to.
                             If the operator is Exists, the value should be empty, otherwise just a regular string.
                           type: string
                       type: object
@@ -2911,6 +2951,46 @@ spec:
                                     - TCP
                                     - PROXY
                                     type: string
+                                  securityGroups:
+                                    description: |-
+                                      securityGroups is a list of security group IDs to attach to the
+                                      Network Load Balancer. When specified, these security groups replace
+                                      the managed security group that the Cloud Controller Manager would
+                                      otherwise create automatically. The user is responsible for
+                                      configuring the ingress and egress rules on the specified security
+                                      groups.
+
+                                      The specified security groups must exist in the same VPC as the
+                                      cluster and must allow the necessary traffic for the
+                                      IngressController to function.
+
+                                      When this field is omitted, the Cloud Controller Manager
+                                      automatically creates and manages a security group for the NLB.
+
+                                      Each security group ID must be unique and must begin with "sg-"
+                                      followed by 8 or 17 lowercase hexadecimal characters
+                                      (e.g. "sg-abcd1234" or "sg-abcd1234abcd12345"). At least 1 and
+                                      at most 5 security groups can be specified.
+                                    items:
+                                      description: |-
+                                        SecurityGroupID is an AWS EC2 security group ID.
+                                        Values must begin with "sg-" followed by 8 or 17 lowercase
+                                        hexadecimal characters (e.g. "sg-abcd1234" or
+                                        "sg-abcd1234abcd12345").
+                                      maxLength: 20
+                                      minLength: 11
+                                      type: string
+                                      x-kubernetes-validations:
+                                      - message: securityGroups must be 'sg-' followed
+                                          by 8 or 17 lowercase hexadecimal characters
+                                        rule: self.startsWith('sg-') && self.substring(3).matches('^[0-9a-f]{8}$|^[0-9a-f]{17}$')
+                                    maxItems: 5
+                                    minItems: 1
+                                    type: array
+                                    x-kubernetes-list-type: atomic
+                                    x-kubernetes-validations:
+                                    - message: securityGroups cannot contain duplicates
+                                      rule: self.all(x, self.exists_one(y, x == y))
                                   subnets:
                                     description: |-
                                       subnets specifies the subnets to which the load balancer will

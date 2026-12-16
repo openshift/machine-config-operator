@@ -78,7 +78,7 @@ func TestRunKubeletBootstrap(t *testing.T) {
 			}
 
 			fgHandler := ctrlcommon.NewFeatureGatesHardcodedHandler([]osev1.FeatureGateName{"Example"}, nil)
-			mcs, err := RunKubeletBootstrap("../../../templates", cfgs, cc, fgHandler, nil, pools, nil, ctrlcommon.TLSGroupsOptions{})
+			mcs, err := RunKubeletBootstrap("../../../templates", cfgs, cc, fgHandler, nil, pools, RenderOptions{})
 			require.NoError(t, err)
 			require.Len(t, mcs, len(cfgs))
 
@@ -217,7 +217,7 @@ func TestAddKubeletCfgAfterBootstrapKubeletCfg(t *testing.T) {
 			f.mckLister = append(f.mckLister, kc)
 			f.objects = append(f.objects, kc)
 
-			mcs, err := RunKubeletBootstrap("../../../templates", []*mcfgv1.KubeletConfig{kc}, cc, fgHandler, nil, pools, nil, ctrlcommon.TLSGroupsOptions{})
+			mcs, err := RunKubeletBootstrap("../../../templates", []*mcfgv1.KubeletConfig{kc}, cc, fgHandler, nil, pools, RenderOptions{})
 			require.NoError(t, err)
 			require.Len(t, mcs, 1)
 
@@ -274,7 +274,7 @@ func TestRunKubeletBootstrapTLSGroupsFollowTargetFIPS(t *testing.T) {
 			fgHandler := ctrlcommon.NewFeatureGatesHardcodedHandler([]osev1.FeatureGateName{features.FeatureGateTLSGroupPreferences}, nil)
 
 			mcs, err := RunKubeletBootstrap("../../../templates", []*mcfgv1.KubeletConfig{kc}, cc,
-				fgHandler, nil, pools, nil, ctrlcommon.TLSGroupsOptions{Enabled: true, FIPSEnabled: test.targetFIPS})
+				fgHandler, nil, pools, RenderOptions{groups: ctrlcommon.TLSGroupsOptions{Enabled: true, FIPSEnabled: test.targetFIPS}})
 			require.NoError(t, err)
 			require.NotEmpty(t, mcs)
 

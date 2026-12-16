@@ -3,7 +3,9 @@ package kubeletconfig
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"reflect"
 	"strconv"
 	"strings"
 
@@ -191,6 +193,16 @@ func updateMachineConfigwithCgroup(node *osev1.Node, mc *mcfgv1.MachineConfig) e
 	// overwrite the KernelArguments with the adjusted KernelArgs
 	mc.Spec.KernelArguments = adjustedKernelArgs
 	return nil
+}
+
+// The API server can reorder JSON object keys when storing a MachineConfig.
+// Compare the whole Ignition document, not just its kubelet.conf file.
+func sameKubeletIgnition(current, desired []byte) bool {
+	if bytes.Equal(current, desired) {
+		return true
+	}
+	var a, b map[string]any
+	return json.Unmarshal(current, &a) == nil && json.Unmarshal(desired, &b) == nil && reflect.DeepEqual(a, b)
 }
 
 func findKubeletConfig(mc *mcfgv1.MachineConfig) (*ign3types.File, error) {

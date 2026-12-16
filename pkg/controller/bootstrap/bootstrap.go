@@ -33,6 +33,7 @@ import (
 	mcfgv1 "github.com/openshift/api/machineconfiguration/v1"
 	mcfgv1alpha1 "github.com/openshift/api/machineconfiguration/v1alpha1"
 	apioperatorsv1alpha1 "github.com/openshift/api/operator/v1alpha1"
+	"github.com/openshift/library-go/pkg/pki"
 	"github.com/openshift/machine-config-operator/pkg/apihelpers"
 	buildconstants "github.com/openshift/machine-config-operator/pkg/controller/build/constants"
 	ctrlcommon "github.com/openshift/machine-config-operator/pkg/controller/common"
@@ -119,6 +120,7 @@ func (b *Bootstrap) Run(destDir string) error {
 		imagePolicies        []*apicfgv1.ImagePolicy
 		imgCfg               *apicfgv1.Image
 		apiServer            *apicfgv1.APIServer
+		clusterPKI           *apicfgv1alpha1.PKI
 		imageStream          *imagev1.ImageStream
 		iri                  bool
 		iriTLSCert           *corev1.Secret
@@ -188,6 +190,10 @@ func (b *Bootstrap) Run(destDir string) error {
 			case *apicfgv1.Node:
 				if obj.GetName() == ctrlcommon.ClusterNodeInstanceName {
 					nodeConfig = obj
+				}
+			case *apicfgv1alpha1.PKI:
+				if obj.Name == "cluster" {
+					clusterPKI = obj
 				}
 			case *apicfgv1.APIServer:
 				if obj.GetName() == ctrlcommon.APIServerInstanceName {
@@ -344,8 +350,25 @@ func (b *Bootstrap) Run(destDir string) error {
 	}
 	klog.Infof("Successfully generated MachineConfigs from containerruntime.")
 
+	var pkiProvider pki.ConfigProvider
+	if fgHandler.Enabled(features.FeatureGateConfigurablePKI) {
+		switch {
+		case clusterPKI != nil:
+			pkiProvider = pki.NewStaticConfigProvider(clusterPKI.Spec)
+		case cconfig.Spec.Infra != nil && cconfig.Spec.Infra.Status.ControlPlaneTopology == apicfgv1.ExternalTopologyMode:
+			// HyperShift does not yet pass PKI/cluster to the ignition server (CNTRLPLANE-5257).
+			klog.Warning("No PKI/cluster manifest for external control plane; rendering bootstrap kubelet configuration without PKI-derived keys")
+		default:
+			return fmt.Errorf("ConfigurablePKI is enabled but no PKI/cluster manifest was found in %q", b.manifestDir)
+		}
+	}
+	kubeletOpts, err := kubeletconfig.NewRenderOptions(apiServer, groupOpts, pkiProvider)
+	if err != nil {
+		return err
+	}
+
 	if featureGate != nil {
-		featureConfigs, err := kubeletconfig.RunFeatureGateBootstrap(b.templatesDir, fgHandler, nodeConfig, cconfig, pools, apiServer, groupOpts)
+		featureConfigs, err := kubeletconfig.RunFeatureGateBootstrap(b.templatesDir, fgHandler, nodeConfig, cconfig, pools, kubeletOpts)
 		if err != nil {
 			return err
 		}
@@ -362,7 +385,7 @@ func (b *Bootstrap) Run(destDir string) error {
 		}
 	}
 	if nodeConfig != nil {
-		nodeConfigs, err := kubeletconfig.RunNodeConfigBootstrap(b.templatesDir, fgHandler, cconfig, nodeConfig, pools, apiServer, groupOpts)
+		nodeConfigs, err := kubeletconfig.RunNodeConfigBootstrap(b.templatesDir, fgHandler, cconfig, nodeConfig, pools, kubeletOpts)
 		if err != nil {
 			return err
 		}
@@ -371,7 +394,7 @@ func (b *Bootstrap) Run(destDir string) error {
 	klog.Infof("Successfully generated MachineConfigs from node.Configs.")
 
 	if len(kconfigs) > 0 {
-		kconfigs, err := kubeletconfig.RunKubeletBootstrap(b.templatesDir, kconfigs, cconfig, fgHandler, nodeConfig, pools, apiServer, groupOpts)
+		kconfigs, err := kubeletconfig.RunKubeletBootstrap(b.templatesDir, kconfigs, cconfig, fgHandler, nodeConfig, pools, kubeletOpts)
 		if err != nil {
 			return err
 		}

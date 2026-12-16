@@ -529,6 +529,11 @@ func newTestFixture(t *testing.T, cfg *rest.Config, objs []runtime.Object) *fixt
 	createClusterVersion(t, clientSet, objs...)
 	ensureFeatureGate(t, clientSet, objs...)
 
+	// Match MCC startup: controllers register gated informers at construction.
+	ctrlctx.ConfigInformerFactory.Start(ctx.Done())
+	err := ctrlctx.FeatureGatesHandler.Connect(ctx)
+	require.NoError(t, err, "FeatureGates should be available before proceeding")
+
 	controllers := createControllers(ctrlctx)
 
 	// Start the shared factory informers that you need to use in your controller
@@ -537,9 +542,6 @@ func newTestFixture(t *testing.T, cfg *rest.Config, objs []runtime.Object) *fixt
 	ctrlctx.OpenShiftConfigKubeNamespacedInformerFactory.Start(ctx.Done())
 	ctrlctx.ConfigInformerFactory.Start(ctx.Done())
 	ctrlctx.OperatorInformerFactory.Start(ctx.Done())
-
-	err := ctrlctx.FeatureGatesHandler.Connect(ctx)
-	require.NoError(t, err, "FeatureGates should be available before proceeding")
 
 	close(ctrlctx.InformersStarted)
 
@@ -577,9 +579,7 @@ func createControllers(ctx *ctrlcommon.ControllerContext) []ctrlcommon.Controlle
 			ctx.InformerFactory.Machineconfiguration().V1().MachineConfigs(),
 			ctx.InformerFactory.Machineconfiguration().V1().ControllerConfigs(),
 			ctx.InformerFactory.Machineconfiguration().V1().KubeletConfigs(),
-			ctx.ConfigInformerFactory.Config().V1().FeatureGates(),
-			ctx.ConfigInformerFactory.Config().V1().Nodes(),
-			ctx.ConfigInformerFactory.Config().V1().APIServers(),
+			ctx.ConfigInformerFactory,
 			ctx.ClientBuilder.KubeClientOrDie("kubelet-config-controller"),
 			ctx.ClientBuilder.MachineConfigClientOrDie("kubelet-config-controller"),
 			ctx.ClientBuilder.ConfigClientOrDie("kubelet-config-controller"),

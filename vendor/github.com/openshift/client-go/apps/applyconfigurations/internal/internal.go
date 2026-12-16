@@ -6,7 +6,7 @@ import (
 	fmt "fmt"
 	sync "sync"
 
-	typed "sigs.k8s.io/structured-merge-diff/v6/typed"
+	typed "sigs.k8s.io/structured-merge-diff/v7/typed"
 )
 
 func Parser() *typed.Parser {
@@ -488,6 +488,12 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: user
       type:
         scalar: string
+- name: io.k8s.api.core.v1.CgroupOptions
+  map:
+    fields:
+    - name: mountMode
+      type:
+        scalar: string
 - name: io.k8s.api.core.v1.CinderVolumeSource
   map:
     fields:
@@ -618,6 +624,9 @@ var schemaYAML = typed.YAMLObject(`types:
           elementType:
             namedType: io.k8s.api.core.v1.EnvFromSource
           elementRelationship: atomic
+    - name: hostCgroupNamespace
+      type:
+        scalar: boolean
     - name: image
       type:
         scalar: string
@@ -884,6 +893,9 @@ var schemaYAML = typed.YAMLObject(`types:
           elementType:
             namedType: io.k8s.api.core.v1.EnvFromSource
           elementRelationship: atomic
+    - name: hostCgroupNamespace
+      type:
+        scalar: boolean
     - name: image
       type:
         scalar: string
@@ -1779,6 +1791,9 @@ var schemaYAML = typed.YAMLObject(`types:
         map:
           elementType:
             namedType: io.k8s.apimachinery.pkg.api.resource.Quantity
+    - name: podNetwork
+      type:
+        scalar: string
     - name: preemptionPolicy
       type:
         scalar: string
@@ -2112,6 +2127,9 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: localhostProfile
       type:
         scalar: string
+    - name: oci
+      type:
+        namedType: io.k8s.api.core.v1.SecurityProfileOCI
     - name: type
       type:
         scalar: string
@@ -2121,6 +2139,8 @@ var schemaYAML = typed.YAMLObject(`types:
       fields:
       - fieldName: localhostProfile
         discriminatorValue: LocalhostProfile
+      - fieldName: oci
+        discriminatorValue: OCI
 - name: io.k8s.api.core.v1.SecretEnvSource
   map:
     fields:
@@ -2195,6 +2215,9 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: capabilities
       type:
         namedType: io.k8s.api.core.v1.Capabilities
+    - name: cgroupOptions
+      type:
+        namedType: io.k8s.api.core.v1.CgroupOptions
     - name: privileged
       type:
         scalar: boolean
@@ -2222,6 +2245,31 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: windowsOptions
       type:
         namedType: io.k8s.api.core.v1.WindowsSecurityContextOptions
+- name: io.k8s.api.core.v1.SecurityProfileOCI
+  map:
+    fields:
+    - name: baseProfile
+      type:
+        namedType: io.k8s.api.core.v1.SecurityProfileOCIBase
+    - name: ref
+      type:
+        scalar: string
+      default: ""
+- name: io.k8s.api.core.v1.SecurityProfileOCIBase
+  map:
+    fields:
+    - name: localhostProfile
+      type:
+        scalar: string
+    - name: type
+      type:
+        scalar: string
+      default: ""
+    unions:
+    - discriminator: type
+      fields:
+      - fieldName: localhostProfile
+        discriminatorValue: LocalhostProfile
 - name: io.k8s.api.core.v1.ServiceAccountTokenProjection
   map:
     fields:

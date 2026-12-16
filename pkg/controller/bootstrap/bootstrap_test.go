@@ -487,6 +487,97 @@ func TestBootstrapTLSGroupsFeatureGate(t *testing.T) {
 	}
 }
 
+func TestBootstrapKubeletPKI(t *testing.T) {
+	// The installer can still supply the deprecated certificateManagement shape.
+	const manifest = `apiVersion: config.openshift.io/v1alpha1
+kind: PKI
+metadata:
+  name: cluster
+spec:
+  certificateManagement:
+    mode: Custom
+    custom:
+      defaults:
+        key: {algorithm: ECDSA, ecdsa: {curve: P384}}
+      servingCertificates:
+        key: {algorithm: RSA, rsa: {keySize: 3072}}
+`
+	const override = `apiVersion: machineconfiguration.openshift.io/v1
+kind: KubeletConfig
+metadata:
+  name: worker-key
+spec:
+  machineConfigPoolSelector:
+    matchLabels:
+      pools.operator.machineconfiguration.openshift.io/worker: ""
+  kubeletConfig:
+    serverCertificateKeyAlgorithm: ECDSA-P256
+`
+	for _, tc := range []struct {
+		name                     string
+		enabled, missing, hosted bool
+	}{
+		{name: "gate off ignores PKI"},
+		{name: "standalone requires cluster policy", enabled: true, missing: true},
+		{name: "hosted without manifest", enabled: true, missing: true, hosted: true},
+		{name: "hosted with policy", enabled: true, hosted: true},
+		{name: "gate on with explicit worker override", enabled: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bootstrap, _, srcDir, destDir := setupForBootstrapTest(t)
+			if tc.hosted {
+				require.NoError(t, exec.Command("cp", "testdata/bootstrap-hypershift/machineconfigcontroller-controllerconfig.yaml", srcDir).Run())
+			}
+			if tc.enabled {
+				path := filepath.Join(srcDir, "featuregate.yaml")
+				data, err := os.ReadFile(path)
+				require.NoError(t, err)
+				var fg apicfgv1.FeatureGate
+				require.NoError(t, yaml.Unmarshal(data, &fg))
+				gates := &fg.Status.FeatureGates[0]
+				gates.Enabled = append(gates.Enabled, apicfgv1.FeatureGateAttributes{Name: features.FeatureGateConfigurablePKI})
+				data, err = yaml.Marshal(&fg)
+				require.NoError(t, err)
+				require.NoError(t, os.WriteFile(path, data, 0644))
+			}
+			if !tc.missing {
+				require.NoError(t, os.WriteFile(filepath.Join(srcDir, "pki.yaml"), []byte(manifest), 0644))
+			} else if !tc.hosted {
+				require.ErrorContains(t, bootstrap.Run(destDir), "PKI/cluster")
+				return
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(srcDir, "worker-key.yaml"), []byte(override), 0644))
+			require.NoError(t, bootstrap.Run(destDir))
+			for _, role := range []string{"master", "worker"} {
+				paths, err := filepath.Glob(filepath.Join(destDir, "machine-configs", "rendered-"+role+"-*.yaml"))
+				require.NoError(t, err)
+				require.Len(t, paths, 1)
+				data, err := os.ReadFile(paths[0])
+				require.NoError(t, err)
+				mc, err := mcoResourceRead.ReadMachineConfigV1(data)
+				require.NoError(t, err)
+				ign, err := ctrlcommon.ParseAndConvertConfig(mc.Spec.Config.Raw)
+				require.NoError(t, err)
+				content, err := ctrlcommon.GetIgnitionFileDataByPath(&ign, "/etc/kubernetes/kubelet.conf")
+				require.NoError(t, err)
+				if tc.enabled && !tc.missing {
+					require.Contains(t, string(content), "clientCertificateKeyAlgorithm: ECDSA-P384")
+				} else {
+					require.NotContains(t, string(content), "clientCertificateKeyAlgorithm:")
+				}
+				switch {
+				case role == "worker":
+					require.Contains(t, string(content), "serverCertificateKeyAlgorithm: ECDSA-P256")
+				case tc.enabled && !tc.missing:
+					require.Contains(t, string(content), "serverCertificateKeyAlgorithm: RSA-3072")
+				default:
+					require.NotContains(t, string(content), "serverCertificateKeyAlgorithm:")
+				}
+			}
+		})
+	}
+}
+
 // customProfileWithGroups builds a Custom TLS profile for pruning tests.
 func customProfileWithGroups(groups ...apicfgv1.TLSGroup) *apicfgv1.TLSSecurityProfile {
 	return &apicfgv1.TLSSecurityProfile{

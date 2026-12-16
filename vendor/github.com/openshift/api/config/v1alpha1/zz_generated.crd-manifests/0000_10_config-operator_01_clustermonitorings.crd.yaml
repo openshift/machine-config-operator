@@ -227,17 +227,17 @@ spec:
                           properties:
                             effect:
                               description: |-
-                                Effect indicates the taint effect to match. Empty means match all taint effects.
+                                effect indicates the taint effect to match. Empty means match all taint effects.
                                 When specified, allowed values are NoSchedule, PreferNoSchedule and NoExecute.
                               type: string
                             key:
                               description: |-
-                                Key is the taint key that the toleration applies to. Empty means match all taint keys.
+                                key is the taint key that the toleration applies to. Empty means match all taint keys.
                                 If the key is empty, operator must be Exists; this combination means to match all values and all keys.
                               type: string
                             operator:
                               description: |-
-                                Operator represents a key's relationship to the value.
+                                operator represents a key's relationship to the value.
                                 Valid operators are Exists, Equal, Lt, and Gt. Defaults to Equal.
                                 Exists is equivalent to wildcard for value, so that a pod can
                                 tolerate all taints of a particular category.
@@ -245,7 +245,7 @@ spec:
                               type: string
                             tolerationSeconds:
                               description: |-
-                                TolerationSeconds represents the period of time the toleration (which must be
+                                tolerationSeconds represents the period of time the toleration (which must be
                                 of effect NoExecute, otherwise this field is ignored) tolerates the taint. By default,
                                 it is not set, which means tolerate the taint forever (do not evict). Zero and
                                 negative values will be treated as 0 (evict immediately) by the system.
@@ -253,7 +253,7 @@ spec:
                               type: integer
                             value:
                               description: |-
-                                Value is the taint value the toleration matches to.
+                                value is the taint value the toleration matches to.
                                 If the operator is Exists, the value should be empty, otherwise just a regular string.
                               type: string
                           type: object
@@ -281,7 +281,7 @@ spec:
                           properties:
                             labelSelector:
                               description: |-
-                                LabelSelector is used to find matching pods.
+                                labelSelector is used to find matching pods.
                                 Pods that match this label selector are counted to determine the number of pods
                                 in their corresponding topology domain.
                               properties:
@@ -330,7 +330,7 @@ spec:
                               x-kubernetes-map-type: atomic
                             matchLabelKeys:
                               description: |-
-                                MatchLabelKeys is a set of pod label keys to select the pods over which
+                                matchLabelKeys is a set of pod label keys to select the pods over which
                                 spreading will be calculated. The keys are used to lookup values from the
                                 incoming pod labels, those key-value labels are ANDed with labelSelector
                                 to select the group of existing pods over which spreading will be calculated
@@ -346,7 +346,7 @@ spec:
                               x-kubernetes-list-type: atomic
                             maxSkew:
                               description: |-
-                                MaxSkew describes the degree to which pods may be unevenly distributed.
+                                maxSkew describes the degree to which pods may be unevenly distributed.
                                 When `whenUnsatisfiable=DoNotSchedule`, it is the maximum permitted difference
                                 between the number of matching pods in the target topology and the global minimum.
                                 The global minimum is the minimum number of matching pods in an eligible domain
@@ -367,7 +367,7 @@ spec:
                               type: integer
                             minDomains:
                               description: |-
-                                MinDomains indicates a minimum number of eligible domains.
+                                minDomains indicates a minimum number of eligible domains.
                                 When the number of eligible domains with matching topology keys is less than minDomains,
                                 Pod Topology Spread treats "global minimum" as 0, and then the calculation of Skew is performed.
                                 And when the number of eligible domains with matching topology keys equals or greater than minDomains,
@@ -390,7 +390,7 @@ spec:
                               type: integer
                             nodeAffinityPolicy:
                               description: |-
-                                NodeAffinityPolicy indicates how we will treat Pod's nodeAffinity/nodeSelector
+                                nodeAffinityPolicy indicates how we will treat Pod's nodeAffinity/nodeSelector
                                 when calculating pod topology spread skew. Options are:
                                 - Honor: only nodes matching nodeAffinity/nodeSelector are included in the calculations.
                                 - Ignore: nodeAffinity/nodeSelector are ignored. All nodes are included in the calculations.
@@ -399,7 +399,7 @@ spec:
                               type: string
                             nodeTaintsPolicy:
                               description: |-
-                                NodeTaintsPolicy indicates how we will treat node taints when calculating
+                                nodeTaintsPolicy indicates how we will treat node taints when calculating
                                 pod topology spread skew. Options are:
                                 - Honor: nodes without taints, along with tainted nodes for which the incoming pod
                                 has a toleration, are included.
@@ -409,7 +409,7 @@ spec:
                               type: string
                             topologyKey:
                               description: |-
-                                TopologyKey is the key of node labels. Nodes that have a label with this key
+                                topologyKey is the key of node labels. Nodes that have a label with this key
                                 and identical values are considered to be in the same topology.
                                 We consider each <key, value> as a "bucket", and try to put balanced number
                                 of pods into each bucket.
@@ -422,7 +422,7 @@ spec:
                               type: string
                             whenUnsatisfiable:
                               description: |-
-                                WhenUnsatisfiable indicates how to deal with a pod if it doesn't satisfy
+                                whenUnsatisfiable indicates how to deal with a pod if it doesn't satisfy
                                 the spread constraint.
                                 - DoNotSchedule (default) tells the scheduler not to schedule it.
                                 - ScheduleAnyway tells the scheduler to schedule the pod in any location,
@@ -496,7 +496,7 @@ spec:
                             type: string
                           metadata:
                             description: |-
-                              Standard object's metadata.
+                              metadata is the standard object metadata.
                               More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata
                             type: object
                           spec:
@@ -525,16 +525,16 @@ spec:
                                 properties:
                                   apiGroup:
                                     description: |-
-                                      APIGroup is the group for the resource being referenced.
+                                      apiGroup is the group for the resource being referenced.
                                       If APIGroup is not specified, the specified Kind must be in the core API group.
                                       For any other third-party types, APIGroup is required.
                                     type: string
                                   kind:
-                                    description: Kind is the type of resource being
+                                    description: kind is the type of resource being
                                       referenced
                                     type: string
                                   name:
-                                    description: Name is the name of resource being
+                                    description: name is the name of resource being
                                       referenced
                                     type: string
                                 required:
@@ -569,21 +569,21 @@ spec:
                                 properties:
                                   apiGroup:
                                     description: |-
-                                      APIGroup is the group for the resource being referenced.
+                                      apiGroup is the group for the resource being referenced.
                                       If APIGroup is not specified, the specified Kind must be in the core API group.
                                       For any other third-party types, APIGroup is required.
                                     type: string
                                   kind:
-                                    description: Kind is the type of resource being
+                                    description: kind is the type of resource being
                                       referenced
                                     type: string
                                   name:
-                                    description: Name is the name of resource being
+                                    description: name is the name of resource being
                                       referenced
                                     type: string
                                   namespace:
                                     description: |-
-                                      Namespace is the namespace of resource being referenced
+                                      namespace is the namespace of resource being referenced
                                       Note that when a namespace is specified, a gateway.networking.k8s.io/ReferenceGrant object is required in the referent namespace to allow that namespace's owner to accept the reference. See the ReferenceGrant documentation for details.
                                       (Alpha) This field requires the CrossNamespaceVolumeDataSource feature gate to be enabled.
                                     type: string
@@ -607,7 +607,7 @@ spec:
                                       pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                                       x-kubernetes-int-or-string: true
                                     description: |-
-                                      Limits describes the maximum amount of compute resources allowed.
+                                      limits describes the maximum amount of compute resources allowed.
                                       More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
                                     type: object
                                   requests:
@@ -618,7 +618,7 @@ spec:
                                       pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                                       x-kubernetes-int-or-string: true
                                     description: |-
-                                      Requests describes the minimum amount of compute resources required.
+                                      requests describes the minimum amount of compute resources required.
                                       If Requests is omitted for a container, it defaults to Limits if that is explicitly specified,
                                       otherwise to an implementation-defined value. Requests cannot exceed Limits.
                                       More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
@@ -836,13 +836,13 @@ spec:
                                       type: string
                                     status:
                                       description: |-
-                                        Status is the status of the condition.
+                                        status is the status of the condition.
                                         Can be True, False, Unknown.
                                         More info: https://kubernetes.io/docs/reference/kubernetes-api/config-and-storage-resources/persistent-volume-claim-v1/#:~:text=state%20of%20pvc-,conditions.status,-(string)%2C%20required
                                       type: string
                                     type:
                                       description: |-
-                                        Type is the type of the condition.
+                                        type is the type of the condition.
                                         More info: https://kubernetes.io/docs/reference/kubernetes-api/config-and-storage-resources/persistent-volume-claim-v1/#:~:text=set%20to%20%27ResizeStarted%27.-,PersistentVolumeClaimCondition,-contains%20details%20about
                                       type: string
                                   required:
@@ -862,16 +862,19 @@ spec:
                                 description: |-
                                   healthStatus contains the latest controller-reported health information
                                   for the volume bound to this claim.
+                                  This is an alpha field and requires enabling the CSIVolumeHealth feature gate.
                                 properties:
                                   healthConditions:
                                     description: |-
-                                      conditions is the set of adverse conditions reported by
-                                      the CSI controller plugin. An empty list means no adverse condition.
-                                      At most 16 conditions may be reported.
+                                      healthConditions is the set of health conditions reported by
+                                      a CSI plugin. At most 16 conditions may be reported.
+                                      An empty list means the CSI driver either does not support volume health
+                                      or has not reported it yet. If the driver supports volume health and the
+                                      volume is healthy, a Healthy condition is reported.
                                     items:
-                                      description: VolumeHealthCondition represents
-                                        an adverse health condition reported for a
-                                        volume.
+                                      description: |-
+                                        VolumeHealthCondition represents a health condition reported for a volume.
+                                        Both pod and PVC reuse this type to report volume health in their status fields.
                                       properties:
                                         message:
                                           description: |-
@@ -887,14 +890,27 @@ spec:
                                         status:
                                           description: |-
                                             status is the machine-parseable health category.
-                                            Possible values:
+                                            Possible values are:
+                                            - "Unknown": the driver reported an unknown health status, or a status Kubernetes does not recognize. The volume must not be considered healthy.
                                             - "Inaccessible": the volume cannot be accessed.
                                             - "DataLoss": data loss has been detected on the volume.
                                             - "Degraded": the volume is functioning with reduced capability.
+                                            - "Healthy": the volume is healthy.
+
+                                            This field allows additional enum values to be added to VolumeHealthStatusType via CSI spec change.
+                                            A future version of a CSI driver may emit health conditions that Kubernetes components are not aware of.
+
+                                            A writer which does not know how to handle incoming new VolumeHealthStatusType may classify the status
+                                            as unknown.
+
+                                            A reader which does not know how to handle new VolumeHealthStatusType MUST only use it for health reporting
+                                            purposes.
                                           enum:
                                           - DataLoss
                                           - Degraded
+                                          - Healthy
                                           - Inaccessible
+                                          - Unknown
                                           type: string
                                       required:
                                       - reason
@@ -906,8 +922,9 @@ spec:
                                     - reason
                                     x-kubernetes-list-type: map
                                   lastTransitionTime:
-                                    description: lastTransitionTime is when the current
-                                      set of conditions first appeared.
+                                    description: |-
+                                      lastTransitionTime is when the current set of (status, reason) pairs first appeared.
+                                      lastTransitionTime remains unchanged when only message associated with healthConditions change.
                                     format: date-time
                                     type: string
                                 type: object
@@ -936,8 +953,6 @@ spec:
                                       the name of the VolumeAttributesClass the PVC
                                       currently being reconciled
                                     type: string
-                                required:
-                                - status
                                 type: object
                               phase:
                                 description: phase represents the current phase of
@@ -1164,17 +1179,17 @@ spec:
                       properties:
                         effect:
                           description: |-
-                            Effect indicates the taint effect to match. Empty means match all taint effects.
+                            effect indicates the taint effect to match. Empty means match all taint effects.
                             When specified, allowed values are NoSchedule, PreferNoSchedule and NoExecute.
                           type: string
                         key:
                           description: |-
-                            Key is the taint key that the toleration applies to. Empty means match all taint keys.
+                            key is the taint key that the toleration applies to. Empty means match all taint keys.
                             If the key is empty, operator must be Exists; this combination means to match all values and all keys.
                           type: string
                         operator:
                           description: |-
-                            Operator represents a key's relationship to the value.
+                            operator represents a key's relationship to the value.
                             Valid operators are Exists, Equal, Lt, and Gt. Defaults to Equal.
                             Exists is equivalent to wildcard for value, so that a pod can
                             tolerate all taints of a particular category.
@@ -1182,7 +1197,7 @@ spec:
                           type: string
                         tolerationSeconds:
                           description: |-
-                            TolerationSeconds represents the period of time the toleration (which must be
+                            tolerationSeconds represents the period of time the toleration (which must be
                             of effect NoExecute, otherwise this field is ignored) tolerates the taint. By default,
                             it is not set, which means tolerate the taint forever (do not evict). Zero and
                             negative values will be treated as 0 (evict immediately) by the system.
@@ -1190,7 +1205,7 @@ spec:
                           type: integer
                         value:
                           description: |-
-                            Value is the taint value the toleration matches to.
+                            value is the taint value the toleration matches to.
                             If the operator is Exists, the value should be empty, otherwise just a regular string.
                           type: string
                       type: object
@@ -1228,7 +1243,7 @@ spec:
                       properties:
                         labelSelector:
                           description: |-
-                            LabelSelector is used to find matching pods.
+                            labelSelector is used to find matching pods.
                             Pods that match this label selector are counted to determine the number of pods
                             in their corresponding topology domain.
                           properties:
@@ -1277,7 +1292,7 @@ spec:
                           x-kubernetes-map-type: atomic
                         matchLabelKeys:
                           description: |-
-                            MatchLabelKeys is a set of pod label keys to select the pods over which
+                            matchLabelKeys is a set of pod label keys to select the pods over which
                             spreading will be calculated. The keys are used to lookup values from the
                             incoming pod labels, those key-value labels are ANDed with labelSelector
                             to select the group of existing pods over which spreading will be calculated
@@ -1293,7 +1308,7 @@ spec:
                           x-kubernetes-list-type: atomic
                         maxSkew:
                           description: |-
-                            MaxSkew describes the degree to which pods may be unevenly distributed.
+                            maxSkew describes the degree to which pods may be unevenly distributed.
                             When `whenUnsatisfiable=DoNotSchedule`, it is the maximum permitted difference
                             between the number of matching pods in the target topology and the global minimum.
                             The global minimum is the minimum number of matching pods in an eligible domain
@@ -1314,7 +1329,7 @@ spec:
                           type: integer
                         minDomains:
                           description: |-
-                            MinDomains indicates a minimum number of eligible domains.
+                            minDomains indicates a minimum number of eligible domains.
                             When the number of eligible domains with matching topology keys is less than minDomains,
                             Pod Topology Spread treats "global minimum" as 0, and then the calculation of Skew is performed.
                             And when the number of eligible domains with matching topology keys equals or greater than minDomains,
@@ -1337,7 +1352,7 @@ spec:
                           type: integer
                         nodeAffinityPolicy:
                           description: |-
-                            NodeAffinityPolicy indicates how we will treat Pod's nodeAffinity/nodeSelector
+                            nodeAffinityPolicy indicates how we will treat Pod's nodeAffinity/nodeSelector
                             when calculating pod topology spread skew. Options are:
                             - Honor: only nodes matching nodeAffinity/nodeSelector are included in the calculations.
                             - Ignore: nodeAffinity/nodeSelector are ignored. All nodes are included in the calculations.
@@ -1346,7 +1361,7 @@ spec:
                           type: string
                         nodeTaintsPolicy:
                           description: |-
-                            NodeTaintsPolicy indicates how we will treat node taints when calculating
+                            nodeTaintsPolicy indicates how we will treat node taints when calculating
                             pod topology spread skew. Options are:
                             - Honor: nodes without taints, along with tainted nodes for which the incoming pod
                             has a toleration, are included.
@@ -1356,7 +1371,7 @@ spec:
                           type: string
                         topologyKey:
                           description: |-
-                            TopologyKey is the key of node labels. Nodes that have a label with this key
+                            topologyKey is the key of node labels. Nodes that have a label with this key
                             and identical values are considered to be in the same topology.
                             We consider each <key, value> as a "bucket", and try to put balanced number
                             of pods into each bucket.
@@ -1369,7 +1384,7 @@ spec:
                           type: string
                         whenUnsatisfiable:
                           description: |-
-                            WhenUnsatisfiable indicates how to deal with a pod if it doesn't satisfy
+                            whenUnsatisfiable indicates how to deal with a pod if it doesn't satisfy
                             the spread constraint.
                             - DoNotSchedule (default) tells the scheduler not to schedule it.
                             - ScheduleAnyway tells the scheduler to schedule the pod in any location,
@@ -1560,17 +1575,17 @@ spec:
                       properties:
                         effect:
                           description: |-
-                            Effect indicates the taint effect to match. Empty means match all taint effects.
+                            effect indicates the taint effect to match. Empty means match all taint effects.
                             When specified, allowed values are NoSchedule, PreferNoSchedule and NoExecute.
                           type: string
                         key:
                           description: |-
-                            Key is the taint key that the toleration applies to. Empty means match all taint keys.
+                            key is the taint key that the toleration applies to. Empty means match all taint keys.
                             If the key is empty, operator must be Exists; this combination means to match all values and all keys.
                           type: string
                         operator:
                           description: |-
-                            Operator represents a key's relationship to the value.
+                            operator represents a key's relationship to the value.
                             Valid operators are Exists, Equal, Lt, and Gt. Defaults to Equal.
                             Exists is equivalent to wildcard for value, so that a pod can
                             tolerate all taints of a particular category.
@@ -1578,7 +1593,7 @@ spec:
                           type: string
                         tolerationSeconds:
                           description: |-
-                            TolerationSeconds represents the period of time the toleration (which must be
+                            tolerationSeconds represents the period of time the toleration (which must be
                             of effect NoExecute, otherwise this field is ignored) tolerates the taint. By default,
                             it is not set, which means tolerate the taint forever (do not evict). Zero and
                             negative values will be treated as 0 (evict immediately) by the system.
@@ -1586,7 +1601,7 @@ spec:
                           type: integer
                         value:
                           description: |-
-                            Value is the taint value the toleration matches to.
+                            value is the taint value the toleration matches to.
                             If the operator is Exists, the value should be empty, otherwise just a regular string.
                           type: string
                       type: object
@@ -1614,7 +1629,7 @@ spec:
                       properties:
                         labelSelector:
                           description: |-
-                            LabelSelector is used to find matching pods.
+                            labelSelector is used to find matching pods.
                             Pods that match this label selector are counted to determine the number of pods
                             in their corresponding topology domain.
                           properties:
@@ -1663,7 +1678,7 @@ spec:
                           x-kubernetes-map-type: atomic
                         matchLabelKeys:
                           description: |-
-                            MatchLabelKeys is a set of pod label keys to select the pods over which
+                            matchLabelKeys is a set of pod label keys to select the pods over which
                             spreading will be calculated. The keys are used to lookup values from the
                             incoming pod labels, those key-value labels are ANDed with labelSelector
                             to select the group of existing pods over which spreading will be calculated
@@ -1679,7 +1694,7 @@ spec:
                           x-kubernetes-list-type: atomic
                         maxSkew:
                           description: |-
-                            MaxSkew describes the degree to which pods may be unevenly distributed.
+                            maxSkew describes the degree to which pods may be unevenly distributed.
                             When `whenUnsatisfiable=DoNotSchedule`, it is the maximum permitted difference
                             between the number of matching pods in the target topology and the global minimum.
                             The global minimum is the minimum number of matching pods in an eligible domain
@@ -1700,7 +1715,7 @@ spec:
                           type: integer
                         minDomains:
                           description: |-
-                            MinDomains indicates a minimum number of eligible domains.
+                            minDomains indicates a minimum number of eligible domains.
                             When the number of eligible domains with matching topology keys is less than minDomains,
                             Pod Topology Spread treats "global minimum" as 0, and then the calculation of Skew is performed.
                             And when the number of eligible domains with matching topology keys equals or greater than minDomains,
@@ -1723,7 +1738,7 @@ spec:
                           type: integer
                         nodeAffinityPolicy:
                           description: |-
-                            NodeAffinityPolicy indicates how we will treat Pod's nodeAffinity/nodeSelector
+                            nodeAffinityPolicy indicates how we will treat Pod's nodeAffinity/nodeSelector
                             when calculating pod topology spread skew. Options are:
                             - Honor: only nodes matching nodeAffinity/nodeSelector are included in the calculations.
                             - Ignore: nodeAffinity/nodeSelector are ignored. All nodes are included in the calculations.
@@ -1732,7 +1747,7 @@ spec:
                           type: string
                         nodeTaintsPolicy:
                           description: |-
-                            NodeTaintsPolicy indicates how we will treat node taints when calculating
+                            nodeTaintsPolicy indicates how we will treat node taints when calculating
                             pod topology spread skew. Options are:
                             - Honor: nodes without taints, along with tainted nodes for which the incoming pod
                             has a toleration, are included.
@@ -1742,7 +1757,7 @@ spec:
                           type: string
                         topologyKey:
                           description: |-
-                            TopologyKey is the key of node labels. Nodes that have a label with this key
+                            topologyKey is the key of node labels. Nodes that have a label with this key
                             and identical values are considered to be in the same topology.
                             We consider each <key, value> as a "bucket", and try to put balanced number
                             of pods into each bucket.
@@ -1755,7 +1770,7 @@ spec:
                           type: string
                         whenUnsatisfiable:
                           description: |-
-                            WhenUnsatisfiable indicates how to deal with a pod if it doesn't satisfy
+                            whenUnsatisfiable indicates how to deal with a pod if it doesn't satisfy
                             the spread constraint.
                             - DoNotSchedule (default) tells the scheduler not to schedule it.
                             - ScheduleAnyway tells the scheduler to schedule the pod in any location,
@@ -1924,17 +1939,17 @@ spec:
                       properties:
                         effect:
                           description: |-
-                            Effect indicates the taint effect to match. Empty means match all taint effects.
+                            effect indicates the taint effect to match. Empty means match all taint effects.
                             When specified, allowed values are NoSchedule, PreferNoSchedule and NoExecute.
                           type: string
                         key:
                           description: |-
-                            Key is the taint key that the toleration applies to. Empty means match all taint keys.
+                            key is the taint key that the toleration applies to. Empty means match all taint keys.
                             If the key is empty, operator must be Exists; this combination means to match all values and all keys.
                           type: string
                         operator:
                           description: |-
-                            Operator represents a key's relationship to the value.
+                            operator represents a key's relationship to the value.
                             Valid operators are Exists, Equal, Lt, and Gt. Defaults to Equal.
                             Exists is equivalent to wildcard for value, so that a pod can
                             tolerate all taints of a particular category.
@@ -1942,7 +1957,7 @@ spec:
                           type: string
                         tolerationSeconds:
                           description: |-
-                            TolerationSeconds represents the period of time the toleration (which must be
+                            tolerationSeconds represents the period of time the toleration (which must be
                             of effect NoExecute, otherwise this field is ignored) tolerates the taint. By default,
                             it is not set, which means tolerate the taint forever (do not evict). Zero and
                             negative values will be treated as 0 (evict immediately) by the system.
@@ -1950,7 +1965,7 @@ spec:
                           type: integer
                         value:
                           description: |-
-                            Value is the taint value the toleration matches to.
+                            value is the taint value the toleration matches to.
                             If the operator is Exists, the value should be empty, otherwise just a regular string.
                           type: string
                       type: object
@@ -1976,7 +1991,7 @@ spec:
                       properties:
                         labelSelector:
                           description: |-
-                            LabelSelector is used to find matching pods.
+                            labelSelector is used to find matching pods.
                             Pods that match this label selector are counted to determine the number of pods
                             in their corresponding topology domain.
                           properties:
@@ -2025,7 +2040,7 @@ spec:
                           x-kubernetes-map-type: atomic
                         matchLabelKeys:
                           description: |-
-                            MatchLabelKeys is a set of pod label keys to select the pods over which
+                            matchLabelKeys is a set of pod label keys to select the pods over which
                             spreading will be calculated. The keys are used to lookup values from the
                             incoming pod labels, those key-value labels are ANDed with labelSelector
                             to select the group of existing pods over which spreading will be calculated
@@ -2041,7 +2056,7 @@ spec:
                           x-kubernetes-list-type: atomic
                         maxSkew:
                           description: |-
-                            MaxSkew describes the degree to which pods may be unevenly distributed.
+                            maxSkew describes the degree to which pods may be unevenly distributed.
                             When `whenUnsatisfiable=DoNotSchedule`, it is the maximum permitted difference
                             between the number of matching pods in the target topology and the global minimum.
                             The global minimum is the minimum number of matching pods in an eligible domain
@@ -2062,7 +2077,7 @@ spec:
                           type: integer
                         minDomains:
                           description: |-
-                            MinDomains indicates a minimum number of eligible domains.
+                            minDomains indicates a minimum number of eligible domains.
                             When the number of eligible domains with matching topology keys is less than minDomains,
                             Pod Topology Spread treats "global minimum" as 0, and then the calculation of Skew is performed.
                             And when the number of eligible domains with matching topology keys equals or greater than minDomains,
@@ -2085,7 +2100,7 @@ spec:
                           type: integer
                         nodeAffinityPolicy:
                           description: |-
-                            NodeAffinityPolicy indicates how we will treat Pod's nodeAffinity/nodeSelector
+                            nodeAffinityPolicy indicates how we will treat Pod's nodeAffinity/nodeSelector
                             when calculating pod topology spread skew. Options are:
                             - Honor: only nodes matching nodeAffinity/nodeSelector are included in the calculations.
                             - Ignore: nodeAffinity/nodeSelector are ignored. All nodes are included in the calculations.
@@ -2094,7 +2109,7 @@ spec:
                           type: string
                         nodeTaintsPolicy:
                           description: |-
-                            NodeTaintsPolicy indicates how we will treat node taints when calculating
+                            nodeTaintsPolicy indicates how we will treat node taints when calculating
                             pod topology spread skew. Options are:
                             - Honor: nodes without taints, along with tainted nodes for which the incoming pod
                             has a toleration, are included.
@@ -2104,7 +2119,7 @@ spec:
                           type: string
                         topologyKey:
                           description: |-
-                            TopologyKey is the key of node labels. Nodes that have a label with this key
+                            topologyKey is the key of node labels. Nodes that have a label with this key
                             and identical values are considered to be in the same topology.
                             We consider each <key, value> as a "bucket", and try to put balanced number
                             of pods into each bucket.
@@ -2117,7 +2132,7 @@ spec:
                           type: string
                         whenUnsatisfiable:
                           description: |-
-                            WhenUnsatisfiable indicates how to deal with a pod if it doesn't satisfy
+                            whenUnsatisfiable indicates how to deal with a pod if it doesn't satisfy
                             the spread constraint.
                             - DoNotSchedule (default) tells the scheduler not to schedule it.
                             - ScheduleAnyway tells the scheduler to schedule the pod in any location,
@@ -2459,6 +2474,12 @@ spec:
                           nvmExpressSubsystem is optional.
                           When omitted, this means no opinion and the platform is left to choose a reasonable default,
                           which is subject to change over time. The current default is enabled.
+                          When enabled, if /sys/class/nvme-subsystem/ is missing or inaccessible, node-exporter
+                          reports node_scrape_collector_success{collector="nvmesubsystem"} as 0.
+                          This is intentional and helps detect missing drivers or configuration problems.
+                          If no nodes in the cluster require NVMe subsystem monitoring, set
+                          nvmExpressSubsystem.collectionPolicy to DoNotCollect to disable this collector cluster-wide.
+                          This setting does not support per-node configuration.
                         properties:
                           collectionPolicy:
                             description: |-
@@ -2879,17 +2900,17 @@ spec:
                       properties:
                         effect:
                           description: |-
-                            Effect indicates the taint effect to match. Empty means match all taint effects.
+                            effect indicates the taint effect to match. Empty means match all taint effects.
                             When specified, allowed values are NoSchedule, PreferNoSchedule and NoExecute.
                           type: string
                         key:
                           description: |-
-                            Key is the taint key that the toleration applies to. Empty means match all taint keys.
+                            key is the taint key that the toleration applies to. Empty means match all taint keys.
                             If the key is empty, operator must be Exists; this combination means to match all values and all keys.
                           type: string
                         operator:
                           description: |-
-                            Operator represents a key's relationship to the value.
+                            operator represents a key's relationship to the value.
                             Valid operators are Exists, Equal, Lt, and Gt. Defaults to Equal.
                             Exists is equivalent to wildcard for value, so that a pod can
                             tolerate all taints of a particular category.
@@ -2897,7 +2918,7 @@ spec:
                           type: string
                         tolerationSeconds:
                           description: |-
-                            TolerationSeconds represents the period of time the toleration (which must be
+                            tolerationSeconds represents the period of time the toleration (which must be
                             of effect NoExecute, otherwise this field is ignored) tolerates the taint. By default,
                             it is not set, which means tolerate the taint forever (do not evict). Zero and
                             negative values will be treated as 0 (evict immediately) by the system.
@@ -2905,7 +2926,7 @@ spec:
                           type: integer
                         value:
                           description: |-
-                            Value is the taint value the toleration matches to.
+                            value is the taint value the toleration matches to.
                             If the operator is Exists, the value should be empty, otherwise just a regular string.
                           type: string
                       type: object
@@ -2933,7 +2954,7 @@ spec:
                       properties:
                         labelSelector:
                           description: |-
-                            LabelSelector is used to find matching pods.
+                            labelSelector is used to find matching pods.
                             Pods that match this label selector are counted to determine the number of pods
                             in their corresponding topology domain.
                           properties:
@@ -2982,7 +3003,7 @@ spec:
                           x-kubernetes-map-type: atomic
                         matchLabelKeys:
                           description: |-
-                            MatchLabelKeys is a set of pod label keys to select the pods over which
+                            matchLabelKeys is a set of pod label keys to select the pods over which
                             spreading will be calculated. The keys are used to lookup values from the
                             incoming pod labels, those key-value labels are ANDed with labelSelector
                             to select the group of existing pods over which spreading will be calculated
@@ -2998,7 +3019,7 @@ spec:
                           x-kubernetes-list-type: atomic
                         maxSkew:
                           description: |-
-                            MaxSkew describes the degree to which pods may be unevenly distributed.
+                            maxSkew describes the degree to which pods may be unevenly distributed.
                             When `whenUnsatisfiable=DoNotSchedule`, it is the maximum permitted difference
                             between the number of matching pods in the target topology and the global minimum.
                             The global minimum is the minimum number of matching pods in an eligible domain
@@ -3019,7 +3040,7 @@ spec:
                           type: integer
                         minDomains:
                           description: |-
-                            MinDomains indicates a minimum number of eligible domains.
+                            minDomains indicates a minimum number of eligible domains.
                             When the number of eligible domains with matching topology keys is less than minDomains,
                             Pod Topology Spread treats "global minimum" as 0, and then the calculation of Skew is performed.
                             And when the number of eligible domains with matching topology keys equals or greater than minDomains,
@@ -3042,7 +3063,7 @@ spec:
                           type: integer
                         nodeAffinityPolicy:
                           description: |-
-                            NodeAffinityPolicy indicates how we will treat Pod's nodeAffinity/nodeSelector
+                            nodeAffinityPolicy indicates how we will treat Pod's nodeAffinity/nodeSelector
                             when calculating pod topology spread skew. Options are:
                             - Honor: only nodes matching nodeAffinity/nodeSelector are included in the calculations.
                             - Ignore: nodeAffinity/nodeSelector are ignored. All nodes are included in the calculations.
@@ -3051,7 +3072,7 @@ spec:
                           type: string
                         nodeTaintsPolicy:
                           description: |-
-                            NodeTaintsPolicy indicates how we will treat node taints when calculating
+                            nodeTaintsPolicy indicates how we will treat node taints when calculating
                             pod topology spread skew. Options are:
                             - Honor: nodes without taints, along with tainted nodes for which the incoming pod
                             has a toleration, are included.
@@ -3061,7 +3082,7 @@ spec:
                           type: string
                         topologyKey:
                           description: |-
-                            TopologyKey is the key of node labels. Nodes that have a label with this key
+                            topologyKey is the key of node labels. Nodes that have a label with this key
                             and identical values are considered to be in the same topology.
                             We consider each <key, value> as a "bucket", and try to put balanced number
                             of pods into each bucket.
@@ -3074,7 +3095,7 @@ spec:
                           type: string
                         whenUnsatisfiable:
                           description: |-
-                            WhenUnsatisfiable indicates how to deal with a pod if it doesn't satisfy
+                            whenUnsatisfiable indicates how to deal with a pod if it doesn't satisfy
                             the spread constraint.
                             - DoNotSchedule (default) tells the scheduler not to schedule it.
                             - ScheduleAnyway tells the scheduler to schedule the pod in any location,
@@ -3244,10 +3265,12 @@ spec:
                           type: string
                         staticConfigs:
                           description: |-
-                            staticConfigs is a list of statically configured Alertmanager endpoints in the form
-                            of `<host>:<port>`. Each entry must be a valid hostname, IPv4 address, or IPv6 address
-                            (in brackets) followed by a colon and a valid port number (1-65535).
-                            Examples: "alertmanager.example.com:9093", "192.168.1.100:9093", "[::1]:9093"
+                            staticConfigs is a list of statically configured Alertmanager endpoints.
+                            Each entry must be a valid hostname, IPv4 address, or IPv6 address (in brackets),
+                            optionally followed by a colon and a port number (1-65535).
+                            When the port is omitted, Prometheus uses the default port for the configured scheme
+                            (80 for HTTP, 443 for HTTPS).
+                            Examples: "alertmanager.example.com", "alertmanager.example.com:9093", "192.168.1.100:9093", "[::1]:9093"
                             At least one endpoint must be specified (minimum 1, maximum 10 endpoints).
                             Each entry must be unique and non-empty (empty string is invalid).
                           items:
@@ -3255,27 +3278,27 @@ spec:
                             minLength: 1
                             type: string
                             x-kubernetes-validations:
-                            - message: must be a valid 'host:port' where host is a
-                                DNS name, IPv4, or IPv6 address (in brackets), and
-                                port is 1-65535
+                            - message: must be a valid host or host:port where host
+                                is a DNS name, IPv4, or IPv6 address (in brackets),
+                                and port (if specified) is 1-65535
                               rule: isURL('http://' + self) && size(url('http://'
-                                + self).getHostname()) > 0 && size(url('http://' +
-                                self).getPort()) > 0 && int(url('http://' + self).getPort())
-                                >= 1 && int(url('http://' + self).getPort()) <= 65535
+                                + self).getHostname()) > 0 && (size(url('http://'
+                                + self).getPort()) == 0 || (int(url('http://' + self).getPort())
+                                >= 1 && int(url('http://' + self).getPort()) <= 65535))
                           maxItems: 10
                           minItems: 1
                           type: array
                           x-kubernetes-list-type: set
-                        timeoutSeconds:
+                        timeoutMilliseconds:
                           description: |-
-                            timeoutSeconds defines the timeout in seconds for requests to Alertmanager.
+                            timeoutMilliseconds defines the timeout in milliseconds for requests to Alertmanager.
                             When omitted, this means no opinion and the platform is left to choose a reasonable default, which is subject to change over time.
-                            Currently the default is 10 seconds.
-                            Minimum value is 1 second.
-                            Maximum value is 600 seconds (10 minutes).
+                            Currently the default is 10000 milliseconds (10 seconds).
+                            Minimum value is 100 milliseconds.
+                            Maximum value is 600000 milliseconds (10 minutes).
                           format: int32
-                          maximum: 600
-                          minimum: 1
+                          maximum: 600000
+                          minimum: 100
                           type: integer
                         tlsConfig:
                           description: |-
@@ -3428,6 +3451,57 @@ spec:
                     x-kubernetes-list-map-keys:
                     - name
                     x-kubernetes-list-type: map
+                  bodySizeEnforcement:
+                    description: |-
+                      bodySizeEnforcement configures the maximum size of the response body accepted from a scraped target.
+                      If a scraped target's body response is larger than the limit, the scrape will fail.
+                      This helps protect Prometheus from targets that return excessively large responses.
+                      When omitted, this means no opinion and the platform is left to choose a reasonable default,
+                      which is subject to change over time. The current default is to calculate the limit automatically
+                      based on cluster capacity.
+                      An existing prometheusK8s section in the ConfigMap takes precedence over this setting.
+                    properties:
+                      custom:
+                        description: |-
+                          custom defines a fixed scrape response size limit.
+                          Required when mode is Custom, and forbidden otherwise.
+                        properties:
+                          maxSizeBytes:
+                            description: |-
+                              maxSizeBytes defines the maximum size in bytes of the response body accepted from a scraped target.
+                              If a scraped target's body response is larger than the limit, the scrape will fail.
+                              This helps protect Prometheus from targets that return excessively large responses.
+                              The value is specified in bytes (e.g., 4194304 for 4MB, 1073741824 for 1GB).
+                              Minimum value is 1048576 (1MiB).
+                              Maximum value is 1073741824 (1GB).
+                              This field is required.
+                            format: int64
+                            maximum: 1073741824
+                            minimum: 1048576
+                            type: integer
+                        required:
+                        - maxSizeBytes
+                        type: object
+                      mode:
+                        description: |-
+                          mode selects how the scrape response size limit is determined.
+                          This field is required.
+                          Valid values are Automatic, Custom and None.
+                          When set to Automatic, the Cluster Monitoring Operator calculates an appropriate limit based on cluster pod capacity.
+                          When set to Custom, the limit is taken from the custom field.
+                          When set to None, no limit is configured.
+                        enum:
+                        - Automatic
+                        - Custom
+                        - None
+                        type: string
+                    required:
+                    - mode
+                    type: object
+                    x-kubernetes-validations:
+                    - message: custom is required when mode is Custom, and forbidden
+                        otherwise
+                      rule: 'self.mode == ''Custom'' ? has(self.custom) : !has(self.custom)'
                   collectionProfile:
                     description: |-
                       collectionProfile defines the metrics collection profile that Prometheus uses to collect
@@ -3442,20 +3516,6 @@ spec:
                     - Full
                     - Minimal
                     type: string
-                  enforcedBodySizeLimitBytes:
-                    description: |-
-                      enforcedBodySizeLimitBytes enforces a body size limit (in bytes) for Prometheus scraped metrics.
-                      If a scraped target's body response is larger than the limit, the scrape will fail.
-                      This helps protect Prometheus from targets that return excessively large responses.
-                      The value is specified in bytes (e.g., 4194304 for 4MB, 1073741824 for 1GB).
-                      When omitted, the Cluster Monitoring Operator automatically calculates an appropriate
-                      limit based on cluster capacity. Set an explicit value to override the automatic calculation.
-                      Minimum value is 10240 (10kB).
-                      Maximum value is 1073741824 (1GB).
-                    format: int64
-                    maximum: 1073741824
-                    minimum: 10240
-                    type: integer
                   externalLabels:
                     description: |-
                       externalLabels defines labels to be attached to time series and alerts
@@ -4365,7 +4425,7 @@ spec:
                           description: |-
                             url is the URL of the remote write endpoint.
                             Must be a valid URL with http or https scheme and a non-empty hostname.
-                            Query parameters, fragments, and user information (e.g. user:password@host) are not allowed.
+                            Query parameters are allowed. Fragments and user information (e.g. user:password@host) are not allowed.
                             Empty string is invalid. Must be between 1 and 2048 characters in length.
                           maxLength: 2048
                           minLength: 1
@@ -4379,14 +4439,11 @@ spec:
                           - message: must have a non-empty hostname
                             rule: '!isURL(self) || size(url(self).getHostname()) >
                               0'
-                          - message: query parameters are not allowed
-                            rule: '!isURL(self) || url(self).getQuery().size() ==
-                              0'
                           - message: fragments are not allowed
                             rule: '!self.matches(''.*#.*'')'
                           - message: user information (e.g. user:password@host) is
                               not allowed
-                            rule: '!self.matches(''.*@.*'')'
+                            rule: '!self.matches(''^[^:]+://[^/?#]*@'')'
                         writeRelabelConfigs:
                           description: |-
                             writeRelabelConfigs is a list of relabeling rules to apply before sending data to the remote endpoint.
@@ -4621,8 +4678,8 @@ spec:
                                   Must be a valid RE2 regular expression (https://github.com/google/re2/wiki/Syntax).
                                   When omitted, this means no opinion and the platform is left to choose a reasonable default, which is subject to change over time.
                                   The default value is "(.*)" to match everything.
-                                  Must be between 1 and 1000 characters in length when specified.
-                                maxLength: 1000
+                                  Must be between 1 and 8192 characters in length when specified.
+                                maxLength: 8192
                                 minLength: 1
                                 type: string
                               separator:
@@ -4644,7 +4701,10 @@ spec:
                                   When omitted, the rule operates without extracting source labels (useful for actions like labelmap).
                                   Minimum of 1 and maximum of 10 source labels can be specified, each between 1 and 128 characters.
                                   Each entry must be unique.
-                                  Label names beginning with "__" (two underscores) are reserved for internal Prometheus use and are not allowed.
+                                  Labels beginning with "__" (two underscores) are Prometheus internal/meta labels
+                                  (e.g., __name__, __address__) and are valid in sourceLabels because relabeling reads
+                                  from them before they are stripped. Using __name__ in sourceLabels is the standard way
+                                  to filter metrics by name in writeRelabelConfigs.
                                   Label names SHOULD start with a letter (a-z, A-Z) or underscore (_), followed by zero or more letters, digits (0-9), or underscores for best compatibility.
                                   While Prometheus supports UTF-8 characters in label names (since v3.0.0), using the recommended character set
                                   ensures better compatibility with the wider ecosystem (tooling, third-party instrumentation, etc.).
@@ -4652,11 +4712,6 @@ spec:
                                   maxLength: 128
                                   minLength: 1
                                   type: string
-                                  x-kubernetes-validations:
-                                  - message: label names beginning with '__' (two
-                                      underscores) are reserved for internal Prometheus
-                                      use and are not allowed
-                                    rule: '!self.startsWith(''__'')'
                                 maxItems: 10
                                 minItems: 1
                                 type: array
@@ -4826,17 +4881,17 @@ spec:
                       properties:
                         effect:
                           description: |-
-                            Effect indicates the taint effect to match. Empty means match all taint effects.
+                            effect indicates the taint effect to match. Empty means match all taint effects.
                             When specified, allowed values are NoSchedule, PreferNoSchedule and NoExecute.
                           type: string
                         key:
                           description: |-
-                            Key is the taint key that the toleration applies to. Empty means match all taint keys.
+                            key is the taint key that the toleration applies to. Empty means match all taint keys.
                             If the key is empty, operator must be Exists; this combination means to match all values and all keys.
                           type: string
                         operator:
                           description: |-
-                            Operator represents a key's relationship to the value.
+                            operator represents a key's relationship to the value.
                             Valid operators are Exists, Equal, Lt, and Gt. Defaults to Equal.
                             Exists is equivalent to wildcard for value, so that a pod can
                             tolerate all taints of a particular category.
@@ -4844,7 +4899,7 @@ spec:
                           type: string
                         tolerationSeconds:
                           description: |-
-                            TolerationSeconds represents the period of time the toleration (which must be
+                            tolerationSeconds represents the period of time the toleration (which must be
                             of effect NoExecute, otherwise this field is ignored) tolerates the taint. By default,
                             it is not set, which means tolerate the taint forever (do not evict). Zero and
                             negative values will be treated as 0 (evict immediately) by the system.
@@ -4852,7 +4907,7 @@ spec:
                           type: integer
                         value:
                           description: |-
-                            Value is the taint value the toleration matches to.
+                            value is the taint value the toleration matches to.
                             If the operator is Exists, the value should be empty, otherwise just a regular string.
                           type: string
                       type: object
@@ -4880,7 +4935,7 @@ spec:
                       properties:
                         labelSelector:
                           description: |-
-                            LabelSelector is used to find matching pods.
+                            labelSelector is used to find matching pods.
                             Pods that match this label selector are counted to determine the number of pods
                             in their corresponding topology domain.
                           properties:
@@ -4929,7 +4984,7 @@ spec:
                           x-kubernetes-map-type: atomic
                         matchLabelKeys:
                           description: |-
-                            MatchLabelKeys is a set of pod label keys to select the pods over which
+                            matchLabelKeys is a set of pod label keys to select the pods over which
                             spreading will be calculated. The keys are used to lookup values from the
                             incoming pod labels, those key-value labels are ANDed with labelSelector
                             to select the group of existing pods over which spreading will be calculated
@@ -4945,7 +5000,7 @@ spec:
                           x-kubernetes-list-type: atomic
                         maxSkew:
                           description: |-
-                            MaxSkew describes the degree to which pods may be unevenly distributed.
+                            maxSkew describes the degree to which pods may be unevenly distributed.
                             When `whenUnsatisfiable=DoNotSchedule`, it is the maximum permitted difference
                             between the number of matching pods in the target topology and the global minimum.
                             The global minimum is the minimum number of matching pods in an eligible domain
@@ -4966,7 +5021,7 @@ spec:
                           type: integer
                         minDomains:
                           description: |-
-                            MinDomains indicates a minimum number of eligible domains.
+                            minDomains indicates a minimum number of eligible domains.
                             When the number of eligible domains with matching topology keys is less than minDomains,
                             Pod Topology Spread treats "global minimum" as 0, and then the calculation of Skew is performed.
                             And when the number of eligible domains with matching topology keys equals or greater than minDomains,
@@ -4989,7 +5044,7 @@ spec:
                           type: integer
                         nodeAffinityPolicy:
                           description: |-
-                            NodeAffinityPolicy indicates how we will treat Pod's nodeAffinity/nodeSelector
+                            nodeAffinityPolicy indicates how we will treat Pod's nodeAffinity/nodeSelector
                             when calculating pod topology spread skew. Options are:
                             - Honor: only nodes matching nodeAffinity/nodeSelector are included in the calculations.
                             - Ignore: nodeAffinity/nodeSelector are ignored. All nodes are included in the calculations.
@@ -4998,7 +5053,7 @@ spec:
                           type: string
                         nodeTaintsPolicy:
                           description: |-
-                            NodeTaintsPolicy indicates how we will treat node taints when calculating
+                            nodeTaintsPolicy indicates how we will treat node taints when calculating
                             pod topology spread skew. Options are:
                             - Honor: nodes without taints, along with tainted nodes for which the incoming pod
                             has a toleration, are included.
@@ -5008,7 +5063,7 @@ spec:
                           type: string
                         topologyKey:
                           description: |-
-                            TopologyKey is the key of node labels. Nodes that have a label with this key
+                            topologyKey is the key of node labels. Nodes that have a label with this key
                             and identical values are considered to be in the same topology.
                             We consider each <key, value> as a "bucket", and try to put balanced number
                             of pods into each bucket.
@@ -5021,7 +5076,7 @@ spec:
                           type: string
                         whenUnsatisfiable:
                           description: |-
-                            WhenUnsatisfiable indicates how to deal with a pod if it doesn't satisfy
+                            whenUnsatisfiable indicates how to deal with a pod if it doesn't satisfy
                             the spread constraint.
                             - DoNotSchedule (default) tells the scheduler not to schedule it.
                             - ScheduleAnyway tells the scheduler to schedule the pod in any location,
@@ -5076,7 +5131,7 @@ spec:
                         type: string
                       metadata:
                         description: |-
-                          Standard object's metadata.
+                          metadata is the standard object metadata.
                           More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata
                         type: object
                       spec:
@@ -5105,15 +5160,15 @@ spec:
                             properties:
                               apiGroup:
                                 description: |-
-                                  APIGroup is the group for the resource being referenced.
+                                  apiGroup is the group for the resource being referenced.
                                   If APIGroup is not specified, the specified Kind must be in the core API group.
                                   For any other third-party types, APIGroup is required.
                                 type: string
                               kind:
-                                description: Kind is the type of resource being referenced
+                                description: kind is the type of resource being referenced
                                 type: string
                               name:
-                                description: Name is the name of resource being referenced
+                                description: name is the name of resource being referenced
                                 type: string
                             required:
                             - kind
@@ -5147,19 +5202,19 @@ spec:
                             properties:
                               apiGroup:
                                 description: |-
-                                  APIGroup is the group for the resource being referenced.
+                                  apiGroup is the group for the resource being referenced.
                                   If APIGroup is not specified, the specified Kind must be in the core API group.
                                   For any other third-party types, APIGroup is required.
                                 type: string
                               kind:
-                                description: Kind is the type of resource being referenced
+                                description: kind is the type of resource being referenced
                                 type: string
                               name:
-                                description: Name is the name of resource being referenced
+                                description: name is the name of resource being referenced
                                 type: string
                               namespace:
                                 description: |-
-                                  Namespace is the namespace of resource being referenced
+                                  namespace is the namespace of resource being referenced
                                   Note that when a namespace is specified, a gateway.networking.k8s.io/ReferenceGrant object is required in the referent namespace to allow that namespace's owner to accept the reference. See the ReferenceGrant documentation for details.
                                   (Alpha) This field requires the CrossNamespaceVolumeDataSource feature gate to be enabled.
                                 type: string
@@ -5183,7 +5238,7 @@ spec:
                                   pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                                   x-kubernetes-int-or-string: true
                                 description: |-
-                                  Limits describes the maximum amount of compute resources allowed.
+                                  limits describes the maximum amount of compute resources allowed.
                                   More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
                                 type: object
                               requests:
@@ -5194,7 +5249,7 @@ spec:
                                   pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                                   x-kubernetes-int-or-string: true
                                 description: |-
-                                  Requests describes the minimum amount of compute resources required.
+                                  requests describes the minimum amount of compute resources required.
                                   If Requests is omitted for a container, it defaults to Limits if that is explicitly specified,
                                   otherwise to an implementation-defined value. Requests cannot exceed Limits.
                                   More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
@@ -5403,13 +5458,13 @@ spec:
                                   type: string
                                 status:
                                   description: |-
-                                    Status is the status of the condition.
+                                    status is the status of the condition.
                                     Can be True, False, Unknown.
                                     More info: https://kubernetes.io/docs/reference/kubernetes-api/config-and-storage-resources/persistent-volume-claim-v1/#:~:text=state%20of%20pvc-,conditions.status,-(string)%2C%20required
                                   type: string
                                 type:
                                   description: |-
-                                    Type is the type of the condition.
+                                    type is the type of the condition.
                                     More info: https://kubernetes.io/docs/reference/kubernetes-api/config-and-storage-resources/persistent-volume-claim-v1/#:~:text=set%20to%20%27ResizeStarted%27.-,PersistentVolumeClaimCondition,-contains%20details%20about
                                   type: string
                               required:
@@ -5429,15 +5484,19 @@ spec:
                             description: |-
                               healthStatus contains the latest controller-reported health information
                               for the volume bound to this claim.
+                              This is an alpha field and requires enabling the CSIVolumeHealth feature gate.
                             properties:
                               healthConditions:
                                 description: |-
-                                  conditions is the set of adverse conditions reported by
-                                  the CSI controller plugin. An empty list means no adverse condition.
-                                  At most 16 conditions may be reported.
+                                  healthConditions is the set of health conditions reported by
+                                  a CSI plugin. At most 16 conditions may be reported.
+                                  An empty list means the CSI driver either does not support volume health
+                                  or has not reported it yet. If the driver supports volume health and the
+                                  volume is healthy, a Healthy condition is reported.
                                 items:
-                                  description: VolumeHealthCondition represents an
-                                    adverse health condition reported for a volume.
+                                  description: |-
+                                    VolumeHealthCondition represents a health condition reported for a volume.
+                                    Both pod and PVC reuse this type to report volume health in their status fields.
                                   properties:
                                     message:
                                       description: |-
@@ -5453,14 +5512,27 @@ spec:
                                     status:
                                       description: |-
                                         status is the machine-parseable health category.
-                                        Possible values:
+                                        Possible values are:
+                                        - "Unknown": the driver reported an unknown health status, or a status Kubernetes does not recognize. The volume must not be considered healthy.
                                         - "Inaccessible": the volume cannot be accessed.
                                         - "DataLoss": data loss has been detected on the volume.
                                         - "Degraded": the volume is functioning with reduced capability.
+                                        - "Healthy": the volume is healthy.
+
+                                        This field allows additional enum values to be added to VolumeHealthStatusType via CSI spec change.
+                                        A future version of a CSI driver may emit health conditions that Kubernetes components are not aware of.
+
+                                        A writer which does not know how to handle incoming new VolumeHealthStatusType may classify the status
+                                        as unknown.
+
+                                        A reader which does not know how to handle new VolumeHealthStatusType MUST only use it for health reporting
+                                        purposes.
                                       enum:
                                       - DataLoss
                                       - Degraded
+                                      - Healthy
                                       - Inaccessible
+                                      - Unknown
                                       type: string
                                   required:
                                   - reason
@@ -5472,8 +5544,9 @@ spec:
                                 - reason
                                 x-kubernetes-list-type: map
                               lastTransitionTime:
-                                description: lastTransitionTime is when the current
-                                  set of conditions first appeared.
+                                description: |-
+                                  lastTransitionTime is when the current set of (status, reason) pairs first appeared.
+                                  lastTransitionTime remains unchanged when only message associated with healthConditions change.
                                 format: date-time
                                 type: string
                             type: object
@@ -5501,8 +5574,6 @@ spec:
                                   name of the VolumeAttributesClass the PVC currently
                                   being reconciled
                                 type: string
-                            required:
-                            - status
                             type: object
                           phase:
                             description: phase represents the current phase of PersistentVolumeClaim.
@@ -5624,7 +5695,7 @@ spec:
                       properties:
                         labelSelector:
                           description: |-
-                            LabelSelector is used to find matching pods.
+                            labelSelector is used to find matching pods.
                             Pods that match this label selector are counted to determine the number of pods
                             in their corresponding topology domain.
                           properties:
@@ -5673,7 +5744,7 @@ spec:
                           x-kubernetes-map-type: atomic
                         matchLabelKeys:
                           description: |-
-                            MatchLabelKeys is a set of pod label keys to select the pods over which
+                            matchLabelKeys is a set of pod label keys to select the pods over which
                             spreading will be calculated. The keys are used to lookup values from the
                             incoming pod labels, those key-value labels are ANDed with labelSelector
                             to select the group of existing pods over which spreading will be calculated
@@ -5689,7 +5760,7 @@ spec:
                           x-kubernetes-list-type: atomic
                         maxSkew:
                           description: |-
-                            MaxSkew describes the degree to which pods may be unevenly distributed.
+                            maxSkew describes the degree to which pods may be unevenly distributed.
                             When `whenUnsatisfiable=DoNotSchedule`, it is the maximum permitted difference
                             between the number of matching pods in the target topology and the global minimum.
                             The global minimum is the minimum number of matching pods in an eligible domain
@@ -5710,7 +5781,7 @@ spec:
                           type: integer
                         minDomains:
                           description: |-
-                            MinDomains indicates a minimum number of eligible domains.
+                            minDomains indicates a minimum number of eligible domains.
                             When the number of eligible domains with matching topology keys is less than minDomains,
                             Pod Topology Spread treats "global minimum" as 0, and then the calculation of Skew is performed.
                             And when the number of eligible domains with matching topology keys equals or greater than minDomains,
@@ -5733,7 +5804,7 @@ spec:
                           type: integer
                         nodeAffinityPolicy:
                           description: |-
-                            NodeAffinityPolicy indicates how we will treat Pod's nodeAffinity/nodeSelector
+                            nodeAffinityPolicy indicates how we will treat Pod's nodeAffinity/nodeSelector
                             when calculating pod topology spread skew. Options are:
                             - Honor: only nodes matching nodeAffinity/nodeSelector are included in the calculations.
                             - Ignore: nodeAffinity/nodeSelector are ignored. All nodes are included in the calculations.
@@ -5742,7 +5813,7 @@ spec:
                           type: string
                         nodeTaintsPolicy:
                           description: |-
-                            NodeTaintsPolicy indicates how we will treat node taints when calculating
+                            nodeTaintsPolicy indicates how we will treat node taints when calculating
                             pod topology spread skew. Options are:
                             - Honor: nodes without taints, along with tainted nodes for which the incoming pod
                             has a toleration, are included.
@@ -5752,7 +5823,7 @@ spec:
                           type: string
                         topologyKey:
                           description: |-
-                            TopologyKey is the key of node labels. Nodes that have a label with this key
+                            topologyKey is the key of node labels. Nodes that have a label with this key
                             and identical values are considered to be in the same topology.
                             We consider each <key, value> as a "bucket", and try to put balanced number
                             of pods into each bucket.
@@ -5765,7 +5836,7 @@ spec:
                           type: string
                         whenUnsatisfiable:
                           description: |-
-                            WhenUnsatisfiable indicates how to deal with a pod if it doesn't satisfy
+                            whenUnsatisfiable indicates how to deal with a pod if it doesn't satisfy
                             the spread constraint.
                             - DoNotSchedule (default) tells the scheduler not to schedule it.
                             - ScheduleAnyway tells the scheduler to schedule the pod in any location,
@@ -5936,17 +6007,17 @@ spec:
                       properties:
                         effect:
                           description: |-
-                            Effect indicates the taint effect to match. Empty means match all taint effects.
+                            effect indicates the taint effect to match. Empty means match all taint effects.
                             When specified, allowed values are NoSchedule, PreferNoSchedule and NoExecute.
                           type: string
                         key:
                           description: |-
-                            Key is the taint key that the toleration applies to. Empty means match all taint keys.
+                            key is the taint key that the toleration applies to. Empty means match all taint keys.
                             If the key is empty, operator must be Exists; this combination means to match all values and all keys.
                           type: string
                         operator:
                           description: |-
-                            Operator represents a key's relationship to the value.
+                            operator represents a key's relationship to the value.
                             Valid operators are Exists, Equal, Lt, and Gt. Defaults to Equal.
                             Exists is equivalent to wildcard for value, so that a pod can
                             tolerate all taints of a particular category.
@@ -5954,7 +6025,7 @@ spec:
                           type: string
                         tolerationSeconds:
                           description: |-
-                            TolerationSeconds represents the period of time the toleration (which must be
+                            tolerationSeconds represents the period of time the toleration (which must be
                             of effect NoExecute, otherwise this field is ignored) tolerates the taint. By default,
                             it is not set, which means tolerate the taint forever (do not evict). Zero and
                             negative values will be treated as 0 (evict immediately) by the system.
@@ -5962,7 +6033,7 @@ spec:
                           type: integer
                         value:
                           description: |-
-                            Value is the taint value the toleration matches to.
+                            value is the taint value the toleration matches to.
                             If the operator is Exists, the value should be empty, otherwise just a regular string.
                           type: string
                       type: object
@@ -5990,7 +6061,7 @@ spec:
                       properties:
                         labelSelector:
                           description: |-
-                            LabelSelector is used to find matching pods.
+                            labelSelector is used to find matching pods.
                             Pods that match this label selector are counted to determine the number of pods
                             in their corresponding topology domain.
                           properties:
@@ -6039,7 +6110,7 @@ spec:
                           x-kubernetes-map-type: atomic
                         matchLabelKeys:
                           description: |-
-                            MatchLabelKeys is a set of pod label keys to select the pods over which
+                            matchLabelKeys is a set of pod label keys to select the pods over which
                             spreading will be calculated. The keys are used to lookup values from the
                             incoming pod labels, those key-value labels are ANDed with labelSelector
                             to select the group of existing pods over which spreading will be calculated
@@ -6055,7 +6126,7 @@ spec:
                           x-kubernetes-list-type: atomic
                         maxSkew:
                           description: |-
-                            MaxSkew describes the degree to which pods may be unevenly distributed.
+                            maxSkew describes the degree to which pods may be unevenly distributed.
                             When `whenUnsatisfiable=DoNotSchedule`, it is the maximum permitted difference
                             between the number of matching pods in the target topology and the global minimum.
                             The global minimum is the minimum number of matching pods in an eligible domain
@@ -6076,7 +6147,7 @@ spec:
                           type: integer
                         minDomains:
                           description: |-
-                            MinDomains indicates a minimum number of eligible domains.
+                            minDomains indicates a minimum number of eligible domains.
                             When the number of eligible domains with matching topology keys is less than minDomains,
                             Pod Topology Spread treats "global minimum" as 0, and then the calculation of Skew is performed.
                             And when the number of eligible domains with matching topology keys equals or greater than minDomains,
@@ -6099,7 +6170,7 @@ spec:
                           type: integer
                         nodeAffinityPolicy:
                           description: |-
-                            NodeAffinityPolicy indicates how we will treat Pod's nodeAffinity/nodeSelector
+                            nodeAffinityPolicy indicates how we will treat Pod's nodeAffinity/nodeSelector
                             when calculating pod topology spread skew. Options are:
                             - Honor: only nodes matching nodeAffinity/nodeSelector are included in the calculations.
                             - Ignore: nodeAffinity/nodeSelector are ignored. All nodes are included in the calculations.
@@ -6108,7 +6179,7 @@ spec:
                           type: string
                         nodeTaintsPolicy:
                           description: |-
-                            NodeTaintsPolicy indicates how we will treat node taints when calculating
+                            nodeTaintsPolicy indicates how we will treat node taints when calculating
                             pod topology spread skew. Options are:
                             - Honor: nodes without taints, along with tainted nodes for which the incoming pod
                             has a toleration, are included.
@@ -6118,7 +6189,7 @@ spec:
                           type: string
                         topologyKey:
                           description: |-
-                            TopologyKey is the key of node labels. Nodes that have a label with this key
+                            topologyKey is the key of node labels. Nodes that have a label with this key
                             and identical values are considered to be in the same topology.
                             We consider each <key, value> as a "bucket", and try to put balanced number
                             of pods into each bucket.
@@ -6131,7 +6202,7 @@ spec:
                           type: string
                         whenUnsatisfiable:
                           description: |-
-                            WhenUnsatisfiable indicates how to deal with a pod if it doesn't satisfy
+                            whenUnsatisfiable indicates how to deal with a pod if it doesn't satisfy
                             the spread constraint.
                             - DoNotSchedule (default) tells the scheduler not to schedule it.
                             - ScheduleAnyway tells the scheduler to schedule the pod in any location,
@@ -6286,17 +6357,17 @@ spec:
                       properties:
                         effect:
                           description: |-
-                            Effect indicates the taint effect to match. Empty means match all taint effects.
+                            effect indicates the taint effect to match. Empty means match all taint effects.
                             When specified, allowed values are NoSchedule, PreferNoSchedule and NoExecute.
                           type: string
                         key:
                           description: |-
-                            Key is the taint key that the toleration applies to. Empty means match all taint keys.
+                            key is the taint key that the toleration applies to. Empty means match all taint keys.
                             If the key is empty, operator must be Exists; this combination means to match all values and all keys.
                           type: string
                         operator:
                           description: |-
-                            Operator represents a key's relationship to the value.
+                            operator represents a key's relationship to the value.
                             Valid operators are Exists, Equal, Lt, and Gt. Defaults to Equal.
                             Exists is equivalent to wildcard for value, so that a pod can
                             tolerate all taints of a particular category.
@@ -6304,7 +6375,7 @@ spec:
                           type: string
                         tolerationSeconds:
                           description: |-
-                            TolerationSeconds represents the period of time the toleration (which must be
+                            tolerationSeconds represents the period of time the toleration (which must be
                             of effect NoExecute, otherwise this field is ignored) tolerates the taint. By default,
                             it is not set, which means tolerate the taint forever (do not evict). Zero and
                             negative values will be treated as 0 (evict immediately) by the system.
@@ -6312,7 +6383,7 @@ spec:
                           type: integer
                         value:
                           description: |-
-                            Value is the taint value the toleration matches to.
+                            value is the taint value the toleration matches to.
                             If the operator is Exists, the value should be empty, otherwise just a regular string.
                           type: string
                       type: object
@@ -6340,7 +6411,7 @@ spec:
                       properties:
                         labelSelector:
                           description: |-
-                            LabelSelector is used to find matching pods.
+                            labelSelector is used to find matching pods.
                             Pods that match this label selector are counted to determine the number of pods
                             in their corresponding topology domain.
                           properties:
@@ -6389,7 +6460,7 @@ spec:
                           x-kubernetes-map-type: atomic
                         matchLabelKeys:
                           description: |-
-                            MatchLabelKeys is a set of pod label keys to select the pods over which
+                            matchLabelKeys is a set of pod label keys to select the pods over which
                             spreading will be calculated. The keys are used to lookup values from the
                             incoming pod labels, those key-value labels are ANDed with labelSelector
                             to select the group of existing pods over which spreading will be calculated
@@ -6405,7 +6476,7 @@ spec:
                           x-kubernetes-list-type: atomic
                         maxSkew:
                           description: |-
-                            MaxSkew describes the degree to which pods may be unevenly distributed.
+                            maxSkew describes the degree to which pods may be unevenly distributed.
                             When `whenUnsatisfiable=DoNotSchedule`, it is the maximum permitted difference
                             between the number of matching pods in the target topology and the global minimum.
                             The global minimum is the minimum number of matching pods in an eligible domain
@@ -6426,7 +6497,7 @@ spec:
                           type: integer
                         minDomains:
                           description: |-
-                            MinDomains indicates a minimum number of eligible domains.
+                            minDomains indicates a minimum number of eligible domains.
                             When the number of eligible domains with matching topology keys is less than minDomains,
                             Pod Topology Spread treats "global minimum" as 0, and then the calculation of Skew is performed.
                             And when the number of eligible domains with matching topology keys equals or greater than minDomains,
@@ -6449,7 +6520,7 @@ spec:
                           type: integer
                         nodeAffinityPolicy:
                           description: |-
-                            NodeAffinityPolicy indicates how we will treat Pod's nodeAffinity/nodeSelector
+                            nodeAffinityPolicy indicates how we will treat Pod's nodeAffinity/nodeSelector
                             when calculating pod topology spread skew. Options are:
                             - Honor: only nodes matching nodeAffinity/nodeSelector are included in the calculations.
                             - Ignore: nodeAffinity/nodeSelector are ignored. All nodes are included in the calculations.
@@ -6458,7 +6529,7 @@ spec:
                           type: string
                         nodeTaintsPolicy:
                           description: |-
-                            NodeTaintsPolicy indicates how we will treat node taints when calculating
+                            nodeTaintsPolicy indicates how we will treat node taints when calculating
                             pod topology spread skew. Options are:
                             - Honor: nodes without taints, along with tainted nodes for which the incoming pod
                             has a toleration, are included.
@@ -6468,7 +6539,7 @@ spec:
                           type: string
                         topologyKey:
                           description: |-
-                            TopologyKey is the key of node labels. Nodes that have a label with this key
+                            topologyKey is the key of node labels. Nodes that have a label with this key
                             and identical values are considered to be in the same topology.
                             We consider each <key, value> as a "bucket", and try to put balanced number
                             of pods into each bucket.
@@ -6481,7 +6552,7 @@ spec:
                           type: string
                         whenUnsatisfiable:
                           description: |-
-                            WhenUnsatisfiable indicates how to deal with a pod if it doesn't satisfy
+                            whenUnsatisfiable indicates how to deal with a pod if it doesn't satisfy
                             the spread constraint.
                             - DoNotSchedule (default) tells the scheduler not to schedule it.
                             - ScheduleAnyway tells the scheduler to schedule the pod in any location,
@@ -6691,17 +6762,17 @@ spec:
                       properties:
                         effect:
                           description: |-
-                            Effect indicates the taint effect to match. Empty means match all taint effects.
+                            effect indicates the taint effect to match. Empty means match all taint effects.
                             When specified, allowed values are NoSchedule, PreferNoSchedule and NoExecute.
                           type: string
                         key:
                           description: |-
-                            Key is the taint key that the toleration applies to. Empty means match all taint keys.
+                            key is the taint key that the toleration applies to. Empty means match all taint keys.
                             If the key is empty, operator must be Exists; this combination means to match all values and all keys.
                           type: string
                         operator:
                           description: |-
-                            Operator represents a key's relationship to the value.
+                            operator represents a key's relationship to the value.
                             Valid operators are Exists, Equal, Lt, and Gt. Defaults to Equal.
                             Exists is equivalent to wildcard for value, so that a pod can
                             tolerate all taints of a particular category.
@@ -6709,7 +6780,7 @@ spec:
                           type: string
                         tolerationSeconds:
                           description: |-
-                            TolerationSeconds represents the period of time the toleration (which must be
+                            tolerationSeconds represents the period of time the toleration (which must be
                             of effect NoExecute, otherwise this field is ignored) tolerates the taint. By default,
                             it is not set, which means tolerate the taint forever (do not evict). Zero and
                             negative values will be treated as 0 (evict immediately) by the system.
@@ -6717,7 +6788,7 @@ spec:
                           type: integer
                         value:
                           description: |-
-                            Value is the taint value the toleration matches to.
+                            value is the taint value the toleration matches to.
                             If the operator is Exists, the value should be empty, otherwise just a regular string.
                           type: string
                       type: object
@@ -6745,7 +6816,7 @@ spec:
                       properties:
                         labelSelector:
                           description: |-
-                            LabelSelector is used to find matching pods.
+                            labelSelector is used to find matching pods.
                             Pods that match this label selector are counted to determine the number of pods
                             in their corresponding topology domain.
                           properties:
@@ -6794,7 +6865,7 @@ spec:
                           x-kubernetes-map-type: atomic
                         matchLabelKeys:
                           description: |-
-                            MatchLabelKeys is a set of pod label keys to select the pods over which
+                            matchLabelKeys is a set of pod label keys to select the pods over which
                             spreading will be calculated. The keys are used to lookup values from the
                             incoming pod labels, those key-value labels are ANDed with labelSelector
                             to select the group of existing pods over which spreading will be calculated
@@ -6810,7 +6881,7 @@ spec:
                           x-kubernetes-list-type: atomic
                         maxSkew:
                           description: |-
-                            MaxSkew describes the degree to which pods may be unevenly distributed.
+                            maxSkew describes the degree to which pods may be unevenly distributed.
                             When `whenUnsatisfiable=DoNotSchedule`, it is the maximum permitted difference
                             between the number of matching pods in the target topology and the global minimum.
                             The global minimum is the minimum number of matching pods in an eligible domain
@@ -6831,7 +6902,7 @@ spec:
                           type: integer
                         minDomains:
                           description: |-
-                            MinDomains indicates a minimum number of eligible domains.
+                            minDomains indicates a minimum number of eligible domains.
                             When the number of eligible domains with matching topology keys is less than minDomains,
                             Pod Topology Spread treats "global minimum" as 0, and then the calculation of Skew is performed.
                             And when the number of eligible domains with matching topology keys equals or greater than minDomains,
@@ -6854,7 +6925,7 @@ spec:
                           type: integer
                         nodeAffinityPolicy:
                           description: |-
-                            NodeAffinityPolicy indicates how we will treat Pod's nodeAffinity/nodeSelector
+                            nodeAffinityPolicy indicates how we will treat Pod's nodeAffinity/nodeSelector
                             when calculating pod topology spread skew. Options are:
                             - Honor: only nodes matching nodeAffinity/nodeSelector are included in the calculations.
                             - Ignore: nodeAffinity/nodeSelector are ignored. All nodes are included in the calculations.
@@ -6863,7 +6934,7 @@ spec:
                           type: string
                         nodeTaintsPolicy:
                           description: |-
-                            NodeTaintsPolicy indicates how we will treat node taints when calculating
+                            nodeTaintsPolicy indicates how we will treat node taints when calculating
                             pod topology spread skew. Options are:
                             - Honor: nodes without taints, along with tainted nodes for which the incoming pod
                             has a toleration, are included.
@@ -6873,7 +6944,7 @@ spec:
                           type: string
                         topologyKey:
                           description: |-
-                            TopologyKey is the key of node labels. Nodes that have a label with this key
+                            topologyKey is the key of node labels. Nodes that have a label with this key
                             and identical values are considered to be in the same topology.
                             We consider each <key, value> as a "bucket", and try to put balanced number
                             of pods into each bucket.
@@ -6886,7 +6957,7 @@ spec:
                           type: string
                         whenUnsatisfiable:
                           description: |-
-                            WhenUnsatisfiable indicates how to deal with a pod if it doesn't satisfy
+                            whenUnsatisfiable indicates how to deal with a pod if it doesn't satisfy
                             the spread constraint.
                             - DoNotSchedule (default) tells the scheduler not to schedule it.
                             - ScheduleAnyway tells the scheduler to schedule the pod in any location,

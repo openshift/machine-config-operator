@@ -66,21 +66,9 @@ func (ctrl *Controller) syncFeatureHandler(key string) error {
 		return err
 	}
 
-	// Grab APIServer to populate TLS settings in the default kubelet config
-	apiServer, err := ctrl.apiserverLister.Get(ctrlcommon.APIServerInstanceName)
-	if err != nil && !errors.IsNotFound(err) {
-		return fmt.Errorf("could not get the TLSSecurityProfile from %v: %w", ctrlcommon.APIServerInstanceName, err)
-	}
-
-	// The FIPS state of the nodes being configured; see
-	// ctrlcommon.GetSecurityProfileGroups for why this is a target-side input.
-	fipsEnabled, err := ctrlcommon.IsFIPSEnabledForCluster(ctrl.mcLister)
+	clusterOpts, err := ctrl.renderOptions()
 	if err != nil {
 		return err
-	}
-	groupOpts := ctrlcommon.TLSGroupsOptions{
-		FIPSEnabled: fipsEnabled,
-		Enabled:     ctrl.tlsGroupPreferencesEnabled,
 	}
 
 	for _, pool := range mcpPools {
@@ -101,6 +89,10 @@ func (ctrl *Controller) syncFeatureHandler(key string) error {
 			return err
 		}
 		isNotFound := errors.IsNotFound(err)
+		opts, err := ctrl.poolRenderOptions(clusterOpts, pool, mc)
+		if err != nil {
+			return err
+		}
 		if isNotFound {
 			ignConfig := ctrlcommon.NewIgnConfig()
 			mc, err = ctrlcommon.MachineConfigFromIgnConfig(role, managedKey, ignConfig)
@@ -109,7 +101,7 @@ func (ctrl *Controller) syncFeatureHandler(key string) error {
 			}
 		}
 
-		rawCfgIgn, err := generateKubeConfigIgnFromFeatures(cc, ctrl.templatesDir, role, ctrl.fgHandler, nodeConfig, apiServer, groupOpts)
+		rawCfgIgn, err := generateKubeConfigIgnFromFeatures(cc, ctrl.templatesDir, role, ctrl.fgHandler, nodeConfig, opts)
 		if err != nil {
 			return err
 		}
@@ -117,6 +109,10 @@ func (ctrl *Controller) syncFeatureHandler(key string) error {
 			continue
 		}
 
+		if !isNotFound && mc.Annotations[ctrlcommon.GeneratedByControllerVersionAnnotationKey] == version.Hash &&
+			sameKubeletIgnition(mc.Spec.Config.Raw, rawCfgIgn) {
+			continue
+		}
 		mc.Spec.Config.Raw = rawCfgIgn
 		mc.ObjectMeta.Annotations = map[string]string{
 			ctrlcommon.GeneratedByControllerVersionAnnotationKey: version.Hash,
@@ -201,8 +197,8 @@ func generateFeatureMap(fgHandler ctrlcommon.FeatureGatesHandler, exclusions ...
 	return &rv
 }
 
-func generateKubeConfigIgnFromFeatures(cc *mcfgv1.ControllerConfig, templatesDir, role string, fgHandler ctrlcommon.FeatureGatesHandler, nodeConfig *osev1.Node, apiServer *osev1.APIServer, groupOpts ctrlcommon.TLSGroupsOptions) ([]byte, error) {
-	originalKubeConfig, err := generateOriginalKubeletConfigWithFeatureGates(cc, templatesDir, role, fgHandler, apiServer, groupOpts)
+func generateKubeConfigIgnFromFeatures(cc *mcfgv1.ControllerConfig, templatesDir, role string, fgHandler ctrlcommon.FeatureGatesHandler, nodeConfig *osev1.Node, opts RenderOptions) ([]byte, error) {
+	originalKubeConfig, err := generateOriginalKubeletConfigWithFeatureGates(cc, templatesDir, role, fgHandler, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -225,7 +221,7 @@ func generateKubeConfigIgnFromFeatures(cc *mcfgv1.ControllerConfig, templatesDir
 	return rawCfgIgn, nil
 }
 
-func RunFeatureGateBootstrap(templateDir string, fgHandler ctrlcommon.FeatureGatesHandler, nodeConfig *osev1.Node, controllerConfig *mcfgv1.ControllerConfig, mcpPools []*mcfgv1.MachineConfigPool, apiServer *osev1.APIServer, groupOpts ctrlcommon.TLSGroupsOptions) ([]*mcfgv1.MachineConfig, error) {
+func RunFeatureGateBootstrap(templateDir string, fgHandler ctrlcommon.FeatureGatesHandler, nodeConfig *osev1.Node, controllerConfig *mcfgv1.ControllerConfig, mcpPools []*mcfgv1.MachineConfigPool, opts RenderOptions) ([]*mcfgv1.MachineConfig, error) {
 	machineConfigs := []*mcfgv1.MachineConfig{}
 
 	for _, pool := range mcpPools {
@@ -233,7 +229,7 @@ func RunFeatureGateBootstrap(templateDir string, fgHandler ctrlcommon.FeatureGat
 		if nodeConfig == nil {
 			nodeConfig = createNewDefaultNodeconfig()
 		}
-		rawCfgIgn, err := generateKubeConfigIgnFromFeatures(controllerConfig, templateDir, role, fgHandler, nodeConfig, apiServer, groupOpts)
+		rawCfgIgn, err := generateKubeConfigIgnFromFeatures(controllerConfig, templateDir, role, fgHandler, nodeConfig, opts)
 		if err != nil {
 			return nil, err
 		}

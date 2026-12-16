@@ -50,8 +50,9 @@ const (
 type fixture struct {
 	t *testing.T
 
-	client    *fake.Clientset
-	oseclient *oseconfigfake.Clientset
+	client          *fake.Clientset
+	oseclient       *oseconfigfake.Clientset
+	configInformers oseinformersv1.SharedInformerFactory
 
 	ccLister  []*mcfgv1.ControllerConfig
 	mcpLister []*mcfgv1.MachineConfigPool
@@ -219,6 +220,7 @@ func (f *fixture) newController(fgHandler ctrlcommon.FeatureGatesHandler) *Contr
 
 	i := informers.NewSharedInformerFactory(f.client, 0)
 	featinformer := oseinformersv1.NewSharedInformerFactory(f.oseclient, 0)
+	f.configInformers = featinformer
 
 	if fgHandler == nil {
 		fgHandler = ctrlcommon.NewFeatureGatesHardcodedHandler(nil, nil)
@@ -229,9 +231,7 @@ func (f *fixture) newController(fgHandler ctrlcommon.FeatureGatesHandler) *Contr
 		i.Machineconfiguration().V1().MachineConfigs(),
 		i.Machineconfiguration().V1().ControllerConfigs(),
 		i.Machineconfiguration().V1().KubeletConfigs(),
-		featinformer.Config().V1().FeatureGates(),
-		featinformer.Config().V1().Nodes(),
-		featinformer.Config().V1().APIServers(),
+		featinformer,
 		k8sfake.NewSimpleClientset(),
 		f.client,
 		f.oseclient,
