@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega/format"
 	"github.com/openshift-eng/openshift-tests-extension/pkg/cmd"
 	et "github.com/openshift-eng/openshift-tests-extension/pkg/extension/extensiontests"
 	v "github.com/openshift-eng/openshift-tests-extension/pkg/version"
@@ -278,6 +279,12 @@ func main() {
 		return !strings.Contains(spec.Name, "[Suite:openshift/machine-config-operator/integration]")
 	})
 	clusterDependentSpecs.AddBeforeAll(func() {
+		// Register a gomega custom formatter that sanitizes URL credentials
+		// (e.g. proxy usernames and passwords) and PEM blocks (certificates,
+		// private keys) in all gomega failure messages, so that they are never
+		// leaked into the test logs.
+		format.RegisterCustomFormatter(exutil.SanitizeGomegaValue)
+
 		if err := exutil.InitTest(false); err != nil {
 			panic(err)
 		}
