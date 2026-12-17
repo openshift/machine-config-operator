@@ -21,6 +21,7 @@ import (
 	g "github.com/openshift-eng/openshift-tests-extension/pkg/ginkgo"
 	_ "github.com/openshift/machine-config-operator/test/extended"
 	_ "github.com/openshift/machine-config-operator/test/extended-priv"
+	_ "github.com/openshift/machine-config-operator/test/integration"
 )
 
 // Known issue labels. There are two kinds, both declaring that the test is
@@ -231,6 +232,16 @@ func main() {
 		Description:      "Tests tracking known issues: those labeled known-issue: are skipped until their bug is fixed, those labeled known-issue-no-skip: still run",
 	})
 
+	ext.AddSuite(e.Suite{
+		Name: "openshift/machine-config-operator/integration",
+		Qualifiers: []string{
+			`name.contains("[Suite:openshift/machine-config-operator/integration]")`,
+		},
+		ClusterStability: e.ClusterStabilityStable,
+		TestTimeout:      &defaultTimeout,
+		Description:      "IT testing suite of the MCO operator",
+	})
+
 	// Register the BeforeEach node that skips known issue tests. This must run
 	// before the Ginkgo tree is built below.
 	skipKnownIssueTests()
@@ -260,7 +271,13 @@ func main() {
 	}
 
 	exutil.InitStandardFlags()
-	specs.AddBeforeAll(func() {
+
+	// Integration tests provision their own cluster, so only the other specs
+	// need the cluster-dependent initialization.
+	clusterDependentSpecs := specs.Select(func(spec *et.ExtensionTestSpec) bool {
+		return !strings.Contains(spec.Name, "[Suite:openshift/machine-config-operator/integration]")
+	})
+	clusterDependentSpecs.AddBeforeAll(func() {
 		if err := exutil.InitTest(false); err != nil {
 			panic(err)
 		}
