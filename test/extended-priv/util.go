@@ -555,12 +555,13 @@ func IsCompactOrSNOCluster(oc *exutil.CLI) bool {
 // Returns (false, nil) only when the ARO resource is genuinely absent.
 func IsAROCluster(oc *exutil.CLI) (bool, error) {
 	r := NewResource(oc.AsAdmin(), "clusters.aro.openshift.io", "cluster")
-	_, err := r.Get("{.}")
+	output, err := r.Get("{.}")
 	if err != nil {
-		// treat "not found"/"resource type doesn't exist" as non-ARO;
+		// The CLI error only exposes the exit status; its diagnostic is in output.
+		// Treat "not found"/"resource type doesn't exist" as non-ARO;
 		// propagate all other errors
-		if strings.Contains(err.Error(), "not found") ||
-			strings.Contains(err.Error(), "the server doesn't have a resource type") {
+		if strings.Contains(output, "not found") ||
+			strings.Contains(output, "the server doesn't have a resource type") {
 			return false, nil
 		}
 		return false, err
