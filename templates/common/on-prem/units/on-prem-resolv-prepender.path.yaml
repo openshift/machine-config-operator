@@ -6,6 +6,10 @@ contents: |
   [Path]
   PathModified=/var/run/NetworkManager/resolv.conf
   PathModified=/run/resolv-prepender/env
+  # Run again once nodeip-configuration has chosen the node IP and when br-ex comes
+  # up: with global DNS, nameservers can be present before either happens.
+  PathModified=/run/nodeip-configuration/primary-ip
+  PathModified=/run/nodeip-configuration/br-ex-up
   Unit=on-prem-resolv-prepender.service
   [Install]
   WantedBy=multi-user.target
