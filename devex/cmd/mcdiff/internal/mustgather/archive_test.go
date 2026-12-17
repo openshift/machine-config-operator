@@ -172,6 +172,89 @@ func TestMustGatherRejectsPathTraversal(t *testing.T) {
 	assert.Contains(t, err.Error(), "escapes must-gather root")
 }
 
+func TestMustGatherRejectsParentSymlinkEscape(t *testing.T) {
+	t.Parallel()
+
+	parent := t.TempDir()
+	root := filepath.Join(parent, "gather")
+	outside := filepath.Join(parent, "outside", "ssh")
+	require.NoError(t, os.MkdirAll(outside, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(outside, "sshd_config"), []byte("SECRET-PARENT\n"), 0o600))
+	writePoolFixture(t, root, "expected\n", map[string]string{"worker-0": "on-node\n"})
+
+	hostEtc := filepath.Join(root, "nodes", "worker-0", "host", "etc")
+	require.NoError(t, os.RemoveAll(hostEtc))
+	require.NoError(t, os.Symlink(filepath.Dir(outside), hostEtc))
+
+	mcDir := filepath.Join(root, "cluster-scoped-resources", "machineconfiguration.openshift.io", "machineconfigs")
+	require.NoError(t, os.Symlink(filepath.Join(parent, "outside", "ssh", "sshd_config"), filepath.Join(mcDir, "linked.yaml")))
+
+	mg, err := Open(root)
+	require.NoError(t, err)
+
+	content, _, err := mg.NodeReader().ReadFile(context.Background(), "worker-0", sshdPath)
+	require.Error(t, err)
+	assert.NotContains(t, string(content), "SECRET-PARENT")
+	assert.Contains(t, err.Error(), "escapes must-gather root")
+
+	_, err = mg.Getter().GetMachineConfig(context.Background(), "linked")
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "SECRET-PARENT")
+	assert.NotErrorIs(t, err, cluster.ErrRenderedNotFound)
+}
+
+func TestMustGatherFollowsSymlinkInsideArchive(t *testing.T) {
+	t.Parallel()
+
+	root := writePoolFixture(t, t.TempDir(), "expected\n", nil)
+	mcDir := filepath.Join(root, "cluster-scoped-resources", "machineconfiguration.openshift.io", "machineconfigs")
+	require.NoError(t, os.Symlink("00-worker.yaml", filepath.Join(mcDir, "alias.yaml")))
+
+	mg, err := Open(root)
+	require.NoError(t, err)
+	got, err := mg.Getter().GetMachineConfig(context.Background(), "alias")
+	require.NoError(t, err)
+	assert.Equal(t, "00-worker", got.Name)
+}
+
+func TestOpenPropagatesDirectoryInspectError(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+
+	root := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(root, "cluster-scoped-resources"), 0o755))
+	require.NoError(t, os.Chmod(root, 0o644))
+	t.Cleanup(func() { _ = os.Chmod(root, 0o755) })
+
+	_, err := Open(root)
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "does not look like a must-gather")
+	assert.ErrorIs(t, err, os.ErrPermission)
+}
+
+func TestListMachineConfigPoolsRejectsEscapingSymlink(t *testing.T) {
+	t.Parallel()
+
+	parent := t.TempDir()
+	root := filepath.Join(parent, "gather")
+	secret := filepath.Join(parent, "secret.yaml")
+	require.NoError(t, os.WriteFile(secret, []byte("kind: Secret\napiVersion: v1\ndata: SECRET-LIST\n"), 0o600))
+	writePoolFixture(t, root, "expected\n", nil)
+
+	poolDir := filepath.Join(root, "cluster-scoped-resources", "machineconfiguration.openshift.io", "machineconfigpools")
+	require.NoError(t, os.Remove(filepath.Join(poolDir, "worker.yaml")))
+	require.NoError(t, os.Symlink(secret, filepath.Join(poolDir, "worker.yaml")))
+
+	mg, err := Open(root)
+	require.NoError(t, err)
+	_, err = mg.Getter().ListMachineConfigPools(context.Background())
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "SECRET-LIST")
+	assert.Contains(t, err.Error(), "escapes must-gather root")
+}
+
 func TestNodeReaderHostSnapshot(t *testing.T) {
 	t.Parallel()
 

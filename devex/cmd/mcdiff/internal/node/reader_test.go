@@ -110,6 +110,35 @@ func TestReadFileMCDNotRunning(t *testing.T) {
 	assert.Contains(t, err.Error(), "not running")
 }
 
+func TestReadFileNameDoesNotImpersonateFailure(t *testing.T) {
+	t.Parallel()
+
+	r := newTestReader(t, &scriptedExec{
+		statErr:    errors.New("exit status 1"),
+		statErrOut: []byte("stat: cannot statx '/rootfs/etc/no such file.conf': Input/output error\n"),
+	}, testNode("worker-0"), testMCDPod("worker-0", corev1.PodRunning))
+
+	_, _, err := r.ReadFile(context.Background(), "worker-0", "/etc/no such file.conf")
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, ErrFileNotFound)
+	assert.NotErrorIs(t, err, ErrPermissionDenied)
+	assert.Contains(t, err.Error(), "failed to read")
+}
+
+func TestReadFileMissingNameContainingPermissionDenied(t *testing.T) {
+	t.Parallel()
+
+	r := newTestReader(t, &scriptedExec{
+		statErr:    errors.New("stat: cannot statx '/rootfs/etc/permission denied.conf': No such file or directory"),
+		statErrOut: []byte("stat: cannot statx '/rootfs/etc/permission denied.conf': No such file or directory\n"),
+	}, testNode("worker-0"), testMCDPod("worker-0", corev1.PodRunning))
+
+	_, _, err := r.ReadFile(context.Background(), "worker-0", "/etc/permission denied.conf")
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrFileNotFound)
+	assert.NotErrorIs(t, err, ErrPermissionDenied)
+}
+
 func TestReadFileTimeout(t *testing.T) {
 	t.Parallel()
 

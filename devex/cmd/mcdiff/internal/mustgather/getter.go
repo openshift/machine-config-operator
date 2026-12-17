@@ -27,15 +27,15 @@ func (g *ClusterGetter) GetMachineConfigPool(ctx context.Context, name string) (
 	if g == nil || g.mg == nil {
 		return nil, fmt.Errorf("must-gather getter is not configured")
 	}
-	p, err := g.mg.findClusterObject("machineconfiguration.openshift.io", "machineconfigpools", name)
+	data, p, err := g.mg.findClusterObject("machineconfiguration.openshift.io", "machineconfigpools", name)
 	if err != nil {
-		if errors.Is(err, errInvalidObjectName) {
+		if !errors.Is(err, errObjectNotFound) {
 			return nil, fmt.Errorf("failed to get MachineConfigPool %q: %w", name, err)
 		}
 		return nil, fmt.Errorf("failed to get MachineConfigPool %q: %w: %w", name, cluster.ErrPoolNotFound, err)
 	}
 	var pool mcfgv1.MachineConfigPool
-	if err := decodeFile(p, &pool); err != nil {
+	if err := decodeBytes(data, &pool); err != nil {
 		return nil, fmt.Errorf("failed to decode MachineConfigPool %q from %s: %w", name, p, err)
 	}
 	if pool.Name == "" {
@@ -50,16 +50,16 @@ func (g *ClusterGetter) GetMachineConfig(ctx context.Context, name string) (*mcf
 	if g == nil || g.mg == nil {
 		return nil, fmt.Errorf("must-gather getter is not configured")
 	}
-	p, err := g.mg.findClusterObject("machineconfiguration.openshift.io", "machineconfigs", name)
+	data, p, err := g.mg.findClusterObject("machineconfiguration.openshift.io", "machineconfigs", name)
 	if err != nil {
-		if errors.Is(err, errInvalidObjectName) {
+		if !errors.Is(err, errObjectNotFound) {
 			return nil, fmt.Errorf("failed to get MachineConfig %q from must-gather: %w", name, err)
 		}
 		return nil, fmt.Errorf("failed to get MachineConfig %q from must-gather: %w: %w: %w",
 			name, cluster.ErrRenderedNotFound, apierrors.NewNotFound(mcfgv1.Resource("machineconfigs"), name), err)
 	}
 	var mc mcfgv1.MachineConfig
-	if err := decodeFile(p, &mc); err != nil {
+	if err := decodeBytes(data, &mc); err != nil {
 		return nil, fmt.Errorf("failed to decode MachineConfig %q from %s: %w", name, p, err)
 	}
 	if mc.Name == "" {
@@ -74,55 +74,65 @@ func (g *ClusterGetter) ListMachineConfigPools(ctx context.Context) ([]*mcfgv1.M
 	if g == nil || g.mg == nil {
 		return nil, fmt.Errorf("must-gather getter is not configured")
 	}
-	paths, err := g.mg.listClusterObjects("machineconfiguration.openshift.io", "machineconfigpools")
+	files, err := g.mg.listClusterObjects("machineconfiguration.openshift.io", "machineconfigpools")
 	if err != nil {
 		return nil, fmt.Errorf("failed to list MachineConfigPools from must-gather: %w", err)
 	}
-	out := make([]*mcfgv1.MachineConfigPool, 0, len(paths))
-	for _, p := range paths {
+	out := make([]*mcfgv1.MachineConfigPool, 0, len(files))
+	for _, f := range files {
 		var pool mcfgv1.MachineConfigPool
-		if err := decodeFile(p, &pool); err != nil {
-			return nil, fmt.Errorf("failed to decode MachineConfigPool from %s: %w", p, err)
+		if err := decodeBytes(f.data, &pool); err != nil {
+			return nil, fmt.Errorf("failed to decode MachineConfigPool %s: %w", f.name, err)
 		}
 		if pool.Name == "" {
-			pool.Name = strings.TrimSuffix(filepath.Base(p), filepath.Ext(p))
+			pool.Name = f.name
 		}
 		out = append(out, &pool)
 	}
 	return out, nil
 }
 
-func (m *MustGather) findClusterObject(group, resource, name string) (string, error) {
+type clusterFile struct {
+	name string
+	data []byte
+}
+
+func (m *MustGather) findClusterObject(group, resource, name string) ([]byte, string, error) {
 	if err := validateObjectName(name); err != nil {
-		return "", err
+		return nil, "", err
+	}
+	dirs, err := m.scopedDirs()
+	if err != nil {
+		return nil, "", err
 	}
 	var tried []string
-	for _, scoped := range m.scopedDirs() {
+	for _, scoped := range dirs {
 		base := filepath.Join(scoped, group, resource)
 		for _, ext := range []string{".yaml", ".yml", ".json"} {
 			candidate := filepath.Join(base, name+ext)
-			if err := withinRoot(m.Root, candidate); err != nil {
-				return "", err
-			}
 			tried = append(tried, candidate)
-			found, ok, err := m.readableFile(candidate)
+			data, _, ok, err := m.readRegular(candidate)
 			if err != nil {
-				return "", err
+				return nil, "", err
 			}
 			if ok {
-				return found, nil
+				return data, candidate, nil
 			}
 		}
 	}
-	return "", fmt.Errorf("not found (looked in %v)", tried)
+	return nil, "", fmt.Errorf("%w (looked in %v)", errObjectNotFound, tried)
 }
 
-func (m *MustGather) listClusterObjects(group, resource string) ([]string, error) {
+func (m *MustGather) listClusterObjects(group, resource string) ([]clusterFile, error) {
+	dirs, err := m.scopedDirs()
+	if err != nil {
+		return nil, err
+	}
 	seen := map[string]struct{}{}
-	var paths []string
-	for _, scoped := range m.scopedDirs() {
+	var files []clusterFile
+	for _, scoped := range dirs {
 		dir := filepath.Join(scoped, group, resource)
-		entries, err := os.ReadDir(dir)
+		entries, err := m.readDir(dir)
 		if err != nil {
 			if os.IsNotExist(err) {
 				continue
@@ -141,17 +151,21 @@ func (m *MustGather) listClusterObjects(group, resource string) ([]string, error
 			if _, ok := seen[name]; ok {
 				continue
 			}
+			candidate := filepath.Join(dir, e.Name())
+			data, _, ok, err := m.readRegular(candidate)
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
+				continue
+			}
 			seen[name] = struct{}{}
-			paths = append(paths, filepath.Join(dir, e.Name()))
+			files = append(files, clusterFile{name: name, data: data})
 		}
 	}
-	return paths, nil
+	return files, nil
 }
 
-func decodeFile(path string, into any) error {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
+func decodeBytes(data []byte, into any) error {
 	return yaml.Unmarshal(data, into)
 }

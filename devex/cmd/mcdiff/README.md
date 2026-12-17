@@ -126,7 +126,9 @@ Standard `oc adm must-gather` archives include:
 - Node objects under `cluster-scoped-resources/core/nodes/`
 - On degraded nodes, MCO’s `machine_config_ondisk/<node>/currentconfig`
 
-They do **not** snapshot the entire host `/etc` tree. `--node` with `--must-gather` (and `mcdiff node --must-gather`) only diffs a host file when the archive contains a snapshot (`nodes/<node>/host/...`, `host_files/<node>/...`, `machine_config_ondisk/<node>/files/...`). `currentconfig` is the last applied MachineConfig, not the host file, and is not used as on-disk content. Files without a snapshot are reported as missing. Extract the archive to a directory first; do not pass a tarball.
+They do **not** snapshot the entire host `/etc` tree. `--node` with `--must-gather` (and `mcdiff node --must-gather`) only diffs a host file when the archive contains a snapshot (`nodes/<node>/host/...`, `host_files/<node>/...`, `machine_config_ondisk/<node>/files/...`).
+
+`currentconfig` is the last applied MachineConfig, not the host file, and is not used as on-disk content. Files without a snapshot are reported as missing. Extract the archive to a directory first; do not pass a tarball.
 
 ## Shell completion
 

@@ -189,6 +189,34 @@ func TestScanRequiresPoolWhenUnassigned(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNodeUnassigned)
 }
 
+func TestScanReturnsCanceledContext(t *testing.T) {
+	t.Parallel()
+
+	files := []pathContent{{sshdPath, "sshd\n"}}
+	g, _ := setupScan(t, files, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	reader := &cancelReader{cancel: cancel}
+
+	_, err := Scan(ctx, g, nil, reader, "worker-0", Options{Pool: "worker"})
+	require.Error(t, err)
+	assert.ErrorIs(t, err, context.Canceled)
+}
+
+func TestScanKeepsPerFileTimeout(t *testing.T) {
+	t.Parallel()
+
+	files := []pathContent{{sshdPath, "sshd\n"}}
+	g, reader := setupScan(t, files, nil)
+	reader.err = fmt.Errorf("timed out reading %q: %w", sshdPath, context.DeadlineExceeded)
+
+	got, err := Scan(context.Background(), g, nil, reader, "worker-0", Options{Pool: "worker"})
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.Equal(t, 1, got.Errors)
+	require.Len(t, got.ErrorFiles, 1)
+	assert.Equal(t, sshdPath, got.ErrorFiles[0].Path)
+}
+
 func TestScanAbortsWhenNodeMissing(t *testing.T) {
 	t.Parallel()
 
@@ -286,6 +314,15 @@ func mcpWithSources(t *testing.T, poolName, renderedName string, sourceNames ...
 		Spec:       mcfgv1.MachineConfigPoolSpec{Configuration: cfg},
 		Status:     mcfgv1.MachineConfigPoolStatus{Configuration: cfg},
 	}
+}
+
+type cancelReader struct {
+	cancel context.CancelFunc
+}
+
+func (r *cancelReader) ReadFile(context.Context, string, string) ([]byte, *int, error) {
+	r.cancel()
+	return nil, nil, context.Canceled
 }
 
 type mapReader struct {

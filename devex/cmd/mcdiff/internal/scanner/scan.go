@@ -171,6 +171,12 @@ func scanFile(ctx context.Context, reader node.Reader, nodeName string, f igniti
 		if errors.Is(err, node.ErrNodeNotFound) || errors.Is(err, node.ErrMCDUnavailable) {
 			return 0, Finding{}, fmt.Errorf("failed to read files from node %q: %w", nodeName, err)
 		}
+		// A per-file exec timeout uses a child context, so the scan context is
+		// still active and the failure stays on that file. Cancellation of the
+		// scan itself must abort the result instead of becoming a finding.
+		if ctx.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+			return 0, Finding{}, err
+		}
 		return findingError, Finding{Path: f.Path, LastWriter: lastWriter, Error: err.Error()}, nil
 	}
 

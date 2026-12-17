@@ -107,7 +107,16 @@ If pool detection fails (`not assigned` / multiple custom pools), add `--pool wo
 oc debug node/<node-name> -- chroot /host sh -c "sed -i '/# drift/d' /etc/ssh/sshd_config"
 ```
 
-Re-run the file diff and node scan. Expect `MATCH` / `CLEAN` unless other drift remains. The MCD may take a short time to clear degraded.
+Re-run the file diff and node scan. Expect `MATCH` / `CLEAN` unless other drift remains.
+
+Restoring the file stops the drift. The node stays `Degraded` until the Machine Config Daemon runs its state transition again; restoring the file does not clear that state on its own. On the disposable node, restart the daemon and wait until the node is `Done`:
+
+```console
+oc -n openshift-machine-config-operator delete pod -l k8s-app=machine-config-daemon --field-selector spec.nodeName=<node-name>
+oc get node <node-name> -o jsonpath='{.metadata.annotations.machineconfiguration\.openshift\.io/state}{"\n"}'
+```
+
+Expect `Done` before treating the node as recovered.
 
 ## 4. Offline must-gather testing
 

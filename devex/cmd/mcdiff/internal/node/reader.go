@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -107,10 +108,10 @@ func (r *kubeReader) readHostFile(ctx context.Context, nodeName, filePath, hostP
 		}
 		return nil, mode, classified
 	}
-	if looksMissing(stderr) {
+	if looksMissing(remoteReason(stderr)) {
 		return nil, nil, wrapFileNotFound(nodeName, filePath)
 	}
-	if looksDenied(stderr) {
+	if looksDenied(remoteReason(stderr)) {
 		return nil, mode, wrapPermissionDenied(nodeName, filePath, nil)
 	}
 	if stdout == nil {
@@ -135,7 +136,7 @@ func podExecUnavailable(err error) bool {
 	if apierrors.IsNotFound(err) {
 		return true
 	}
-	msg := strings.ToLower(err.Error())
+	msg := strings.ToLower(string(remoteReason([]byte(err.Error()))))
 	if strings.Contains(msg, "no such file") {
 		return false
 	}
@@ -147,10 +148,10 @@ func (r *kubeReader) statHostFile(ctx context.Context, podName, nodeName, filePa
 	if err != nil {
 		return nil, classifyExecError(nodeName, filePath, stderr, err)
 	}
-	if looksMissing(stderr) || looksMissing(stdout) {
+	if looksMissing(remoteReason(stderr)) || looksMissing(stdout) {
 		return nil, wrapFileNotFound(nodeName, filePath)
 	}
-	if looksDenied(stderr) {
+	if looksDenied(remoteReason(stderr)) {
 		return nil, wrapPermissionDenied(nodeName, filePath, nil)
 	}
 	mode, parseErr := parseOctalMode(strings.TrimSpace(string(stdout)))
@@ -246,18 +247,27 @@ func parseOctalMode(s string) (int, error) {
 	return mode, nil
 }
 
+// quotedPath matches a single- or double-quoted span. stat and cat include the
+// host path in quotes, so a file name must not be treated as the failure reason.
+var quotedPath = regexp.MustCompile(`'(?:\\.|[^'])*'|"(?:\\.|[^"])*"`)
+
+func remoteReason(stderr []byte) []byte {
+	return quotedPath.ReplaceAll(stderr, nil)
+}
+
 func classifyExecError(nodeName, filePath string, stderr []byte, err error) error {
-	msg := string(stderr)
+	reason := remoteReason(stderr)
+	errText := []byte{}
 	if err != nil {
-		msg += err.Error()
+		errText = remoteReason([]byte(err.Error()))
 	}
-	if looksDenied([]byte(msg)) {
+	if looksDenied(reason) || looksDenied(errText) {
 		return wrapPermissionDenied(nodeName, filePath, err)
 	}
-	if looksMissing([]byte(msg)) {
+	if looksMissing(reason) || looksMissing(errText) {
 		return wrapFileNotFound(nodeName, filePath)
 	}
-	if err == context.DeadlineExceeded || strings.Contains(err.Error(), "deadline exceeded") {
+	if errors.Is(err, context.DeadlineExceeded) || strings.Contains(string(errText), "deadline exceeded") {
 		return fmt.Errorf("timed out reading %q from node %q: %w", filePath, nodeName, err)
 	}
 	return fmt.Errorf("failed to read %q from node %q: %w", filePath, nodeName, err)
