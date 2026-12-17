@@ -168,14 +168,20 @@ contents:
         exit 0
     fi
 
-    # for ovn-k, we handle interfaces from well known NM profiles
+    # for ovn-k, we handle interfaces from well known NM profiles. A node
+    # using a customized br-ex configuration (see /etc/nmstate/openshift/applied)
+    # bypasses configure-ovs.sh and never creates these well-known profiles, so
+    # we tolerate any of them being missing instead of aborting the whole
+    # migration and blocking kubelet from starting.
     ifaces=()
-    ifaces+=("$(nmcli -g connection.interface-name c show ovs-if-br-ex)")
-    ifaces+=("$(nmcli -g connection.interface-name c show ovs-if-phys0)")
-    for connection in ovs-if-br-ex1 ovs-if-phys1; do
+    for connection in ovs-if-br-ex ovs-if-phys0 ovs-if-br-ex1 ovs-if-phys1; do
         # nmcli exit code is 10 when not found
-        iface="$(nmcli -g connection.interface-name c show $connection || [ "$?" = "10" ])"
-        [ -n "$iface" ] && ifaces+=("$iface")
+        iface="$(nmcli -g connection.interface-name c show "$connection" || [ "$?" = "10" ])"
+        if [ -n "$iface" ]; then
+            ifaces+=("$iface")
+        else
+            echo "warning: NetworkManager connection profile '$connection' not found, skipping MTU migration for it. This is expected if customized br-ex networking is in use on this node."
+        fi
     done
 
     # if it's a bond or team interface, MTU propagates to slaves when set on
