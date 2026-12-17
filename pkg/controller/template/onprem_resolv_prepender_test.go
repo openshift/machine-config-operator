@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,16 +16,21 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coreos/go-systemd/v22/unit"
 	ign3types "github.com/coreos/ignition/v2/config/v3_6/types"
 	"github.com/stretchr/testify/require"
 
 	configv1 "github.com/openshift/api/config/v1"
+	mcfgv1 "github.com/openshift/api/machineconfiguration/v1"
 	ctrlcommon "github.com/openshift/machine-config-operator/pkg/controller/common"
 )
 
 const (
 	onPremPrependerScript   = "/usr/local/bin/resolv-prepender.sh"
 	onPremPrependerPathUnit = "on-prem-resolv-prepender.path"
+	onPremPrependerService  = "on-prem-resolv-prepender.service"
+	onPremPrependerRefresh  = "on-prem-resolv-prepender-refresh.service"
+	nodeIPConfiguration     = "nodeip-configuration.service"
 	// prependerShowIP is what the mocked "node-ip show" prints by default: the
 	// address of a secondary interface, picked by its default-route fallback.
 	prependerShowIP = "198.51.100.77"
@@ -40,17 +46,96 @@ const (
 var (
 	prependerAPIVIPs     = []string{"192.0.2.5"}
 	prependerIngressVIPs = []string{"192.0.2.6"}
+	// onPremPrependerPlatforms are the on-prem platforms whose test config has
+	// a platform status to set VIPs in.
+	onPremPrependerPlatforms = []string{"baremetal", "openstack", "vsphere", "nutanix"}
 )
 
-// renderedPrepender is the rendered on-prem resolv-prepender script and path unit.
-type renderedPrepender struct {
+// renderedRole is the rendered on-prem resolv-prepender script and the systemd
+// units of all MachineConfigs of one role. A unit can appear in more than one
+// MachineConfig, for example with its contents in one and drop-ins in another.
+type renderedRole struct {
 	script string
-	unit   ign3types.Unit
+	units  []ign3types.Unit
 }
 
-// renderOnPremPrepender renders the on-prem resolv-prepender script and path
-// unit of 00-worker. configure, if set, adjusts the platform status further.
-func renderOnPremPrepender(t *testing.T, platform string, apiVIPs, ingressVIPs []string, configure func(*configv1.PlatformStatus)) renderedPrepender {
+// unit returns the unit called name that has contents.
+func (r renderedRole) unit(t *testing.T, name string) ign3types.Unit {
+	t.Helper()
+	for _, u := range r.units {
+		if u.Name == name && u.Contents != nil {
+			return u
+		}
+	}
+	t.Fatalf("%s is not rendered", name)
+	return ign3types.Unit{}
+}
+
+// has reports whether a unit called name with contents is rendered.
+func (r renderedRole) has(name string) bool {
+	return slices.ContainsFunc(r.units, func(u ign3types.Unit) bool { return u.Name == name && u.Contents != nil })
+}
+
+// files returns the contents of the unit files and drop-ins of all units called name.
+func (r renderedRole) files(name string) []string {
+	var files []string
+	for _, u := range r.units {
+		if u.Name == name {
+			files = append(files, unitFiles(u)...)
+		}
+	}
+	return files
+}
+
+// values returns the values of key in section from all files of unit name.
+func (r renderedRole) values(t *testing.T, name, section, key string) []string {
+	t.Helper()
+	var values []string
+	for _, file := range r.files(name) {
+		values = append(values, unitFileValues(t, file, section, key)...)
+	}
+	return values
+}
+
+// unitFiles returns the contents of the unit file and drop-ins of u.
+func unitFiles(u ign3types.Unit) []string {
+	var files []string
+	if u.Contents != nil {
+		files = append(files, *u.Contents)
+	}
+	for _, dropin := range u.Dropins {
+		if dropin.Contents != nil {
+			files = append(files, *dropin.Contents)
+		}
+	}
+	return files
+}
+
+// unitFileOptions parses one unit file or drop-in.
+func unitFileOptions(t *testing.T, contents string) []*unit.UnitOption {
+	t.Helper()
+	options, err := unit.DeserializeOptions(strings.NewReader(contents))
+	require.NoError(t, err)
+	return options
+}
+
+// unitFileValues returns the whitespace-separated values of key in section of
+// one unit file or drop-in.
+func unitFileValues(t *testing.T, contents, section, key string) []string {
+	t.Helper()
+	var values []string
+	for _, option := range unitFileOptions(t, contents) {
+		if option.Section == section && option.Name == key {
+			values = append(values, strings.Fields(strings.ReplaceAll(option.Value, "\\\n", " "))...)
+		}
+	}
+	return values
+}
+
+// renderRoles renders the MachineConfigs for platform and returns them by role.
+// VIPs can only be set for on-prem platforms; configure, if set, adjusts the
+// platform status further.
+func renderRoles(t *testing.T, platform string, apiVIPs, ingressVIPs []string, configure func(*configv1.PlatformStatus)) map[string]renderedRole {
 	t.Helper()
 	cc, err := controllerConfigFromFile(configs[platform])
 	require.NoError(t, err)
@@ -65,7 +150,8 @@ func renderOnPremPrepender(t *testing.T, platform string, apiVIPs, ingressVIPs [
 	case configv1.NutanixPlatformType:
 		status.Nutanix.APIServerInternalIPs, status.Nutanix.IngressIPs = apiVIPs, ingressVIPs
 	default:
-		t.Fatalf("unsupported platform %s", status.Type)
+		require.Empty(t, apiVIPs, "VIPs are not supported for platform %s", status.Type)
+		require.Empty(t, ingressVIPs, "VIPs are not supported for platform %s", status.Type)
 	}
 	if configure != nil {
 		configure(status)
@@ -77,72 +163,167 @@ func renderOnPremPrepender(t *testing.T, platform string, apiVIPs, ingressVIPs [
 	mcs, err := generateTemplateMachineConfigs(&RenderConfig{ControllerConfigSpec: &cc.Spec, PullSecret: `{"dummy":"dummy"}`}, templateDir)
 	require.NoError(t, err)
 
-	var rendered renderedPrepender
-	foundUnit := false
+	roles := map[string]renderedRole{}
 	for _, mc := range mcs {
-		if mc.Name != "00-worker" {
-			continue
-		}
+		role := mc.Labels[mcfgv1.MachineConfigRoleLabelKey]
 		ign, err := ctrlcommon.ParseAndConvertConfig(mc.Spec.Config.Raw)
 		require.NoError(t, err)
+		r := roles[role]
 		for _, file := range ign.Storage.Files {
 			if file.Path == onPremPrependerScript {
 				contents, err := ctrlcommon.DecodeIgnitionFileContents(file.Contents.Source, file.Contents.Compression)
 				require.NoError(t, err)
-				rendered.script = string(contents)
+				r.script = string(contents)
 			}
 		}
-		for _, unit := range ign.Systemd.Units {
-			if unit.Name == onPremPrependerPathUnit {
-				rendered.unit, foundUnit = unit, true
-			}
-		}
+		r.units = append(r.units, ign.Systemd.Units...)
+		roles[role] = r
 	}
-	require.NotEmpty(t, rendered.script, "rendered 00-worker is missing %s", onPremPrependerScript)
-	require.True(t, foundUnit, "rendered 00-worker is missing %s", onPremPrependerPathUnit)
-	return rendered
+	require.Contains(t, roles, masterRole)
+	require.Contains(t, roles, workerRole)
+	return roles
 }
 
-func renderSingleStackPrepender(t *testing.T) renderedPrepender {
+// forEachRole runs test for every role in a fixed order.
+func forEachRole(t *testing.T, roles map[string]renderedRole, test func(t *testing.T, r renderedRole)) {
 	t.Helper()
-	return renderOnPremPrepender(t, "baremetal", prependerAPIVIPs, prependerIngressVIPs, nil)
+	for _, role := range slices.Sorted(maps.Keys(roles)) {
+		t.Run(role, func(t *testing.T) { test(t, roles[role]) })
+	}
 }
 
-// watchedPaths returns the paths that the rendered path unit triggers on.
-func watchedPaths(t *testing.T, unit ign3types.Unit) []string {
+func renderSingleStackPrepender(t *testing.T) renderedRole {
 	t.Helper()
-	require.NotNil(t, unit.Contents)
+	return renderWorkerPrepender(t, prependerAPIVIPs, prependerIngressVIPs, nil)
+}
+
+// renderWorkerPrepender renders BareMetal and returns the worker role, which
+// must contain the script.
+func renderWorkerPrepender(t *testing.T, apiVIPs, ingressVIPs []string, configure func(*configv1.PlatformStatus)) renderedRole {
+	t.Helper()
+	r := renderRoles(t, "baremetal", apiVIPs, ingressVIPs, configure)[workerRole]
+	require.NotEmpty(t, r.script, "rendered worker role is missing %s", onPremPrependerScript)
+	return r
+}
+
+// pathConditions are the [Path] settings that make a path unit trigger.
+var pathConditions = []string{"PathExists", "PathExistsGlob", "PathChanged", "PathModified", "DirectoryNotEmpty"}
+
+// watchedPaths returns the paths that the rendered path unit triggers on. All of
+// them must use PathModified.
+func watchedPaths(t *testing.T, r renderedRole) []string {
+	t.Helper()
 	var paths []string
-	for _, line := range strings.Split(*unit.Contents, "\n") {
-		if key, value, ok := strings.Cut(strings.TrimSpace(line), "="); ok && strings.HasPrefix(key, "Path") {
-			require.Equal(t, "PathModified", key, "unexpected path condition %q", line)
-			paths = append(paths, value)
+	for _, file := range r.files(onPremPrependerPathUnit) {
+		for _, option := range unitFileOptions(t, file) {
+			if option.Section != "Path" || !slices.Contains(pathConditions, option.Name) {
+				continue
+			}
+			require.Equal(t, "PathModified", option.Name, "unexpected path condition %s=%s", option.Name, option.Value)
+			paths = append(paths, option.Value)
 		}
 	}
 	return paths
 }
 
 func TestOnPremResolvPrependerPathUnit(t *testing.T) {
+	// The node IP is handed over by on-prem-resolv-prepender-refresh.service,
+	// not by watching primary-ip.
 	want := []string{
 		"/var/run/NetworkManager/resolv.conf",
 		"/run/resolv-prepender/env",
-		"/run/nodeip-configuration/primary-ip",
 		"/run/nodeip-configuration/br-ex-up",
 	}
-	for _, platform := range []string{"baremetal", "openstack", "vsphere", "nutanix"} {
+	for _, platform := range onPremPrependerPlatforms {
 		t.Run(platform, func(t *testing.T) {
-			unit := renderOnPremPrepender(t, platform, prependerAPIVIPs, prependerIngressVIPs, nil).unit
-			require.NotNil(t, unit.Enabled)
-			require.True(t, *unit.Enabled)
-			require.ElementsMatch(t, want, watchedPaths(t, unit))
-			require.Contains(t, *unit.Contents, "Unit=on-prem-resolv-prepender.service\n")
+			forEachRole(t, renderRoles(t, platform, prependerAPIVIPs, prependerIngressVIPs, nil), func(t *testing.T, r renderedRole) {
+				pathUnit := r.unit(t, onPremPrependerPathUnit)
+				require.NotNil(t, pathUnit.Enabled)
+				require.True(t, *pathUnit.Enabled)
+				require.ElementsMatch(t, want, watchedPaths(t, r))
+				require.Equal(t, []string{onPremPrependerService}, r.values(t, onPremPrependerPathUnit, "Path", "Unit"))
+			})
 		})
 	}
 	t.Run("no-vips", func(t *testing.T) {
-		unit := renderOnPremPrepender(t, "baremetal", nil, nil, nil).unit
-		require.NotNil(t, unit.Enabled)
-		require.False(t, *unit.Enabled)
+		pathUnit := renderWorkerPrepender(t, nil, nil, nil).unit(t, onPremPrependerPathUnit)
+		require.NotNil(t, pathUnit.Enabled)
+		require.False(t, *pathUnit.Enabled)
 	})
+}
+
+// TestOnPremResolvPrependerRefreshUnit checks how the prepender gets the node IP
+// after nodeip-configuration has written it. nodeip-configuration pulls in
+// on-prem-resolv-prepender-refresh.service, which runs after it and after any
+// prepender run in progress, and then requests a new prepender run. Nothing
+// waits for the helper, and the prepender is still started on its own early in
+// boot, before nodeip-configuration, so its resolver can be used to pull the
+// nodeip-configuration image.
+func TestOnPremResolvPrependerRefreshUnit(t *testing.T) {
+	for _, platform := range append(slices.Clone(onPremPrependerPlatforms), "baremetal-arbiter") {
+		t.Run(platform, func(t *testing.T) {
+			forEachRole(t, renderRoles(t, platform, prependerAPIVIPs, prependerIngressVIPs, nil), requireRefreshUnit)
+		})
+	}
+	t.Run("no-vips", func(t *testing.T) {
+		for _, platform := range onPremPrependerPlatforms {
+			for role, r := range renderRoles(t, platform, nil, nil, nil) {
+				require.False(t, r.has(onPremPrependerRefresh), "%s/%s: %s is rendered", platform, role, onPremPrependerRefresh)
+			}
+		}
+	})
+	t.Run("not-on-prem", func(t *testing.T) {
+		for role, r := range renderRoles(t, "aws", nil, nil, nil) {
+			require.False(t, r.has(onPremPrependerRefresh), "%s: %s is rendered", role, onPremPrependerRefresh)
+			require.NotContains(t, r.values(t, nodeIPConfiguration, "Unit", "Wants"), onPremPrependerRefresh, role)
+		}
+	})
+}
+
+// requireRefreshUnit checks the rendered unit graph around
+// on-prem-resolv-prepender-refresh.service for one role.
+func requireRefreshUnit(t *testing.T, r renderedRole) {
+	t.Helper()
+	refresh := r.unit(t, onPremPrependerRefresh)
+	require.NotNil(t, refresh.Enabled)
+	require.False(t, *refresh.Enabled, "pulled in by %s, not enabled", nodeIPConfiguration)
+	for _, file := range r.files(onPremPrependerRefresh) {
+		for _, option := range unitFileOptions(t, file) {
+			require.NotEqual(t, "Install", option.Section, "%s must not be enabled through [Install]", onPremPrependerRefresh)
+		}
+	}
+	require.ElementsMatch(t, []string{nodeIPConfiguration, "nodeip-configuration-vsphere-upi.service", onPremPrependerService}, r.values(t, onPremPrependerRefresh, "Unit", "After"))
+	require.Equal(t, []string{"/run/nodeip-configuration/primary-ip"}, r.values(t, onPremPrependerRefresh, "Unit", "ConditionPathExists"))
+	for _, key := range []string{"Before", "Wants", "Requires", "Requisite", "BindsTo", "PartOf", "Upholds"} {
+		require.Empty(t, r.values(t, onPremPrependerRefresh, "Unit", key), "%s must not have %s=", onPremPrependerRefresh, key)
+	}
+	require.Equal(t, []string{"oneshot"}, r.values(t, onPremPrependerRefresh, "Service", "Type"))
+	// A new start, never a restart: a prepender run is not interrupted.
+	require.Equal(t, "/bin/systemctl --no-block start "+onPremPrependerService, strings.Join(r.values(t, onPremPrependerRefresh, "Service", "ExecStart"), " "))
+
+	require.Contains(t, r.values(t, nodeIPConfiguration, "Unit", "Wants"), onPremPrependerRefresh)
+
+	// The prepender keeps its own ordering only.
+	require.Equal(t, []string{"crio-wipe.service"}, r.values(t, onPremPrependerService, "Unit", "After"))
+	for _, name := range []string{onPremPrependerService, onPremPrependerPathUnit} {
+		for _, key := range []string{"After", "Before", "Wants", "Requires", "Requisite", "BindsTo"} {
+			require.NotContains(t, r.values(t, name, "Unit", key), nodeIPConfiguration, "%s %s=", name, key)
+		}
+	}
+	// Nothing waits for the helper, and nothing else is ordered around the prepender.
+	for _, u := range r.units {
+		for _, file := range unitFiles(u) {
+			for _, key := range []string{"After", "Requires", "Requisite", "BindsTo"} {
+				require.NotContains(t, unitFileValues(t, file, "Unit", key), onPremPrependerRefresh, "%s %s=", u.Name, key)
+			}
+			before := unitFileValues(t, file, "Unit", "Before")
+			require.NotContains(t, before, onPremPrependerService, "%s Before=", u.Name)
+			require.NotContains(t, before, onPremPrependerPathUnit, "%s Before=", u.Name)
+			if u.Name != onPremPrependerRefresh {
+				require.NotContains(t, unitFileValues(t, file, "Unit", "After"), onPremPrependerService, "%s After=", u.Name)
+			}
+		}
+	}
 }
 
 // prependerMode is one of the two outputs of the script.
@@ -171,19 +352,12 @@ func forEachPrependerMode(t *testing.T, test func(t *testing.T, mode prependerMo
 // The mocks log their calls to $MOCK_ROOT/calls.log. podman also logs the first
 // nameserver in /etc/resolv.conf at the time of the call.
 const prependerMockCommon = `#!/bin/bash
-: "${MOCK_ROOT:?}" "${MOCK_PRIMARY_IP:?}"
+: "${MOCK_ROOT:?}"
 log() { echo "$*" >> "$MOCK_ROOT/calls.log"; }
-# MOCK_BUMP_PRIMARY_IP: nodeip-configuration writes another node IP (last octet
-# plus one) after every write phase of the script.
-bump_primary_ip() {
-    [[ -n "${MOCK_BUMP_PRIMARY_IP:-}" ]] || return 0
-    local ip
-    ip=$(< "$MOCK_PRIMARY_IP")
-    printf '%s.%d' "${ip%.*}" "$(( ${ip##*.} + 1 ))" > "$MOCK_PRIMARY_IP"
-}
 `
 
-const prependerMockPodman = prependerMockCommon + `log "podman $* | $(grep -m1 '^nameserver' "$MOCK_ROOT/etc/resolv.conf")"
+const prependerMockPodman = prependerMockCommon + `: "${MOCK_PRIMARY_IP:?}"
+log "podman $* | $(grep -m1 '^nameserver' "$MOCK_ROOT/etc/resolv.conf")"
 case "$1" in
 image) [[ -z "${MOCK_IMAGE_MISSING:-}" ]] ;;
 run)
@@ -199,13 +373,11 @@ esac
 const prependerMockSystemctl = prependerMockCommon + `log "systemctl $*"
 case "$*" in
 *is-enabled*) [[ "$MOCK_RESOLVED" == true ]] ;;
-*restart*) bump_primary_ip ;;
 esac
-# Anything else, such as is-active, succeeds.
+# Anything else, such as is-active or restart, succeeds.
 `
 
 const prependerMockNmcli = prependerMockCommon + `log "nmcli $*"
-bump_primary_ip
 `
 
 // prependerSandbox runs the rendered script with every absolute path moved under
@@ -216,7 +388,7 @@ type prependerSandbox struct {
 	watched                                                                 []string
 }
 
-func newPrependerSandbox(t *testing.T, rendered renderedPrepender, mode prependerMode) *prependerSandbox {
+func newPrependerSandbox(t *testing.T, rendered renderedRole, mode prependerMode) *prependerSandbox {
 	t.Helper()
 	root := t.TempDir()
 	// The script uses some paths unquoted and PATH splits on ':'.
@@ -245,7 +417,7 @@ func newPrependerSandbox(t *testing.T, rendered renderedPrepender, mode prepende
 		kniDone:       filepath.Join(root, "run", "resolv-prepender-kni-conf-done"),
 		primaryIPFile: filepath.Join(root, "run", "nodeip-configuration", "primary-ip"),
 	}
-	for _, path := range watchedPaths(t, rendered.unit) {
+	for _, path := range watchedPaths(t, rendered) {
 		s.watched = append(s.watched, sandboxed.Replace(path))
 	}
 	writeExecutable(t, s.script, script)
@@ -369,14 +541,11 @@ func (s *prependerSandbox) snapshot(t *testing.T) map[string]fileState {
 }
 
 // requireUntouched fails if the script changed a path that triggers it, which
-// would make the path unit start it again. Paths changed by mocks are skipped.
-func (s *prependerSandbox) requireUntouched(t *testing.T, before map[string]fileState, skip ...string) {
+// would make the path unit start it again.
+func (s *prependerSandbox) requireUntouched(t *testing.T, before map[string]fileState) {
 	t.Helper()
 	after := s.snapshot(t)
 	for path, was := range before {
-		if slices.Contains(skip, path) {
-			continue
-		}
 		now := after[path]
 		require.Equal(t, was.exists, now.exists, "%s appeared or disappeared", path)
 		if was.exists {
@@ -417,7 +586,10 @@ func TestOnPremResolvPrependerPrefersPrimaryIP(t *testing.T) {
 				r := s.mustRun(t)
 				require.Equal(t, tc.want, s.localNameserver(t), r.out)
 				require.Equal(t, 1, r.passes, r.out)
-				require.Zero(t, r.count("podman"), "node-ip show must not run when primary-ip is valid")
+				require.Zero(t, r.count("podman run"), "node-ip show must not run when primary-ip is valid")
+				// The image check is unchanged; the e2e test for OCPBUGS-18772 looks for its message.
+				require.Equal(t, 1, r.count("podman image exists"), r.out)
+				require.Contains(t, r.out, "Image exists, no need to download")
 				s.requireUntouched(t, before)
 			})
 		}
@@ -476,7 +648,7 @@ func TestOnPremResolvPrependerRejectsInvalidPrimaryIP(t *testing.T) {
 
 func TestOnPremResolvPrependerFallbackWithoutPrimaryIP(t *testing.T) {
 	// Early boot: no node IP yet, no usable resolver, image not pulled.
-	check := func(t *testing.T, rendered renderedPrepender, mode prependerMode, show string) {
+	check := func(t *testing.T, rendered renderedRole, mode prependerMode, show string) {
 		t.Helper()
 		s := newPrependerSandbox(t, rendered, mode)
 		writeTestFile(t, s.resolvConf, "# empty\n", 0o644)
@@ -497,13 +669,13 @@ func TestOnPremResolvPrependerFallbackWithoutPrimaryIP(t *testing.T) {
 		s.requireUntouched(t, before)
 	}
 	t.Run("dual-stack", func(t *testing.T) {
-		rendered := renderOnPremPrepender(t, "baremetal", []string{"192.0.2.5", "2001:db8::5"}, []string{"192.0.2.6", "2001:db8::6"}, nil)
+		rendered := renderWorkerPrepender(t, []string{"192.0.2.5", "2001:db8::5"}, []string{"192.0.2.6", "2001:db8::6"}, nil)
 		forEachPrependerMode(t, func(t *testing.T, mode prependerMode) {
 			check(t, rendered, mode, "node-ip show 192.0.2.5 2001:db8::5 192.0.2.6 2001:db8::6")
 		})
 	})
 	t.Run("user-managed-lb", func(t *testing.T) {
-		rendered := renderOnPremPrepender(t, "baremetal", prependerAPIVIPs, prependerIngressVIPs, func(status *configv1.PlatformStatus) {
+		rendered := renderWorkerPrepender(t, prependerAPIVIPs, prependerIngressVIPs, func(status *configv1.PlatformStatus) {
 			status.BareMetal.LoadBalancer = &configv1.BareMetalPlatformLoadBalancer{Type: configv1.LoadBalancerTypeUserManaged}
 		})
 		check(t, rendered, resolvConfMode, "node-ip show --user-managed-lb 192.0.2.5 192.0.2.6")
@@ -569,27 +741,24 @@ func TestOnPremResolvPrependerFollowsUpstreamChanges(t *testing.T) {
 	})
 }
 
-// TestOnPremResolvPrependerRechecksPrimaryIP shows what the final re-read covers:
-// a different, valid node IP written while the script runs, up to that re-read.
-// The path unit does not see files written while its service runs, so this is
-// the only chance to pick it up without a new trigger. A write after the
-// re-read is not applied.
-func TestOnPremResolvPrependerRechecksPrimaryIP(t *testing.T) {
+// TestOnPremResolvPrependerAppliesPrimaryIPOnNextRun checks that the script reads
+// primary-ip once per run: a node IP written while a run is in progress is
+// applied by the next run, which on-prem-resolv-prepender-refresh.service
+// requests after nodeip-configuration has finished and the run in progress has
+// ended.
+func TestOnPremResolvPrependerAppliesPrimaryIPOnNextRun(t *testing.T) {
 	rendered := renderSingleStackPrepender(t)
 	forEachPrependerMode(t, func(t *testing.T, mode prependerMode) {
 		for _, tc := range []struct {
 			name string
-			// emptyAtStart creates primary-ip without content before the run, as the
-			// path unit can start the service when nodeip-configuration creates it.
-			emptyAtStart     bool
-			duringShow, want string
-			passes           int
+			// emptyAtStart: the run reads primary-ip after nodeip-configuration
+			// created it and before it wrote the address.
+			emptyAtStart bool
+			written      string
 		}{
-			{"ipv4-written-during-node-ip-show", false, "192.0.2.10", "192.0.2.10", 2},
-			{"ipv6-written-during-node-ip-show", false, "2001:db8::10", "2001:db8::10", 2},
-			{"empty-when-first-read", true, "192.0.2.10", "192.0.2.10", 2},
-			{"same-ip-as-node-ip-show", false, prependerShowIP, prependerShowIP, 1},
-			{"invalid-written-during-node-ip-show", false, "192.0.2", prependerShowIP, 1},
+			{"ipv4", false, "192.0.2.10"},
+			{"ipv6", false, "2001:db8::10"},
+			{"empty-at-start", true, "192.0.2.10"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				s := newPrependerSandbox(t, rendered, mode)
@@ -597,11 +766,17 @@ func TestOnPremResolvPrependerRechecksPrimaryIP(t *testing.T) {
 					writeTestFile(t, s.primaryIPFile, "", 0o644)
 				}
 				before := s.snapshot(t)
-				r := s.mustRun(t, "MOCK_PRIMARY_IP_DURING_SHOW="+tc.duringShow)
-				require.Equal(t, tc.want, s.localNameserver(t), r.out)
-				require.Equal(t, tc.passes, r.passes, r.out)
-				require.Equal(t, 1, r.count("podman run"), r.out)
-				s.requireUntouched(t, before, s.primaryIPFile)
+				r := s.mustRun(t, "MOCK_PRIMARY_IP_DURING_SHOW="+tc.written)
+				require.Equal(t, prependerShowIP, s.localNameserver(t), r.out)
+				require.Equal(t, 1, r.passes, r.out)
+				s.requireUntouched(t, before)
+
+				r = s.mustRun(t)
+				require.Equal(t, tc.written, s.localNameserver(t), r.out)
+				require.Equal(t, 1, r.passes, r.out)
+				require.Zero(t, r.count("podman run"), r.out)
+				require.Equal(t, 1, r.count(mode.reload), r.out)
+				s.requireUntouched(t, before)
 			})
 		}
 		t.Run("retry-after-node-ip-show-fails", func(t *testing.T) {
@@ -620,19 +795,7 @@ func TestOnPremResolvPrependerRechecksPrimaryIP(t *testing.T) {
 			r = s.mustRun(t, "MOCK_SHOW_FAILS=1")
 			require.Equal(t, "192.0.2.10", s.localNameserver(t), r.out)
 			require.Equal(t, 1, r.passes, r.out)
-			require.Zero(t, r.count("podman"), r.out)
-		})
-		t.Run("bounded", func(t *testing.T) {
-			// primary-ip changes after every write phase: the script applies it
-			// once more, then stops and leaves the newest value to a new trigger.
-			s := newPrependerSandbox(t, rendered, mode)
-			writeTestFile(t, s.primaryIPFile, "192.0.2.20", 0o644)
-			before := s.snapshot(t)
-			r := s.mustRun(t, "MOCK_BUMP_PRIMARY_IP=1")
-			require.Equal(t, 2, r.passes, r.out)
-			require.Equal(t, "192.0.2.21", s.localNameserver(t), r.out)
-			require.Equal(t, "192.0.2.22", readTestFile(t, s.primaryIPFile), "a write after the re-read must not be applied by this run")
-			s.requireUntouched(t, before, s.primaryIPFile)
+			require.Zero(t, r.count("podman run"), r.out)
 		})
 	})
 }

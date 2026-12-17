@@ -82,16 +82,16 @@ contents:
                 cp /var/run/NetworkManager/resolv.conf /etc/resolv.conf
             fi
 
+            # Ensure baremetalRuntimeCfgImage is pulled in a reliable way before trying to use it
+            # in the subsequent code
+            pull_baremetal_runtime_cfg_image
+
             # Use the node IP that kubelet uses once nodeip-configuration has chosen it.
             # Until then, fall back to node-ip show, which picks the address of the
             # default route if no address is in a VIP subnet yet.
             if NAMESERVER_IP="$(read_primary_ip)"; then
                 >&2 echo "NM resolv-prepender: Using node IP ${NAMESERVER_IP} from ${PRIMARY_IP_FILE}"
             else
-                # Ensure baremetalRuntimeCfgImage is pulled in a reliable way before trying to use it
-                # in the subsequent code
-                pull_baremetal_runtime_cfg_image
-
                 NAMESERVER_IP="$(/usr/bin/podman run --rm \
                     --authfile /var/lib/kubelet/config.json \
                     --net=host \
@@ -169,11 +169,3 @@ contents:
     }
 
     resolv_prepender
-
-    # The path unit does not see primary-ip being written while this service runs,
-    # so read it once more and apply it if it changed. This only covers writes made
-    # before this check; a later write needs another trigger.
-    if LATE_IP="$(read_primary_ip 2>/dev/null)" && [[ "${LATE_IP}" != "${NAMESERVER_IP}" ]]; then
-        >&2 echo "NM resolv-prepender: ${PRIMARY_IP_FILE} changed during this run, applying ${LATE_IP}"
-        resolv_prepender
-    fi

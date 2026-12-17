@@ -1,0 +1,18 @@
+{{ if gt (len (onPremPlatformAPIServerInternalIPs .)) 0 -}}
+name: on-prem-resolv-prepender-refresh.service
+# Pulled in by nodeip-configuration.service (Wants=). Nothing waits for this unit.
+enabled: false
+contents: |
+  [Unit]
+  Description=Run on-prem-resolv-prepender again once nodeip-configuration has chosen the node IP
+  # Start once the node IP has been written to /run/nodeip-configuration/primary-ip.
+  After=nodeip-configuration.service nodeip-configuration-vsphere-upi.service
+  # Let a prepender run that is in progress finish first: a start requested
+  # while it runs would be merged into it instead of running it again.
+  After=on-prem-resolv-prepender.service
+  ConditionPathExists=/run/nodeip-configuration/primary-ip
+
+  [Service]
+  Type=oneshot
+  ExecStart=/bin/systemctl --no-block start on-prem-resolv-prepender.service
+{{ end -}}
