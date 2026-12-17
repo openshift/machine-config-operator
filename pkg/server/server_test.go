@@ -29,6 +29,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
 
+	configv1 "github.com/openshift/api/config/v1"
 	mcfgv1 "github.com/openshift/api/machineconfiguration/v1"
 	routev1 "github.com/openshift/api/route/v1"
 	mcfgfake "github.com/openshift/client-go/machineconfiguration/clientset/versioned/fake"
@@ -1482,4 +1483,15 @@ func TestGetConfigDoesNotMutateInformerCache(t *testing.T) {
 
 	assert.NotEqual(t, layeredImage, encapsulatedMC.Spec.OSImageURL,
 		"After MOSC deletion, encapsulated MC should not contain stale layered image URL")
+}
+
+func TestGetIgnitionHostIPv6Fallback(t *testing.T) {
+	infraStatus := &configv1.InfrastructureStatus{
+		APIServerInternalURL: "https://[2001:db8::10]:6443",
+		PlatformStatus:       nil,
+	}
+
+	host, err := GetIgnitionHost(infraStatus)
+	require.NoError(t, err)
+	assert.Equal(t, "[2001:db8::10]:22623", host)
 }

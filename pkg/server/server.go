@@ -326,7 +326,7 @@ func GetIgnitionHost(infraStatus *configv1.InfrastructureStatus) (string, error)
 		return "", err
 	}
 	securePortStr := strconv.Itoa(SecurePort)
-	ignitionHost := fmt.Sprintf("%s:%s", internalURLParsed.Hostname(), securePortStr)
+	ignitionHost := net.JoinHostPort(internalURLParsed.Hostname(), securePortStr)
 	if infraStatus.PlatformStatus != nil {
 		switch infraStatus.PlatformStatus.Type {
 		case configv1.BareMetalPlatformType:
