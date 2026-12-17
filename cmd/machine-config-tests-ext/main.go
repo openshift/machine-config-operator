@@ -77,6 +77,15 @@ func main() {
 		Description:      "A long-running, resource-intensive test suite executed on a scheduled basis to provide deep validation beyond the standard executions",
 	})
 
+	ext.AddGlobalSuite(e.Suite{
+		Name: "openshift/machine-config-operator/upgrade",
+		Qualifiers: []string{
+			`name.contains("[Suite:openshift/machine-config-operator/upgrade]")`,
+		},
+		ClusterStability: e.ClusterStabilityDisruptive,
+		TestTimeout:      &defaultTimeout,
+		Description:      "MCO tests explicitly selected before and after a cluster upgrade",
+	})
 	// If using Ginkgo, build test specs automatically
 	specs, err := g.BuildExtensionTestSpecsFromOpenShiftGinkgoSuite()
 	if err != nil {
