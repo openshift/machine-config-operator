@@ -1,25 +1,11 @@
-# Test Plan — [FEATURE NAME]
-
-**Jira Feature (OCPSTRAT):** [OCPSTRAT-KEY] — [one-line title]
-
-**Jira Epic/Story (implementation ticket):** [JIRA-KEY] — [one-line title]
-
-**Related items:** [predecessor epics, sibling epics, design docs, ProdSec review]
-
-**Feature status at time of writing:** [e.g. In Progress, targeted 5.1]
-
-**Snapshot pin:** This plan reflects `openshift/machine-config-operator` at commit/PR [SHA or PR#] as of [YYYY-MM-DD]. Re-verify scope if the referenced code has since changed (see Risks).
-
----
+# Test Plan: [FEATURE NAME]
 
 ## 1. Test Plan Identifier
 
 | Field | Value |
 |---|---|
 | **Identifier** | TP-[OCPSTRAT-KEY]-[short-slug] |
-
-`[short-slug]`: 2–5 lowercase hyphenated words, max 40 characters.
-| **Revision** | N |
+| **Revision** | Draft [N], [one-line description of what changed in this revision] |
 | **Date** | [YYYY-MM-DD] |
 
 ---
@@ -32,18 +18,15 @@
 
 ### 2.2 Scope
 
-Per the Jira acceptance criteria, the feature is expected to deliver:
+[One sentence introducing the mapping, e.g. "[JIRA-KEY] delivers the work in N dev stories plus M. This plan maps each to test items:"]
 
-- [requirement 1 (MUST/SHOULD, quoted from Jira)]
-- [requirement 2 (MUST/SHOULD, quoted from Jira)]
+- [requirement/story (Jira link)]: F# [through F#].
+- [requirement/story (Jira link)]: F# [through F#].
+- [State explicitly what is out of scope for this release and where the remainder is tracked, e.g. "Only AWS is in scope for 5.1. GA across the remaining platforms is tracked under [JIRA-KEY]."]
 
-### 2.3 Background — current behavior relevant to testing
+### 2.3 Background
 
-Grounded in the codebase at `main` (cite file:line):
-
-- [Existing relevant code paths]
-- [New work or update? State explicitly, with GitHub PR links/numbers found]
-- [Existing tests/coverage this builds on]
+[Prose describing current behavior at a functional level. Cover: what happens today that the feature changes; whether this is new work or an update, citing PR numbers/links either way; the existing coverage this plan builds on. Explain the mechanics a tester must understand, e.g. why a resource is cloned rather than patched. Avoid source file names and line numbers unless absolutely necessary.]
 
 ### 2.4 References
 
@@ -54,29 +37,30 @@ Each reference gets its own row — never combine multiple links in a single row
 | R1 | [OCPSTRAT feature link] |
 | R2 | [implementation epic/story link] |
 | R3 | [one related epic, PR, design doc, or ProdSec review per row] |
-| R4 | [relevant source files] |
-| R5 | [relevant existing test files] |
+| R4 | [relevant design or enhancement document] |
+| R5 | [relevant product/API documentation] |
 
 ---
 
 ## 3. Test Items
 
-[List the specific software components, modules, or objects under test. Include version/build identifiers where applicable.]
+[List the functional components, APIs, or objects under test at a system level. Name API fields, feature gates, and user-visible resources where relevant. Avoid source file names and line numbers unless absolutely necessary. Include version/build identifiers where applicable.]
 
-- [Component 1 — e.g. new CLI command/API field and its flags]
-- [Component 2 — e.g. controller or daemon logic being added/modified]
-- [Component 3 — e.g. config schema additions, parsing, validation]
-- [Component 4 — e.g. documentation deliverable]
+- [Component — e.g. controller or daemon behavior]
+- [Component — e.g. new API field, schema, parsing, validation]
+- [Component — e.g. rendered configuration, admission policy, feature gate wiring]
+- [Component — e.g. documentation deliverable]
+- [State explicit exclusions that are referenced again in Section 5.]
 
 ---
 
 ## 4. Features to Be Tested
 
-One row per scenario. Every scenario gets a permanent ID (F1, F2, ...) referenced everywhere else in this document — never re-describe a scenario, reference its ID.
+Each scenario is defined once here. Later sections reference these IDs. "Implemented" means automated coverage exists today (name the test case in Notes). "Partial" means some of the scenario is covered. "Proposed" identifies new coverage to be written. "Blocked" identifies an unmet prerequisite.
 
-| ID | Requirement / Scenario | Priority | Status | Test location / evidence |
+| ID | Requirement / Scenario | Priority | Status | Notes |
 |---|---|---|---|---|
-| F1 | [requirement] | High/Medium/Low | Implemented / Proposed / Blocked | [file path, Polarion ID, or "none yet"] |
+| F1 | [requirement/scenario, stated as observable behavior] | High/Medium/Low | Implemented/Partial/Proposed/Blocked | [Evidence (test case name, Polarion ID, or job/suite name) or "none yet"; plus prerequisites and ordering constraints, referencing other F# IDs, e.g. "Prerequisite: skew status must not be `Automatic` (see F14)."] |
 
 Include interaction / non-interference checks as regular F# rows here — anything this change could break in adjacent, already-shipped functionality (e.g. user-supplied config, existing upgrade paths, other feature gates). The associated risks belong in Section 15 (Risks and Contingencies).
 
@@ -84,11 +68,11 @@ Include interaction / non-interference checks as regular F# rows here — anythi
 
 ## 5. Features Not to Be Tested
 
-Every exclusion must have a rationale — prefer quoting the Jira ticket's own words over paraphrasing.
+Every exclusion must have a rationale — prefer quoting the Jira ticket's own words over paraphrasing. Link the follow-up ticket that owns the excluded work.
 
 | Excluded | Rationale |
 |---|---|
-| [item] | [Jira-quoted reason it's out of scope/deferred, or "vendored/upstream — not MCO's to test"] |
+| [item] | [Jira-quoted reason it's out of scope/deferred, or "vendored/upstream — not MCO's to test"; link the follow-up ticket] |
 
 ---
 
@@ -96,50 +80,64 @@ Every exclusion must have a rationale — prefer quoting the Jira ticket's own w
 
 ### 6.1 Strategy
 
-[Prose, not just a table: explain the ownership boundary. E.g. — MCO owns controller/API/daemon behavior tested here; cross-repo dependencies (openshift/api, CI/release signal, openshift-tests-private, docs) are named explicitly with who owns them. State why anything is deliberately *not* re-tested here (e.g. "vendored/upstream logic, MCO only orchestrates it").]
+[Prose, not just a table. Explain the ownership boundary: MCO owns controller/API/daemon behavior
+tested here; cross-repo dependencies are named explicitly with who owns them. State why anything is
+deliberately not re-tested (e.g. vendored/upstream logic). Describe using existing test suites first.
+For cluster tests: disposable environments, `[Serial]`/disruptive constraints, and exactly what must
+be restored on teardown. Encode ordering constraints (admission rules, platform guards, labels) in
+test setup rather than discovering them at runtime, and reference the relevant F# IDs.]
 
 ### 6.2 Test Levels
 
-[Unit/integration, extended/e2e (Ginkgo), manual/exploratory — map each to the F# IDs it covers.]
+- `unit`: F# [list].
+- `disruptive` (cluster, Serial, [environment qualifier, e.g. AWS TechPreview]): F# [list].
+- `disruptive` (cluster, Serial, [second environment qualifier, e.g. non-AWS or AWS non-TechPreview]): F# [list].
+- [`upgrade` / `manual` / `e2e-periodic`, as applicable]: F# [list].
+- Blocked on [prerequisite]: F# [list].
 
 ### 6.3 Security / ProdSec Review
 
-[If applicable: what ProdSec reviewed, what this plan verifies against those recommendations (key handling, permissions, no unintended data exposure). Use "N/A" if not applicable or there is nothing important to mention.]
+[Prose plus bullets: whether a ProdSec review was supplied (if none, say so and why none is expected); what this plan verifies against those recommendations; what evidence must never contain (credentials, Secret contents, keys); any RBAC/permission check the implementation relies on and how the test confirms it is not widened. Use "N/A" if there is nothing important to mention.]
 
 ### 6.4 Regression
 
-[Existing suites to re-run to confirm no regression, tied to the interaction/non-interference F# rows in Section 4.]
+[Prose and/or bullets: the existing suites or jobs to re-run to confirm no regression, named by suite or job; include a file name only if absolutely necessary. Note which F# rows are the dedicated regression checks, and whether regressions are covered by upgrade periodics instead of dedicated runs.]
 
 ---
 
 ## 7. Item Pass/Fail Criteria
 
-- Per case: passes only when actual matches expected; else fails and a defect is filed.
-- Unit tests: all unit tests must pass; both new unit tests and old unit tests. No regression should happen at unit test level.
-- Feature acceptance: every High-priority F# item has ≥1 passing case with zero Blocker/Critical defects.
-- **GA graduation (if this ticket or a sibling graduates a feature gate to default):** The criteria defined in https://github.com/openshift/api#defining-featuregate-e2e-tests must be met before the gate can flip.
+- Per scenario: if observed state matches the stated expectation, the scenario passes. Any other behavior is recorded as a defect, including behavior that is arguably better than expected.
+- Automated tests: [name the unit suites and the cluster suite/job that must pass].
+- Feature acceptance: every High-priority F# item passes in its applicable environment. A scenario only counts as passing in an environment it can actually run in — [name environment-specific items, e.g. F1 on a non-TechPreview cluster, F17 on GCP/Azure]. A scenario that was not executed is not a pass.
+- Defects and blockers: no unresolved Blocker or Critical defect is acceptable for sign-off. [Name any Blocked F# row and state that it is reported separately rather than counted as a failure, and what must be resolved before it can pass.]
+- [Medium/Low-priority items still Proposed at sign-off are carried as tracked gaps on [JIRA-KEY], not as silent omissions.]
+- **GA graduation (only if this ticket or a sibling under the same OCPSTRAT feature graduates the gate to default):** The criteria defined in https://github.com/openshift/api#defining-featuregate-e2e-tests must be met before the gate can flip.
 
 ---
 
 ## 8. Suspension/Resumption Criteria
 
-N/A
+[If none: N/A. Otherwise: "Suspend execution when:" followed by bullets, each with its "Resume when:" condition. State whether ordinary test failures are suspension criteria.]
+
+- [Condition that makes execution impossible or meaningless] — resume when [condition].
+- [e.g. a blocked prerequisite that makes every other scenario untestable] — resume when [a build with the fix is available].
 
 ---
 
 ## 9. Test Deliverables
 
-1. This test plan.
-2. Test case specifications
-3. Automated test code (paths from Section 4/6).
-4. Execution logs / evidence (job URLs, Polarion results).
-5. Quality stories filed in Jira, one per `Proposed`/`Blocked` row in Section 4 — filed as real tickets, not drafted inside this document.
+1. This plan.
+2. Automated test changes for the Proposed items.
+3. Execution logs and job URLs, candidate build identifiers, [specific log excerpts/evidence the plan asserts on], and [before/after resource evidence].
+4. Quality stories for Proposed and Blocked rows not already covered by [JIRA-KEY] and [JIRA-KEY], filed as real tickets.
+5. A result summary that separates [release acceptance] from the deferred items in Section 5.
 
 ---
 
 ## 10. Testing Tasks
 
-[Or: "Populate in Jira; track via feature child epic/story/task hierarchy."]
+List the QE/testing tasks that exist in Jira to fulfill this plan — each with its key, summary, status, and the F# rows it covers. If none exist, propose the minimal set (three or four tasks) to file under the epic, each with its F# scope and prerequisite. Do not list generic process steps, execution reminders, or non-QE prerequisites.
 
 ---
 
@@ -164,13 +162,16 @@ Tracked in the Jira feature: [link to the Jira feature]
 
 ## 13. Staffing and Training Needs
 
-[Required skills and knowledge to properly test the feature — e.g. familiarity with specific subsystems, tools, or standards.]
+[Prose intro if useful, then bullets of the specific knowledge execution requires — subsystems, object models, tools, validation mechanisms, cloud concepts.]
+
+- [required skill/knowledge].
+- [required skill/knowledge].
 
 ---
 
 ## 14. Schedule
 
-Tracked in the Jira feature: [link to the Jira feature]
+[Prose: tracked in Jira under [links]; target release; current feature status (e.g. Dev Complete); what execution depends on (candidate build availability, environment, external prerequisites in Section 15). Do not invent dates that Jira does not carry.]
 
 ---
 
@@ -180,7 +181,7 @@ Each risk should tie to a specific, named uncertainty in the feature spec — no
 
 | ID | Risk | Impact | Mitigation |
 |---|---|---|---|
-| R-1 | [specific uncertainty, e.g. "requirement is only SHOULD, not MUST"] | [concrete consequence] | [concrete mitigation] |
+| R-1 | [specific uncertainty, e.g. "requirement is only SHOULD, not MUST"] | [concrete consequence] | [concrete mitigation, and which F# row covers or depends on it] |
 
 Include external dependencies and unresolved items here — real blockers waiting on another team's decision, an upstream fix, or an undefined CI signal contract. Not for questions to the requester; those must be resolved in chat before this file is written.
 
@@ -188,8 +189,6 @@ Include external dependencies and unresolved items here — real blockers waitin
 
 ## 16. Approvals
 
-Tracked in the Jira feature: [link to the Jira feature]
+Tracked in Jira: [JIRA-KEY], under epic [JIRA-KEY]. [How review of this document is recorded, e.g. "Review of this document is recorded on the MCO pull request that introduces it."]
 
 ---
-
-*Generated to accompany [OCPSTRAT-KEY]/[JIRA-KEY]. File paths, line numbers, and commit references correspond to the revision named in the Snapshot pin above; re-verify after the referenced PRs merge.*
