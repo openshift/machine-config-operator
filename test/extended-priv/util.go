@@ -419,6 +419,31 @@ func GetClonedResourceJSONString(res ResourceInterface, newName, newNamespace st
 	return jsonRes, nil
 }
 
+// CreateResourceFromJSON creates a resource from a JSON string
+func CreateResourceFromJSON(oc *exutil.CLI, kind, name, namespace, jsonRes string) (*Resource, error) {
+	filename := "created-" + kind + "-" + name + "-" + uuid.NewString()
+	if namespace != "" {
+		filename += "-namespace"
+	}
+	filename += ".json"
+
+	tmpFile := generateTmpFile(oc, filename)
+
+	wErr := os.WriteFile(tmpFile, []byte(jsonRes), 0o644)
+	if wErr != nil {
+		return nil, wErr
+	}
+
+	logger.Infof("New resource created using definition file %s", tmpFile)
+
+	_, cErr := oc.AsAdmin().WithoutNamespace().Run("create").Args("-f", tmpFile).Output()
+	if cErr != nil {
+		return nil, cErr
+	}
+
+	return NewNamespacedResource(oc, kind, namespace, name), nil
+}
+
 // CloneResource will clone the given resource with the new name and the new namespace. If new namespace is an empty strng, it is ignored and the namespace will not be changed.
 // Sometimes we need to apply extra changes to the cloned resource before it is created, in order to do so we can provide an function using the extraModifications parameter
 func CloneResource(res ResourceInterface, newName, newNamespace string, extraModifications func(string) (string, error)) (*Resource, error) {
@@ -433,28 +458,7 @@ func CloneResource(res ResourceInterface, newName, newNamespace string, extraMod
 		newNamespace = res.GetNamespace()
 	}
 
-	filename := "cloned-" + res.GetKind() + "-" + newName + "-" + uuid.NewString()
-	if newNamespace != "" {
-		filename += "-namespace"
-	}
-	filename += ".json"
-
-	tmpFile := generateTmpFile(res.GetOC(), filename)
-
-	wErr := os.WriteFile(tmpFile, []byte(jsonRes), 0o644)
-	if wErr != nil {
-		return nil, wErr
-	}
-
-	logger.Infof("New resource created using definition file %s", tmpFile)
-
-	_, cErr := res.GetOC().AsAdmin().WithoutNamespace().Run("create").Args("-f", tmpFile).Output()
-
-	if cErr != nil {
-		return nil, cErr
-	}
-
-	return NewNamespacedResource(res.GetOC(), res.GetKind(), newNamespace, newName), nil
+	return CreateResourceFromJSON(res.GetOC(), res.GetKind(), newName, newNamespace, jsonRes)
 }
 
 // DEPRECATED, use generateTempFilePath instead
@@ -622,7 +626,7 @@ func QuoteIfNotJSON(s string) string {
 }
 
 // WorkersCanBeScaled returns true if worker nodes can be scaled using machinesets
-func WorkersCanBeScaled(oc *exutil.CLI) (bool, error) {
+func WorkersCanBeScaled(oc *exutil.CLI, apiTypes ...MachineAPIType) (bool, error) {
 	platform := exutil.CheckPlatform(oc)
 	logger.Infof("Checking if in this cluster workers can be scaled using machinesets")
 
@@ -638,22 +642,22 @@ func WorkersCanBeScaled(oc *exutil.CLI) (bool, error) {
 		return false, nil
 	}
 
-	// Get all machinesets
-	msl, err := NewMachineSetList(oc.AsAdmin(), MachineAPINamespace).GetAll()
+	// Get all managed machine resources
+	allMs, err := GetAllManagedMachineResources(oc, apiTypes...)
 	if err != nil {
-		logger.Errorf("Error getting a list of MachineSet resources")
+		logger.Errorf("Error getting a list of ManagedMachineResources")
 		return false, err
 	}
 
-	// If there is no machineset then clearly we can't use them to scale the workers
-	if len(msl) == 0 {
+	// If there are no managed machine resources then clearly we can't use them to scale the workers
+	if len(allMs) == 0 {
 		logger.Infof("No machineset configured. Nodes cannot be scaled")
 		return false, nil
 	}
 
 	totalworkers := 0
-	for _, ms := range msl {
-		replicas, err := ms.Get(`{.spec.replicas}`)
+	for _, ms := range allMs {
+		replicas, err := ms.GetReplicaOfSpec()
 		if err != nil {
 			logger.Errorf("Error getting the number of replicas in %s", ms)
 			return false, err
@@ -677,8 +681,8 @@ func WorkersCanBeScaled(oc *exutil.CLI) (bool, error) {
 }
 
 // SkipTestIfWorkersCannotBeScaled skips the current test if the worker pool cannot be scaled via machineset
-func SkipTestIfWorkersCannotBeScaled(oc *exutil.CLI) {
-	canBeScaled, err := WorkersCanBeScaled(oc)
+func SkipTestIfWorkersCannotBeScaled(oc *exutil.CLI, apiTypes ...MachineAPIType) {
+	canBeScaled, err := WorkersCanBeScaled(oc, apiTypes...)
 	o.ExpectWithOffset(1, err).NotTo(o.HaveOccurred(), "Error deciding if worker nodes can be scaled using machinesets")
 
 	if !canBeScaled {
@@ -1257,17 +1261,7 @@ func getMachineConfigControllerPod(oc *exutil.CLI) (string, error) {
 // skipTestIfNotIPI skips the test if the cluster is not IPI
 func skipTestIfNotIPI(oc *exutil.CLI) {
 	// We assume that if nodes cannot be scaled then the cluster is UPI
-	skipTestIfWorkersCannotBeScaled(oc)
-}
-
-// skipTestIfWorkersCannotBeScaled skips the current test if the worker pool cannot be scaled via machineset
-func skipTestIfWorkersCannotBeScaled(oc *exutil.CLI) {
-	canBeScaled, err := WorkersCanBeScaled(oc)
-	o.ExpectWithOffset(1, err).NotTo(o.HaveOccurred(), "Error decidign if worker nodes can be scaled using machinesets")
-
-	if !canBeScaled {
-		g.Skip("Worker nodes cannot be scaled using machinesets. This test cannot be execute if workers cannot be scaled via machineset, IPI clusters.")
-	}
+	SkipTestIfWorkersCannotBeScaled(oc)
 }
 
 // getAllKubeProxyPod returns the kube-rbac-proxy- pod for given namespace
@@ -1446,13 +1440,12 @@ func filterTimestampFromLogs(logs string, numberOfTimestamp int) []string {
 	return regexp.MustCompile(`(?m)\b[0-9]{1,2}:[0-9]{1,2}:[0-9]{1,2}\.[0-9]{1,6}\b`).FindAllString(logs, numberOfTimestamp)
 }
 
-// AddToAllMachineSets adds a delta to all MachineSets replicas and wait for the MachineSets to be ready
+// AddToAllMachineSets adds a delta to all ManagedMachineResources replicas and wait for them to be ready
 func AddToAllMachineSets(oc *exutil.CLI, delta int) error {
-	allMs, err := NewMachineSetList(oc.AsAdmin(), "openshift-machine-api").GetAll()
-	o.Expect(err).NotTo(o.HaveOccurred())
+	allMs := OrFail[[]ManagedMachineResource](GetAllManagedMachineResources(oc))
 
 	var addErr error
-	modifiedMSs := []*MachineSet{}
+	modifiedMSs := []ManagedMachineResource{}
 	for _, ms := range allMs {
 		addErr = ms.AddToScale(delta)
 		if addErr == nil {

@@ -80,10 +80,30 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 	// Removed tests: PolarionID:63894 (4.1), PolarionID:77051 (4.3), PolarionID:76471 (4.12), PolarionID:52822 (4.5)
 
 	// 4.13 is the oldest boot image supported. Starting in 4.22 we will no longer fix any bootimage related bugs from bootimages earlier than 4.13
+	// OCPBUGS-112619: 4.13 boot images lack composefs support and fail to join rhel-10 clusters
+	// (ostree-prepare-root fails to mount composefs after the first-boot update). Only run on rhel-9.
 	g.It("[PolarionID:89097][OTP] Scaleup using 4.13 cloud image", g.Label("Platform:aws", "Platform:gce", "Platform:vsphere"), func() {
 		var (
 			imageVersion = "4.13"
 			numNewNodes  = 1 // the number of nodes scaled up in the new Machineset
+		)
+
+		skipTestIfSupportedPlatformNotMatched(oc, AWSPlatform, GCPPlatform, VspherePlatform)
+
+		effectiveStream := exutil.OrFail[string](GetEffectiveOsImageStream(wMcp))
+		if effectiveStream == OSImageStreamRHEL10 {
+			g.Skip(fmt.Sprintf("Skipping: 4.13 boot images are incompatible with %s (OCPBUGS-112619)", effectiveStream))
+		}
+
+		SimpleScaleUPTest(oc, wMcp, imageVersion, getUserDataIgnitionVersionFromOCPVersion(imageVersion), numNewNodes)
+	})
+
+	// OCPBUGS-112619: 4.16 is the first boot image version with composefs support,
+	// making it the oldest version that can join both rhel-9 and rhel-10 clusters.
+	g.It("[PolarionID:90923][OTP] Scaleup using 4.16 cloud image", g.Label("Platform:aws", "Platform:gce", "Platform:vsphere"), func() {
+		var (
+			imageVersion = "4.16"
+			numNewNodes  = 1
 		)
 
 		skipTestIfSupportedPlatformNotMatched(oc, AWSPlatform, GCPPlatform, VspherePlatform)
@@ -101,12 +121,8 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 			numNewNodes       = 1
 		)
 
-		defer wMcp.waitForComplete()
-
 		exutil.By("Scale up a machineset")
-		allMs, err := NewMachineSetList(oc.AsAdmin(), MachineAPINamespace).GetAll()
-		o.Expect(err).NotTo(o.HaveOccurred(), "Error getting a list of MachineSet resources")
-		ms := allMs[0]
+		ms := OrFail[ManagedMachineResource](GetValidManagedMachineResource(oc.AsAdmin()))
 
 		initialMsNodes, err := ms.GetNodes()
 		o.Expect(err).NotTo(o.HaveOccurred(), "Error getting a list of nodes that belong to machineset %s", ms.GetName())
@@ -114,7 +130,12 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		initialNumMsNodes := len(initialMsNodes)
 
 		logger.Infof("Scaling up machineset %s by 1", ms.GetName())
-		defer func() { _ = ms.ScaleTo(initialNumMsNodes) }()
+		defer SafeCleanup(func() {
+			o.Expect(ms.ScaleTo(initialNumMsNodes)).NotTo(o.HaveOccurred(),
+				"Error scaling down MachineSet %s", ms.GetName())
+			o.Expect(wMcp.WaitForPoolToBeSettled(initialNumWorkers)).To(o.Succeed(),
+				"MCP counts did not settle after scale-down.\n%s", wMcp.PrettyString())
+		})
 		o.Expect(ms.ScaleTo(initialNumMsNodes+numNewNodes)).NotTo(
 			o.HaveOccurred(),
 			"Error scaling up MachineSet %s", ms.GetName())
@@ -128,7 +149,8 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		exutil.By("Check that worker pool is increased and updated")
 		o.Eventually(wMcp.GetNodesOrFail, "5m", "30s").Should(o.HaveLen(initialNumWorkers+numNewNodes),
 			"The worker pool has not added the new nodes created by the new Machineset.\n%s", wMcp.PrettyString())
-		wMcp.waitForComplete()
+		o.Expect(wMcp.WaitForPoolToBeSettled(initialNumWorkers+numNewNodes)).To(o.Succeed(),
+			"MCP counts did not settle after scale-up.\n%s", wMcp.PrettyString())
 		logger.Infof("OK!\n")
 
 		exutil.By("Check that the sshkey exists in all nodes")
@@ -155,8 +177,6 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 
 		// skip the test if fips is not enabled
 		skipTestIfFIPSIsNotEnabled(oc)
-
-		defer wMcp.waitForComplete()
 
 		exutil.By("Rotate MCS certificate")
 		initialMCSPods, err := GetMCSPodNames(oc.AsAdmin())
@@ -210,9 +230,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		logger.Infof("OK!\n")
 
 		exutil.By("Scale up a machineset")
-		allMs, err := NewMachineSetList(oc.AsAdmin(), MachineAPINamespace).GetAll()
-		o.Expect(err).NotTo(o.HaveOccurred(), "Error getting a list of MachineSet resources")
-		ms := allMs[0]
+		ms := OrFail[ManagedMachineResource](GetValidManagedMachineResource(oc.AsAdmin()))
 
 		initialMsNodes, err := ms.GetNodes()
 		o.Expect(err).NotTo(o.HaveOccurred(), "Error getting a list of nodes that belong to machineset %s", ms.GetName())
@@ -220,7 +238,12 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		initialNumMsNodes := len(initialMsNodes)
 
 		logger.Infof("Scaling up machineset %s by 1", ms.GetName())
-		defer func() { _ = ms.ScaleTo(initialNumMsNodes) }()
+		defer SafeCleanup(func() {
+			o.Expect(ms.ScaleTo(initialNumMsNodes)).NotTo(o.HaveOccurred(),
+				"Error scaling down MachineSet %s", ms.GetName())
+			o.Expect(wMcp.WaitForPoolToBeSettled(initialNumWorkers)).To(o.Succeed(),
+				"MCP counts did not settle after scale-down.\n%s", wMcp.PrettyString())
+		})
 		o.Expect(ms.ScaleTo(initialNumMsNodes+numNewNodes)).NotTo(
 			o.HaveOccurred(),
 			"Error scaling up MachineSet %s", ms.GetName())
@@ -234,7 +257,8 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		exutil.By("Check that worker pool is increased and updated")
 		o.Eventually(wMcp.GetNodesOrFail, "5m", "30s").Should(o.HaveLen(initialNumWorkers+numNewNodes),
 			"The worker pool has not added the new nodes created by the new Machineset.\n%s", wMcp.PrettyString())
-		wMcp.waitForComplete()
+		o.Expect(wMcp.WaitForPoolToBeSettled(initialNumWorkers+numNewNodes)).To(o.Succeed(),
+			"MCP counts did not settle after scale-up.\n%s", wMcp.PrettyString())
 		logger.Infof("All nodes are up and ready!")
 		logger.Infof("OK!\n")
 
@@ -267,17 +291,17 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		logger.Infof("OK!\n")
 
 		exutil.By("Scale up a machineset")
-		allMs, err := NewMachineSetList(oc.AsAdmin(), MachineAPINamespace).GetAll()
-		o.Expect(err).NotTo(o.HaveOccurred(), "Error getting a list of MachineSet resources")
-		ms := allMs[0]
+		ms := OrFail[ManagedMachineResource](GetValidManagedMachineResource(oc.AsAdmin()))
 
 		initialNumMsNodes := len(ms.GetNodesOrFail())
 
 		logger.Infof("Scaling up machineset %s by %d", ms.GetName(), numNewNodes)
-		defer func() {
-			_ = ms.ScaleTo(initialNumMsNodes)
-			wMcp.waitForComplete()
-		}()
+		defer SafeCleanup(func() {
+			o.Expect(ms.ScaleTo(initialNumMsNodes)).NotTo(o.HaveOccurred(),
+				"Error scaling down MachineSet %s", ms.GetName())
+			o.Expect(wMcp.WaitForPoolToBeSettled(initialNumWorkers)).To(o.Succeed(),
+				"MCP counts did not settle after scale-down.\n%s", wMcp.PrettyString())
+		})
 		o.Expect(ms.ScaleTo(initialNumMsNodes+numNewNodes)).NotTo(
 			o.HaveOccurred(),
 			"Error scaling up MachineSet %s", ms.GetName())
@@ -286,7 +310,8 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		exutil.By("Check that worker pool is increased and updated")
 		o.Eventually(wMcp.GetNodesOrFail, "15m", "30s").Should(o.HaveLen(initialNumWorkers+numNewNodes),
 			"The worker pool has not added the new nodes created by the new Machineset.\n%s", wMcp.PrettyString())
-		wMcp.waitForComplete()
+		o.Expect(wMcp.WaitForPoolToBeSettled(initialNumWorkers+numNewNodes)).To(o.Succeed(),
+			"MCP counts did not settle after scale-up.\n%s", wMcp.PrettyString())
 		logger.Infof("All nodes are up and ready!")
 		logger.Infof("OK!\n")
 
@@ -303,7 +328,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 	})
 })
 
-func cloneMachineSet(oc *exutil.CLI, ms *MachineSet, newMsName, imageVersion, ignitionVersion string) *MachineSet {
+func cloneMachineSet(oc *exutil.CLI, ms ManagedMachineResource, newMsName, imageVersion, ignitionVersion string) (ManagedMachineResource, error) {
 	var (
 		newSecretName = getClonedSecretName(newMsName)
 		platform      = exutil.CheckPlatform(oc.AsAdmin())
@@ -313,63 +338,77 @@ func cloneMachineSet(oc *exutil.CLI, ms *MachineSet, newMsName, imageVersion, ig
 	exutil.By("Duplicate a MachineSet resource")
 	logger.Infof("Create a new machineset that will use base image %s and ignition version %s", imageVersion, ignitionVersion)
 	newMs, dErr := ms.Duplicate(newMsName)
-	o.Expect(dErr).NotTo(o.HaveOccurred(), "Error duplicating MachineSet %s -n %s", ms.GetName(), ms.GetNamespace())
+	if dErr != nil {
+		return newMs, fmt.Errorf("error duplicating MachineSet %s -n %s: %w", ms.GetName(), ms.GetNamespace(), dErr)
+	}
 	logger.Infof("OK!\n")
 
 	// Create a new secret using the given ignition version
 	exutil.By(fmt.Sprintf("Create a new secret with %s ignition version", ignitionVersion))
-	currentSecret := ms.GetOrFail(`{.spec.template.spec.providerSpec.value.userDataSecret.name}`)
-	logger.Infof("Duplicating secret %s with new name %s", currentSecret, newSecretName)
+	managedSecret, csErr := ms.GetManagedUserDataSecret()
+	if csErr != nil {
+		return newMs, fmt.Errorf("error getting user-data secret from %s: %w", ms.GetName(), csErr)
+	}
+	logger.Infof("Duplicating secret %s with new name %s", managedSecret.GetName(), newSecretName)
 
 	modifyUserData := func(userData string) (string, error) { return convertUserDataToNewVersion(userData, ignitionVersion) }
-	clonedSecret, sErr := duplicateMachinesetSecret(oc, currentSecret, newSecretName, modifyUserData, nil)
-	o.Expect(sErr).NotTo(o.HaveOccurred(), "Error duplicating machine-api secret")
-	o.Expect(clonedSecret).To(Exist(), "The secret was not duplicated for machineset %s", newMs)
+	clonedSecret, sErr := managedSecret.Duplicate(newSecretName, modifyUserData)
+	if sErr != nil {
+		return newMs, fmt.Errorf("error duplicating user-data secret: %w", sErr)
+	}
+	if !clonedSecret.Exists() {
+		return newMs, fmt.Errorf("the secret was not duplicated for machineset %s", newMs)
+	}
 	logger.Infof("OK!\n")
 
 	// Get the right base image name from the rhcos json info stored in the github repositories
 	exutil.By(fmt.Sprintf("Get the base image for version %s", imageVersion))
-	rhcosHandler, err := GetRHCOSHandler(platform)
-	o.Expect(err).NotTo(o.HaveOccurred(), "Error getting the rhcos handler")
-
-	architecture, err := ms.GetArchitecture()
-	o.Expect(err).NotTo(o.HaveOccurred(), "Error getting the arechitecture from machineset %s", ms.GetName())
+	arch, err := ms.GetArchitecture()
+	if err != nil {
+		return newMs, fmt.Errorf("error getting the architecture from machineset %s: %w", ms.GetName(), err)
+	}
 
 	stream := ms.GetOSStream()
 	logger.Infof("MachineSet %s is using OS stream %s", ms.GetName(), stream)
 
-	baseImage, err := rhcosHandler.GetBaseImageFromRHCOSImageInfo(imageVersion, stream, architecture, getCurrentRegionOrFail(oc.AsAdmin()))
-	o.Expect(err).NotTo(o.HaveOccurred(), "Error getting the base image")
+	baseImage, err := GetBaseImageFromRHCOSImageInfo(platform, imageVersion, stream, arch, getCurrentRegionOrFail(oc.AsAdmin()))
+	if err != nil {
+		return newMs, fmt.Errorf("error getting the base image: %w", err)
+	}
 	logger.Infof("Using base image %s", baseImage)
 
-	baseImageURL, err := rhcosHandler.GetBaseImageURLFromRHCOSImageInfo(imageVersion, stream, architecture)
-	o.Expect(err).NotTo(o.HaveOccurred(), "Error getting the base image URL")
+	baseImageURL, err := GetBaseImageURLFromRHCOSImageInfo(platform, imageVersion, stream, arch)
+	if err != nil {
+		return newMs, fmt.Errorf("error getting the base image URL: %w", err)
+	}
 
 	// In vshpere we will upload the image. To avoid collisions we will add prefix to identify our image
 	if platform == VspherePlatform {
 		baseImage = "mcotest-" + baseImage
 	}
-	o.Expect(
-		uploadBaseImageToCloud(ms, platform, baseImageURL, baseImage),
-	).To(o.Succeed(), "Error uploading the base image %s to the cloud", baseImageURL)
+	if err := uploadBaseImageToCloud(ms, platform, baseImageURL, baseImage); err != nil {
+		return newMs, fmt.Errorf("error uploading the base image %s to the cloud: %w", baseImageURL, err)
+	}
 	logger.Infof("OK!\n")
 
 	// Set the new boot base image
 	exutil.By(fmt.Sprintf("Configure the duplicated MachineSet to use the %s boot image", baseImage))
-	o.Expect(newMs.SetCoreOsBootImage(baseImage)).To(o.Succeed(),
-		"There was an error while patching the new base image in %s", newMs)
+	if err := newMs.SetCoreOsBootImage(baseImage); err != nil {
+		return newMs, fmt.Errorf("error patching the new base image in %s: %w", newMs, err)
+	}
 	logger.Infof("OK!\n")
 
 	// Use new secret
 	exutil.By("Configure the duplicated MachineSet to use the new secret")
-	o.Expect(newMs.SetUserDataSecret(newSecretName)).To(o.Succeed(),
-		"Error patching MachineSet %s to use the new secret %s", newMs.GetName(), newSecretName)
+	if err := newMs.SetUserDataSecret(newSecretName); err != nil {
+		return newMs, fmt.Errorf("error patching MachineSet %s to use the new secret %s: %w", newMs.GetName(), newSecretName, err)
+	}
 	logger.Infof("OK!\n")
 
-	return newMs
+	return newMs, nil
 }
 
-func removeClonedMachineSet(ms *MachineSet, mcp *MachineConfigPool, expectedNumWorkers int) {
+func removeClonedMachineSet(ms ManagedMachineResource, mcp *MachineConfigPool, expectedNumWorkers int) {
 	if ms.Exists() {
 		logger.Infof("Scaling %s machineset to zero", ms.GetName())
 		o.Expect(ms.ScaleTo(0)).To(o.Succeed(),
@@ -383,16 +422,18 @@ func removeClonedMachineSet(ms *MachineSet, mcp *MachineConfigPool, expectedNumW
 			"Error deleting MachineSet %s", ms.GetName())
 
 		if expectedNumWorkers >= 0 {
-			exutil.By("Check that worker pool is increased and updated")
+			exutil.By("Check that worker pool has the right number of ready nodes after scale-down")
 			// Before calling mcp.GetNodes we wait for the MachineCount number to settle, to avoid a panic due to nodes disappearing while we calculate the number of nodes
-			o.Eventually(mcp.getMachineCount, "5m", "30s").Should(o.Equal(expectedNumWorkers),
+			o.Eventually(mcp.GetMachineCountStatusAsInt, "5m", "30s").Should(o.Equal(expectedNumWorkers),
 				"The MachineCount has not the expected value in pool:\n%s", mcp.PrettyString())
 			o.Eventually(mcp.GetNodes, "5m", "30s").Should(o.HaveLen(expectedNumWorkers),
 				"The number of nodes is not the expected one in pool:\n%s", mcp.PrettyString())
+			o.Expect(mcp.WaitForPoolToBeSettled(expectedNumWorkers)).To(o.Succeed(),
+				"MCP counts did not settle after scale-down.\n%s", mcp.PrettyString())
 		}
 	}
 
-	clonedSecret := NewSecret(ms.oc, MachineAPINamespace, getClonedSecretName(ms.GetName()))
+	clonedSecret := NewSecret(ms.GetOC(), ms.GetNamespace(), getClonedSecretName(ms.GetName()))
 	if clonedSecret.Exists() {
 		logger.Infof("Removing %s secret", clonedSecret)
 		o.Expect(clonedSecret.Delete()).To(o.Succeed(),
@@ -472,16 +513,17 @@ func SimpleScaleUPTest(oc *exutil.CLI, mcp *MachineConfigPool, imageVersion, ign
 		logger.Infof("OK!\n")
 	}
 
+	logger.Infof("Create a new MachineSet using the right base image")
+	ms := OrFail[ManagedMachineResource](GetValidManagedMachineResource(oc.AsAdmin()))
+	newMs, cloneErr := cloneMachineSet(oc.AsAdmin(), ms, newMsName, imageVersion, ignitionVersion)
+
 	defer SafeCleanup(func() {
-		newMs := NewMachineSet(oc.AsAdmin(), MachineAPINamespace, newMsName)
-		removeClonedMachineSet(newMs, mcp, initialNumWorkers)
+		if newMs != nil {
+			removeClonedMachineSet(newMs, mcp, initialNumWorkers)
+		}
 	})
 
-	logger.Infof("Create a new MachineSet using the right base image")
-	allMs, err := NewMachineSetList(oc.AsAdmin(), MachineAPINamespace).GetAll()
-	o.Expect(err).NotTo(o.HaveOccurred(), "Error getting a list of MachineSet resources")
-	ms := allMs[0]
-	newMs := cloneMachineSet(oc.AsAdmin(), ms, newMsName, imageVersion, ignitionVersion)
+	o.Expect(cloneErr).NotTo(o.HaveOccurred(), "Error cloning machineset")
 
 	exutil.By("Scale MachineSet up")
 	logger.Infof("Scaling up machineset %s", newMs.GetName())
@@ -495,7 +537,8 @@ func SimpleScaleUPTest(oc *exutil.CLI, mcp *MachineConfigPool, imageVersion, ign
 	exutil.By("Check that worker pool is increased and updated")
 	o.Eventually(mcp.GetNodesOrFail, "5m", "30s").Should(o.HaveLen(initialNumWorkers+numNewNodes),
 		"The worker pool has not added the new nodes created by the new Machineset.\n%s", mcp.PrettyString())
-	mcp.waitForComplete()
+	o.Expect(mcp.WaitForPoolToBeSettled(initialNumWorkers+numNewNodes)).To(o.Succeed(),
+		"MCP counts did not settle after scale-up.\n%s", mcp.PrettyString())
 	logger.Infof("OK!\n")
 
 	exutil.By("Scale down and remove the cloned Machineset")
@@ -508,144 +551,115 @@ func getClonedSecretName(msName string) string {
 	return clonedPrefix + msName
 }
 
-func GetRHCOSHandler(platform string) (RHCOSHandler, error) {
+func GetBaseImageFromRHCOSImageInfo(platform, version, stream string, arch architecture.Architecture, region string) (string, error) {
+	stringArch := arch.GNUString()
+
 	switch platform {
 	case AWSPlatform:
-		return AWSRHCOSHandler{}, nil
+		rhcosImageInfo, err := getRHCOSImagesInfo(version, stream)
+		if err != nil {
+			return "", err
+		}
+
+		if region == "" {
+			return "", fmt.Errorf("region cannot have an empty value when we try to get the base image in platform %s", platform)
+		}
+
+		var imagePath string
+		if CompareVersions(version, "<", "4.10") {
+			imagePath = `amis.` + region + `.hvm`
+		} else {
+			imagePath = fmt.Sprintf("architectures.%s.images.%s.regions.%s.image", stringArch, platform, region)
+		}
+
+		logger.Infof("Looking for rhcos base image info in path %s", imagePath)
+		baseImage := gjson.Get(rhcosImageInfo, imagePath)
+		if !baseImage.Exists() {
+			logger.Infof("rhcos info:\n%s", rhcosImageInfo)
+			return "", fmt.Errorf("could not find the base image for version <%s> in platform <%s> architecture <%s> and region <%s> with path %s",
+				version, platform, arch, region, imagePath)
+		}
+		return baseImage.String(), nil
+
 	case GCPPlatform:
-		return GCPRHCOSHandler{}, nil
+		if CompareVersions(version, "=", "4.1") {
+			return "", fmt.Errorf("there is no image base image supported for platform %s in version %s", platform, version)
+		}
+
+		rhcosImageInfo, err := getRHCOSImagesInfo(version, stream)
+		if err != nil {
+			return "", err
+		}
+
+		var imagePath, projectPath string
+		if CompareVersions(version, "<", "4.10") {
+			imagePath = "gcp.image"
+			projectPath = "gcp.project"
+		} else {
+			imagePath = fmt.Sprintf("architectures.%s.images.%s.name", stringArch, platform)
+			projectPath = fmt.Sprintf("architectures.%s.images.%s.project", stringArch, platform)
+		}
+
+		logger.Infof("Looking for rhcos base image name in path %s", imagePath)
+		baseImage := gjson.Get(rhcosImageInfo, imagePath)
+		if !baseImage.Exists() {
+			logger.Infof("rhcos info:\n%s", rhcosImageInfo)
+			return "", fmt.Errorf("could not find the base image for version <%s> in platform <%s> architecture <%s> and region <%s> with path %s",
+				version, platform, arch, region, imagePath)
+		}
+
+		logger.Infof("Looking for rhcos base image project in path %s", projectPath)
+		project := gjson.Get(rhcosImageInfo, projectPath)
+		if !project.Exists() {
+			logger.Infof("rhcos info:\n%s", rhcosImageInfo)
+			return "", fmt.Errorf("could not find the project where the base image is stored with version <%s> in platform <%s> architecture <%s> and region <%s> with path %s",
+				version, platform, arch, region, projectPath)
+		}
+
+		return fmt.Sprintf("projects/%s/global/images/%s", project.String(), baseImage.String()), nil
+
 	case VspherePlatform:
-		return VsphereRHCOSHandler{}, nil
+		baseImageURL, err := GetBaseImageURLFromRHCOSImageInfo(platform, version, stream, arch)
+		if err != nil {
+			return "", err
+		}
+		return path.Base(baseImageURL), nil
+
 	default:
-		return nil, fmt.Errorf("platform %s is not supported and cannot get RHCOSHandler", platform)
+		return "", fmt.Errorf("platform %s is not supported for getting RHCOS base image", platform)
 	}
 }
 
-type RHCOSHandler interface {
-	GetBaseImageFromRHCOSImageInfo(version, stream string, arch architecture.Architecture, region string) (string, error)
-	GetBaseImageURLFromRHCOSImageInfo(version, stream string, arch architecture.Architecture) (string, error)
-}
+// GetBaseImageURLFromRHCOSImageInfo returns the download URL for the RHCOS base image
+// for the given platform, version, stream and architecture from the RHCOS image metadata.
+func GetBaseImageURLFromRHCOSImageInfo(platform, version, stream string, arch architecture.Architecture) (string, error) {
+	var platformKey, format string
+	switch platform {
+	case AWSPlatform:
+		platformKey, format = "aws", "vmdk.gz"
+	case GCPPlatform:
+		platformKey, format = "gcp", "tar.gz"
+	case VspherePlatform:
+		platformKey, format = "vmware", "ova"
+	default:
+		return "", fmt.Errorf("platform %s is not supported for getting RHCOS base image URL", platform)
+	}
 
-type AWSRHCOSHandler struct{}
+	stringArch := arch.GNUString()
+	olderThan410 := CompareVersions(version, "<", "4.10")
 
-func (aws AWSRHCOSHandler) GetBaseImageFromRHCOSImageInfo(version, stream string, arch architecture.Architecture, region string) (string, error) {
-	var (
-		path       string
-		stringArch = arch.GNUString()
-		platform   = AWSPlatform
-	)
-
+	// Fetch the RHCOS image metadata JSON from the github repositories for the given version and stream
 	rhcosImageInfo, err := getRHCOSImagesInfo(version, stream)
 	if err != nil {
 		return "", err
 	}
 
-	if region == "" {
-		return "", fmt.Errorf("region cannot have an empty value when we try to get the base image in platform %s", platform)
-	}
-	if CompareVersions(version, "<", "4.10") {
-		path = `amis.` + region + `.hvm`
-	} else {
-		path = fmt.Sprintf("architectures.%s.images.%s.regions.%s.image", stringArch, platform, region)
-
-	}
-
-	logger.Infof("Looking for rhcos base image info in path %s", path)
-	baseImage := gjson.Get(rhcosImageInfo, path)
-	if !baseImage.Exists() {
-		logger.Infof("rhcos info:\n%s", rhcosImageInfo)
-		return "", fmt.Errorf("could not find the base image for version <%s> in platform <%s> architecture <%s> and region <%s> with path %s",
-			version, platform, arch, region, path)
-	}
-	return baseImage.String(), nil
-}
-
-func (aws AWSRHCOSHandler) GetBaseImageURLFromRHCOSImageInfo(version, stream string, arch architecture.Architecture) (string, error) {
-	return getBaseImageURLFromRHCOSImageInfo(version, stream, "aws", "vmdk.gz", arch.GNUString())
-}
-
-type GCPRHCOSHandler struct{}
-
-func (gcp GCPRHCOSHandler) GetBaseImageFromRHCOSImageInfo(version, stream string, arch architecture.Architecture, region string) (string, error) {
-	var (
-		imagePath   string
-		projectPath string
-		stringArch  = arch.GNUString()
-		platform    = GCPPlatform
-	)
-
-	if CompareVersions(version, "=", "4.1") {
-		return "", fmt.Errorf("there is no image base image supported for platform %s in version %s", platform, version)
-	}
-
-	rhcosImageInfo, err := getRHCOSImagesInfo(version, stream)
-	if err != nil {
-		return "", err
-	}
-
-	if CompareVersions(version, "<", "4.10") {
-		imagePath = "gcp.image"
-		projectPath = "gcp.project"
-	} else {
-		imagePath = fmt.Sprintf("architectures.%s.images.%s.name", stringArch, platform)
-		projectPath = fmt.Sprintf("architectures.%s.images.%s.project", stringArch, platform)
-	}
-
-	logger.Infof("Looking for rhcos base image name in path %s", imagePath)
-	baseImage := gjson.Get(rhcosImageInfo, imagePath)
-	if !baseImage.Exists() {
-		logger.Infof("rhcos info:\n%s", rhcosImageInfo)
-		return "", fmt.Errorf("could not find the base image for version <%s> in platform <%s> architecture <%s> and region <%s> with path %s",
-			version, platform, arch, region, imagePath)
-	}
-
-	logger.Infof("Looking for rhcos base image project in path %s", projectPath)
-	project := gjson.Get(rhcosImageInfo, projectPath)
-	if !project.Exists() {
-		logger.Infof("rhcos info:\n%s", rhcosImageInfo)
-		return "", fmt.Errorf("could not find the project where the base image is stored with version <%s> in platform <%s> architecture <%s> and region <%s> with path %s",
-			version, platform, arch, region, projectPath)
-	}
-
-	return fmt.Sprintf("projects/%s/global/images/%s", project.String(), baseImage.String()), nil
-}
-
-func (gcp GCPRHCOSHandler) GetBaseImageURLFromRHCOSImageInfo(version, stream string, arch architecture.Architecture) (string, error) {
-	return getBaseImageURLFromRHCOSImageInfo(version, stream, "gcp", "tar.gz", arch.GNUString())
-}
-
-type VsphereRHCOSHandler struct{}
-
-func (vsp VsphereRHCOSHandler) GetBaseImageFromRHCOSImageInfo(version, stream string, arch architecture.Architecture, _ string) (string, error) {
-	baseImageURL, err := vsp.GetBaseImageURLFromRHCOSImageInfo(version, stream, arch)
-	if err != nil {
-		return "", err
-	}
-
-	return path.Base(baseImageURL), nil
-}
-
-func (vsp VsphereRHCOSHandler) GetBaseImageURLFromRHCOSImageInfo(version, stream string, arch architecture.Architecture) (string, error) {
-	return getBaseImageURLFromRHCOSImageInfo(version, stream, "vmware", "ova", arch.GNUString())
-}
-
-func getBaseImageURLFromRHCOSImageInfo(version, stream, platform, format, stringArch string) (string, error) {
-	var (
-		imagePath    string
-		baseURIPath  string
-		olderThan410 = CompareVersions(version, "<", "4.10")
-	)
-
-	rhcosImageInfo, err := getRHCOSImagesInfo(version, stream)
-	if err != nil {
-		return "", err
-	}
-
+	var imagePath, baseURIPath string
 	if olderThan410 {
-		imagePath = fmt.Sprintf("images.%s.path", platform)
+		imagePath = fmt.Sprintf("images.%s.path", platformKey)
 		baseURIPath = "baseURI"
 	} else {
-		imagePath = fmt.Sprintf("architectures.%s.artifacts.%s.formats.%s.disk.location", stringArch, platform, strings.ReplaceAll(format, ".", `\.`))
+		imagePath = fmt.Sprintf("architectures.%s.artifacts.%s.formats.%s.disk.location", stringArch, platformKey, strings.ReplaceAll(format, ".", `\.`))
 	}
 
 	logger.Infof("Looking for rhcos base image path name in path %s", imagePath)
@@ -653,7 +667,7 @@ func getBaseImageURLFromRHCOSImageInfo(version, stream, platform, format, string
 	if !baseImageURL.Exists() {
 		logger.Infof("rhcos info:\n%s", rhcosImageInfo)
 		return "", fmt.Errorf("could not find the base image for version <%s> in platform <%s> architecture <%s> and format <%s> with path %s",
-			version, platform, stringArch, format, imagePath)
+			version, platformKey, stringArch, format, imagePath)
 	}
 
 	if !olderThan410 {
@@ -665,13 +679,13 @@ func getBaseImageURLFromRHCOSImageInfo(version, stream, platform, format, string
 	if !baseURI.Exists() {
 		logger.Infof("rhcos info:\n%s", rhcosImageInfo)
 		return "", fmt.Errorf("could not find the base URI with version <%s> in platform <%s> architecture <%s> and format <%s> with path %s",
-			version, platform, stringArch, format, baseURIPath)
+			version, platformKey, stringArch, format, baseURIPath)
 	}
 
 	return fmt.Sprintf("%s/%s", strings.Replace(strings.Trim(baseURI.String(), "/"), "releases-art-rhcos.svc.ci.openshift.org", "rhcos.mirror.openshift.com", 1), strings.Trim(baseImageURL.String(), "/")), nil
 }
 
-func uploadBaseImageToCloud(ms *MachineSet, platform, baseImageURL, baseImage string) error {
+func uploadBaseImageToCloud(ms ManagedMachineResource, platform, baseImageURL, baseImage string) error {
 
 	switch platform {
 	case AWSPlatform:
@@ -681,7 +695,7 @@ func uploadBaseImageToCloud(ms *MachineSet, platform, baseImageURL, baseImage st
 		logger.Infof("No need to updload images in GCP")
 		return nil
 	case VspherePlatform:
-		vsInfo, err := GetVSphereConnectionInfoForMachineSet(ms)
+		vsInfo, err := ms.GetVSphereConnectionInfo()
 		if err != nil {
 			return err
 		}
