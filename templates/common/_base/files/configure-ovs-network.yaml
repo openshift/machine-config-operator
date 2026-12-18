@@ -1071,7 +1071,7 @@ contents:
         if [[ $connection == *"$MANAGED_NM_CONN_SUFFIX" ]]; then
           connections+=("$connection")
         fi
-      done < <(nmcli -g NAME c)
+      done < <($NMCLI_GET_VALUE NAME connection show)
       connections+=(ovs-if-br-ex)
       if [ -f "$extra_bridge_file" ]; then
         connections+=(ovs-if-br-ex1)
