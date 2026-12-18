@@ -234,7 +234,8 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		logger.Infof("OK!\n")
 
 		exutil.By("Verify off-cluster layering is applied on the node")
-		o.Expect(node.GetCurrentBootOSImage()).To(o.Equal(digestedImage),
+		mgr := OrFail(node.BootManager())
+		o.Expect(mgr.GetCurrentBootOSImage()).To(o.Equal(digestedImage),
 			"Node %s should be running the off-cluster osImageURL %s", node, digestedImage)
 		o.Expect(offClusterRF.Exists()).To(o.BeTrue(),
 			"%s should exist on %s after off-cluster layering", offClusterFile, node)
@@ -448,7 +449,8 @@ func ValidateSuccessfulMOSC(mosc *MachineOSConfig, checkers []Checker) {
 		currentImagePullSpec, err := mosc.GetStatusCurrentImagePullSpec()
 		o.Expect(err).NotTo(o.HaveOccurred(),
 			"Error getting the current image pull spec in %s", mosc)
-		o.Expect(node.GetCurrentBootOSImage()).To(o.Equal(currentImagePullSpec),
+		mgr := OrFail(node.BootManager())
+		o.Expect(mgr.GetCurrentBootOSImage()).To(o.Equal(currentImagePullSpec),
 			"The image installed in node %s is not the expected one", mosc)
 		logger.Infof("OK!\n")
 
@@ -508,7 +510,8 @@ func DisableOCL(mosc *MachineOSConfig) error {
 
 		mcp.waitForComplete()
 
-		o.Expect(node.GetCurrentBootOSImage()).NotTo(o.Equal(currentOSImageSpec),
+		mgr := OrFail(node.BootManager())
+		o.Expect(mgr.GetCurrentBootOSImage()).NotTo(o.Equal(currentOSImageSpec),
 			"OCL was disabled in %s but the OCL image is still used in %s", node)
 	} else {
 		logger.Infof("There is no coreos node configured in %s. We don't wait for the configuration to be applied and we don't execute any verification on the nodes", mcp)
@@ -647,7 +650,8 @@ func RebuildImageAndCheck(mosc *MachineOSConfig) {
 		newImagePullSpec := OrFail(mosc.GetStatusCurrentImagePullSpec())
 		o.Expect(newImagePullSpec).NotTo(o.Equal(currentImagePullSpec),
 			"The new image after the rebuild operation should be different fron the initial image")
-		o.Expect(node.GetCurrentBootOSImage()).To(o.Equal(newImagePullSpec),
+		mgr := OrFail(node.BootManager())
+		o.Expect(mgr.GetCurrentBootOSImage()).To(o.Equal(newImagePullSpec),
 			"The new image is not being used in node %s", node)
 		logger.Infof("OK!\n")
 	} else {

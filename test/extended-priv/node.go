@@ -16,6 +16,7 @@ import (
 	o "github.com/onsi/gomega"
 	exutil "github.com/openshift/machine-config-operator/test/extended-priv/util"
 	"github.com/openshift/machine-config-operator/test/extended-priv/util/architecture"
+	"github.com/openshift/machine-config-operator/test/extended-priv/util/bootmanager"
 	logger "github.com/openshift/machine-config-operator/test/extended-priv/util/logext"
 	"github.com/tidwall/gjson"
 	"k8s.io/apimachinery/pkg/util/wait"
@@ -67,6 +68,13 @@ func NewNodeList(oc *exutil.CLI) *NodeList {
 // String implements the Stringer interface
 func (n Node) String() string {
 	return n.GetName()
+}
+
+var bootManagerCache = bootmanager.NewDetectorCache()
+
+// BootManager returns the boot manager for this node, detecting which one is available.
+func (n *Node) BootManager() (bootmanager.Manager, error) {
+	return bootManagerCache.CachedDetect(n.GetName(), n)
 }
 
 // DebugNodeWithChroot creates a debugging session of the node with chroot
@@ -138,7 +146,7 @@ func (n *Node) DebugNodeWithChrootStd(cmd ...string) (string, string, error) {
 		}
 		stdout, stderr, err = n.oc.Run("debug").Args(cargs...).Outputs()
 		if err == nil {
-			return stdout, stderr, nil
+			break
 		}
 	}
 
@@ -466,90 +474,6 @@ func (n *Node) IsUnitEnabled(unitName string) bool {
 	}
 	logger.Infof("Unit %s enablement state is: %s ", unitName, output)
 	return strings.HasPrefix(output, "enabled")
-}
-
-// GetRpmOstreeStatus returns the rpm-ostree status in json format
-func (n *Node) GetRpmOstreeStatus(asJSON bool) (string, error) {
-	args := []string{"rpm-ostree", "status"}
-	if asJSON {
-		args = append(args, "--json")
-	}
-	stringStatus, _, err := n.DebugNodeWithChrootStd(args...)
-	logger.Debugf("json rpm-ostree status:\n%s", stringStatus)
-	return stringStatus, err
-}
-
-// GetBootedOsTreeDeployment returns the ostree deployment currently booted. In json format
-func (n *Node) GetBootedOsTreeDeployment(asJSON bool) (string, error) {
-	if asJSON {
-		stringStatus, err := n.GetRpmOstreeStatus(true)
-		if err != nil {
-			return "", err
-		}
-
-		deployments := JSON(stringStatus).Get("deployments")
-		for _, item := range deployments.Items() {
-			booted := item.Get("booted").ToBool()
-			if booted {
-				return item.AsJSONString()
-			}
-		}
-	} else {
-
-		stringStatus, err := n.GetRpmOstreeStatus(false)
-		if err != nil {
-			return "", err
-		}
-		deployments := strings.Split(stringStatus, "\n\n")
-		for _, deployment := range deployments {
-			if strings.Contains(deployment, "*") {
-				return deployment, nil
-			}
-		}
-	}
-
-	logger.Infof("WARNING! No booted deployment found in node %s", n.GetName())
-	return "", nil
-}
-
-// GetCurrentBootOSImage returns the osImage currently used to boot the node
-func (n *Node) GetCurrentBootOSImage() (string, error) {
-	deployment, err := n.GetBootedOsTreeDeployment(true)
-	if err != nil {
-		return "", fmt.Errorf("error getting the rpm-ostree status value.\n%s", err)
-	}
-
-	containerRef, jerr := JSON(deployment).GetSafe("container-image-reference")
-	if jerr != nil {
-		return "", fmt.Errorf("we cant get 'container-image-reference' from the deployment status. Wrong rpm-ostree status!.\n%s\n%s", jerr, deployment)
-	}
-
-	logger.Infof("Current booted container-image-reference: %s", containerRef)
-
-	imageSplit := strings.Split(containerRef.ToString(), ":")
-	lenImageSplit := len(imageSplit)
-	if lenImageSplit < 2 {
-		return "", fmt.Errorf("wrong container-image-reference in deployment:\n%s\n%s", err, deployment)
-	}
-
-	// remove the "ostree-unverified-registry:" part of the image
-	// remove the "containers-storage:" part of the image
-	// it can have these modifiers: ostree-unverified-image:containers-storage:quay.io/openshift-.....
-	// we need to take into account this kind of images too ->  ostree-unverified-registry:image-registry.openshift-image-registry.svc:5000/openshift-machine-config-operator/ocb-worker-image@sha256:da29d9033c...
-	image := imageSplit[lenImageSplit-2] + ":" + imageSplit[lenImageSplit-1]
-	// we need to check if the image includes the port too
-	if lenImageSplit > 2 {
-		_, err := strconv.Atoi(strings.Split(image, "/")[0])
-		// the image url includes the port. It is in the format my.doamin:port/my/path
-		if err == nil {
-			image = imageSplit[lenImageSplit-3] + ":" + image
-		}
-	}
-
-	image = strings.TrimSpace(image)
-	logger.Infof("Booted image: %s", image)
-
-	return image, nil
 }
 
 // Cordon cordons the node by running the "oc adm cordon" command
@@ -986,22 +910,6 @@ func (n *Node) IsKernelType(kernelType KernelType) (bool, error) {
 	}
 }
 
-// InstallRpm installs the rpm in the node using rpm-ostree command
-func (n *Node) InstallRpm(rpmName string) (string, error) {
-	logger.Infof("Installing rpm '%s' in node  %s", rpmName, n.GetName())
-	out, err := n.DebugNodeWithChroot("rpm-ostree", "install", rpmName)
-
-	return out, err
-}
-
-// UninstallRpm installs the rpm in the node using rpm-ostree command
-func (n *Node) UninstallRpm(rpmName string) (string, error) {
-	logger.Infof("Uninstalling rpm '%s' in node  %s", rpmName, n.GetName())
-	out, err := n.DebugNodeWithChroot("rpm-ostree", "uninstall", rpmName)
-
-	return out, err
-}
-
 // Reboot reboots the node after waiting 10 seconds. To know why look https://issues.redhat.com/browse/OCPBUGS-1306
 func (n *Node) Reboot() error {
 	afterSeconds := 1
@@ -1017,49 +925,6 @@ func (n *Node) Reboot() error {
 
 	time.Sleep(time.Duration(afterSeconds) * time.Second) // we don't return the control of the program until we make sure that the timer for the reboot has expired
 	return err
-}
-
-// IsRpmOsTreeIdle returns true if `rpm-ostree status` reports iddle state
-func (n *Node) IsRpmOsTreeIdle() (bool, error) {
-	status, err := n.GetRpmOstreeStatus(false)
-
-	if strings.Contains(status, "State: idle") {
-		return true, err
-	}
-
-	return false, err
-}
-
-// WaitUntilRpmOsTreeIsIdle waits until rpm-ostree reports an idle state. Returns an error if times out
-func (n *Node) WaitUntilRpmOsTreeIsIdle() error {
-	logger.Infof("Waiting for rpm-ostree state to be idle in node %s", n.GetName())
-
-	immediate := false
-	waitErr := wait.PollUntilContextTimeout(context.TODO(), 10*time.Second, 10*time.Minute, immediate, func(_ context.Context) (bool, error) {
-		isIddle, err := n.IsRpmOsTreeIdle()
-		if err == nil {
-			if isIddle {
-				return true, nil
-			}
-			return false, nil
-		}
-
-		logger.Infof("Error waiting for rpm-ostree status to report idle state: %s.\nTry next round", err)
-		return false, nil
-	})
-
-	if waitErr != nil {
-		logger.Errorf("Timeout while waiting for rpm-ostree status to report idle state in node %s. Error: %s",
-			n.GetName(),
-			waitErr)
-	}
-
-	return waitErr
-}
-
-// CancelRpmOsTreeTransactions cancels rpm-ostree transactions
-func (n *Node) CancelRpmOsTreeTransactions() (string, error) {
-	return n.DebugNodeWithChroot("rpm-ostree", "cancel")
 }
 
 // CopyFromLocal Copy a local file or directory to the node
@@ -1483,13 +1348,6 @@ func (n *Node) DnfDownload(pkg, dir string) (string, error) {
 	return fullPkgName, nil
 }
 
-// OSReset resets the OS in the node using rpm-ostree reset
-func (n *Node) OSReset() error {
-	logger.Infof("Resetting the OS in node %s", n)
-	_, err := n.DebugNodeWithChroot("rpm-ostree", "reset")
-	return err
-}
-
 // GetAll returns a []*Node list with all existing nodes
 func (nl *NodeList) GetAll() ([]*Node, error) {
 	allNodeResources, err := nl.ResourceList.GetAll()
@@ -1615,15 +1473,36 @@ func FixRebootInNode(node *Node) error {
 	return err
 }
 
-// BreakRebaseInNode breaks the rpm-ostree rebase process in a node
+// BreakRebaseInNode breaks the boot manager rebase process in a node
 func BreakRebaseInNode(node *Node) error {
-	logger.Infof("Breaking rpm-ostree rebase process in node %s", node.GetName())
-	return ReplaceRpmOstree(node, generateTemplateAbsolutePath("rpm-ostree-force-pivot-error.sh"))
+	mgr := OrFail(node.BootManager())
+	var script string
+	switch mgr.Kind() {
+	case bootmanager.RpmOstree:
+		script = generateTemplateAbsolutePath("rpm-ostree-force-pivot-error.sh")
+	default:
+		return fmt.Errorf("no pivot error sabotage script for boot manager %q", mgr.Kind())
+	}
+	return bootmanager.ReplaceBinary(mgr, node, script)
 }
 
-// FixRebaseInNode fixes the rpm-ostree rebase process in a node
-func FixRebaseInNode(node *Node) error {
-	return RestoreRpmOstree(node)
+// FixBootManagerInNode undoes a previous BreakRebaseInNode or BreakInstallsInNode call
+func FixBootManagerInNode(node *Node) error {
+	mgr := OrFail(node.BootManager())
+	return bootmanager.RestoreBinary(mgr, node)
+}
+
+// BreakInstallsInNode replaces the boot manager binary with a fake that silently succeeds on install/override commands
+func BreakInstallsInNode(node *Node) error {
+	mgr := OrFail(node.BootManager())
+	var script string
+	switch mgr.Kind() {
+	case bootmanager.RpmOstree:
+		script = generateTemplateAbsolutePath("rpm-ostree-fake-install-noop.sh")
+	default:
+		return fmt.Errorf("no install noop sabotage script for boot manager %q", mgr.Kind())
+	}
+	return bootmanager.ReplaceBinary(mgr, node, script)
 }
 
 // GetOperatorNode returns the node running the MCO operator pod
@@ -1719,21 +1598,6 @@ func (n *Node) GetIrreconcilableChanges() (string, error) {
 	return irreconcilableChanges, nil
 }
 
-// GetRHCOSVersion returns the RHCOS version of the node
-func (n *Node) GetRHCOSVersion() (string, error) {
-	deployment, err := n.GetBootedOsTreeDeployment(true)
-	if err != nil {
-		return "", fmt.Errorf("failed to get booted ostree deployment from node %s: %w", n.GetName(), err)
-	}
-
-	rhcosVersion := gjson.Get(deployment, "version").String()
-	if rhcosVersion == "" {
-		return "", fmt.Errorf("RHCOS version is empty for node %s", n.GetName())
-	}
-
-	return rhcosVersion, nil
-}
-
 // FilterSchedulableNodesOrFail removes from a list of nodes the nodes that are not schedulable
 func FilterSchedulableNodesOrFail(nodes []*Node) []*Node {
 	returnNodes := []*Node{}
@@ -1747,35 +1611,8 @@ func FilterSchedulableNodesOrFail(nodes []*Node) []*Node {
 }
 
 const (
-	fakeRpmOstreeRemotePath = "/var/tmp/rpm-ostree-fake.sh"
-	fakeRpmRemotePath       = "/var/tmp/rpm-fake.sh"
+	fakeRpmRemotePath = "/var/tmp/rpm-fake.sh"
 )
-
-// ReplaceRpmOstree copies a local script to the node and bind-mounts it over /usr/bin/rpm-ostree.
-// The original binary is backed up to /var/tmp/rpm-ostree.
-func ReplaceRpmOstree(node *Node, localScriptPath string) error {
-	logger.Infof("Replacing rpm-ostree with %s on node %s", localScriptPath, node.GetName())
-	if err := node.CopyFromLocal(localScriptPath, fakeRpmOstreeRemotePath); err != nil {
-		return fmt.Errorf("error copying %s to node %s: %w", localScriptPath, node, err)
-	}
-	_, err := node.DebugNodeWithChroot("sh", "-c",
-		"chmod +x "+fakeRpmOstreeRemotePath+" && "+
-			"{ nsenter --mount=/proc/1/ns/mnt umount -l /usr/bin/rpm-ostree 2>/dev/null || true; } && "+
-			"cp /usr/bin/rpm-ostree /var/tmp/rpm-ostree && "+
-			"nsenter --mount=/proc/1/ns/mnt mount --bind "+fakeRpmOstreeRemotePath+" /usr/bin/rpm-ostree && "+
-			"restorecon -v /usr/bin/rpm-ostree")
-	return err
-}
-
-// RestoreRpmOstree unmounts the bind-mounted rpm-ostree and removes backup and fake script files.
-func RestoreRpmOstree(node *Node) error {
-	logger.Infof("Restoring rpm-ostree on node %s", node.GetName())
-	_, err := node.DebugNodeWithChroot("sh", "-c",
-		"pkill -9 -x rpm-ostree; "+
-			"nsenter --mount=/proc/1/ns/mnt umount -l /usr/bin/rpm-ostree 2>/dev/null; "+
-			"rm -f /var/tmp/rpm-ostree "+fakeRpmOstreeRemotePath)
-	return err
-}
 
 // ReplaceRpm copies a local script to the node and bind-mounts it over /usr/bin/rpm.
 // The original binary is backed up to /var/tmp/rpm-real.
