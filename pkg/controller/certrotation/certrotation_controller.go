@@ -600,7 +600,7 @@ func (c *CertRotationController) getIRIHostnames() ([]string, error) {
 	// The installer adds platform VIPs as both DNS names and IP addresses; we include
 	// them here so isIRICertValid passes for the installer-generated cert without
 	// triggering a spurious rotation during cluster installation.
-	hostnames := append([]string{apiserverIntURL.Hostname(), "localhost", "127.0.0.1", "::1"}, getServerIPsFromInfra(cfg)...)
+	hostnames := canonicalizeHostnames(append([]string{apiserverIntURL.Hostname(), "localhost", "127.0.0.1", "::1"}, getServerIPsFromInfra(cfg)...))
 	return hostnames, nil
 }
 
