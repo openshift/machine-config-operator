@@ -258,16 +258,35 @@ func (b *OsImageBuilderInNode) CleanUp() error {
 		}
 	}
 
+	var cleanupErrs []error
 	if b.useInternalRegistry {
+		// The registry-admin cluster role binding is cluster scoped, so deleting the namespace does not remove it.
+		// We revoke it before deleting the namespace, and we still try to delete the namespace if the revoke fails.
+		if err := b.revokeRegistryAdmin(); err != nil {
+			logger.Errorf("%s", err)
+			cleanupErrs = append(cleanupErrs, err)
+		}
+
 		logger.Infof("Removing namespace %s", layeringTestsTmpNamespace)
 		err := b.node.oc.Run("delete").Args("namespace", layeringTestsTmpNamespace, "--ignore-not-found").Execute()
 		if err != nil {
-			return fmt.Errorf("error deleting namespace %s. Error: %s",
-				layeringTestsTmpNamespace, err)
+			cleanupErrs = append(cleanupErrs, fmt.Errorf("error deleting namespace %s. Error: %s",
+				layeringTestsTmpNamespace, err))
 		}
 
 	} else {
 		logger.Infof("Not using internal registry, nothing to clean")
+	}
+	return errors.Join(cleanupErrs...)
+}
+
+// revokeRegistryAdmin removes the registry-admin cluster role from the ServiceAccount used to push to the internal registry
+func (b *OsImageBuilderInNode) revokeRegistryAdmin() error {
+	logger.Infof("Removing registry-admin cluster role from ServiceAccount %s/%s", layeringTestsTmpNamespace, layeringRegistryAdminSAName)
+	err := b.node.oc.Run("adm").Args("-n", layeringTestsTmpNamespace, "policy", "remove-cluster-role-from-user", "registry-admin", "-z", layeringRegistryAdminSAName).Execute()
+	if err != nil {
+		return fmt.Errorf("error removing registry-admin cluster role from ServiceAccount %s/%s. Error: %s",
+			layeringTestsTmpNamespace, layeringRegistryAdminSAName, err)
 	}
 	return nil
 }
