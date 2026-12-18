@@ -515,7 +515,9 @@ ExecStartPre=/bin/bash -c "echo 'exec start pre'; /bin/sleep 15; echo 'exec star
 		logger.Infof("OK!\n")
 
 		exutil.By("Verify osImage is applied on the node")
-		o.Expect(node.GetCurrentBootOSImage()).Should(o.Equal(digestedImage), "Custom osImage not applied on the node")
+		mgr, mErr := node.BootManager()
+		o.Expect(mErr).NotTo(o.HaveOccurred(), "Error detecting boot manager on node %s", node.GetName())
+		o.Expect(mgr.GetCurrentBootOSImage()).Should(o.Equal(digestedImage), "Custom osImage not applied on the node")
 		logger.Infof("OK!\n")
 	})
 })

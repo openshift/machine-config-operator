@@ -32,11 +32,10 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 			mcp              = GetCompactCompatiblePool(oc.AsAdmin())
 			tmpNamespaceName = fmt.Sprintf("tc-%s-mco-ocl-images", GetCurrentTestPolarionIDNumber())
 			checkers         = []Checker{
-				CommandOutputChecker{
-					Command:  []string{"rpm-ostree", "status"},
+				BootImageChecker{
 					Matcher:  o.ContainSubstring(fmt.Sprintf("%s/%s/ocb-%s-image", InternalRegistrySvcURL, tmpNamespaceName, mcp.GetName())),
-					ErrorMsg: fmt.Sprintf("The nodes are not using the expected OCL image stored in the internal registry"),
-					Desc:     fmt.Sprintf("Check that the nodes are using the right OS image"),
+					ErrorMsg: "The nodes are not using the expected OCL image stored in the internal registry",
+					Desc:     "Check that the nodes are using the right OS image",
 				},
 			}
 		)
@@ -178,7 +177,8 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		logger.Infof("MOSC is applied!\n")
 
 		exutil.By("Get the image that is currently applied on nodes")
-		initialImage := OrFail(node.GetRpmOstreeStatus(false))
+		ldMgr := OrFail(node.BootManager())
+		initialImage := OrFail(ldMgr.GetRawStatus(false))
 		logger.Infof("Initial image: %s", initialImage)
 		logger.Infof("Got the initial image!\n")
 
@@ -203,7 +203,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		logger.Infof("OK!\n")
 
 		exutil.By("Check that the image is not updated")
-		o.Expect(OrFail(node.GetRpmOstreeStatus(false))).To(o.Equal(initialImage), "Image was updated")
+		o.Expect(OrFail(ldMgr.GetRawStatus(false))).To(o.Equal(initialImage), "Image was updated")
 		logger.Infof("Image is not updated!\n")
 
 		exutil.By("Check that all expected keys are present and with the right permissions and owners")
@@ -790,7 +790,8 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 
 		exutil.By("Verify image is applied to node")
 		currentImagePullSpec := OrFail(mosc.GetStatusCurrentImagePullSpec())
-		o.Expect(node.GetCurrentBootOSImage()).To(o.Equal(currentImagePullSpec),
+		recMgr := OrFail(node.BootManager())
+		o.Expect(recMgr.GetCurrentBootOSImage()).To(o.Equal(currentImagePullSpec),
 			"Node should be using the correct OCL image after recovery")
 		logger.Infof("Node is using image: %s\n", currentImagePullSpec)
 		logger.Infof("OK!\n")
@@ -905,9 +906,8 @@ func checkNewBuildIsTriggered(mosc *MachineOSConfig, currentMOSB *MachineOSBuild
 
 func verifyNewNodeBootedWithOCLImage(newNode *Node, oclImage string) {
 	exutil.By("Verify the new node boots directly with the OCL image")
-	currentImage, err := newNode.GetCurrentBootOSImage()
-	o.Expect(err).NotTo(o.HaveOccurred(), "Error getting current boot OS image from node %s", newNode.GetName())
-	o.Expect(currentImage).To(o.Equal(oclImage), "New node %s is not using the OCL image. Current: %s, Expected: %s", newNode.GetName(), currentImage, oclImage)
+	vnMgr := OrFail(newNode.BootManager())
+	o.Expect(vnMgr.GetCurrentBootOSImage()).To(o.Equal(oclImage), "New node %s is not using the OCL image", newNode.GetName())
 	logger.Infof("OK!\n")
 
 	exutil.By("Verify /etc/machine-config-daemon/currentimage matches the OCL image")
@@ -916,10 +916,10 @@ func verifyNewNodeBootedWithOCLImage(newNode *Node, oclImage string) {
 	o.Expect(currentImageFile).To(o.ContainSubstring(oclImage), "currentimage file does not contain the OCL image")
 	logger.Infof("OK!\n")
 
-	exutil.By("Verify rpm-ostree status shows the OCL image")
-	rpmOstreeStatus, err := newNode.DebugNodeWithChroot("rpm-ostree", "status")
-	o.Expect(err).NotTo(o.HaveOccurred(), "Error getting rpm-ostree status from node %s", newNode.GetName())
-	o.Expect(rpmOstreeStatus).To(o.ContainSubstring(oclImage), "rpm-ostree status does not show the OCL image")
+	exutil.By("Verify boot manager status shows the OCL image")
+	rpmOstreeStatus, rsErr := vnMgr.GetRawStatus(false)
+	o.Expect(rsErr).NotTo(o.HaveOccurred(), "Error getting boot manager status from node %s", newNode.GetName())
+	o.Expect(rpmOstreeStatus).To(o.ContainSubstring(oclImage), "Boot manager status does not show the OCL image")
 	logger.Infof("OK!\n")
 
 	exutil.By("Verify no unnecessary reboots occurred - desiredImage file should not exist")

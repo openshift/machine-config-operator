@@ -60,9 +60,11 @@ RUN update-ca-trust && \
     systemctl enable tailscaled && \
     ostree container commit
 `
-		// Capture current rpm-ostree status
+		// Capture current boot manager status
 		g.By("Capture the current ostree deployment")
-		initialBootedImage, err := node.GetCurrentBootOSImage()
+		mgr, mgrErr := node.BootManager()
+		o.Expect(mgrErr).NotTo(o.HaveOccurred(), "Error detecting boot manager on node %s", node.GetName())
+		initialBootedImage, err := mgr.GetCurrentBootOSImage()
 		o.Expect(err).NotTo(o.HaveOccurred(), "Error getting the initial booted image")
 		logger.Infof("OK\n")
 
@@ -86,10 +88,10 @@ RUN update-ca-trust && \
 		coreOSMcp.waitForComplete()
 		logger.Infof("The new osImage was deployed successfully\n")
 
-		// Check rpm-ostree status
-		g.By("Check that the rpm-ostree status is reporting the right booted image")
-		o.Expect(node.GetCurrentBootOSImage()).To(o.Equal(digestedImage),
-			"The booted image resported by rpm-ostree status is not the expected one")
+		// Check boot manager status
+		g.By("Check that the boot manager status is reporting the right booted image")
+		o.Expect(mgr.GetCurrentBootOSImage()).To(o.Equal(digestedImage),
+			"The booted image reported by boot manager status is not the expected one")
 		logger.Infof("OK!\n")
 
 		// Check image content
@@ -158,9 +160,9 @@ RUN update-ca-trust && \
 		coreOSMcp.waitForComplete()
 		logger.Infof("MC was successfully deleted\n")
 
-		// Check the rpm-ostree status after the MC deletion
+		// Check the boot manager status after the MC deletion
 		g.By("Check that the original ostree deployment was restored")
-		o.Expect(node.GetCurrentBootOSImage()).To(o.Equal(initialBootedImage),
+		o.Expect(mgr.GetCurrentBootOSImage()).To(o.Equal(initialBootedImage),
 			"Error! the initial osImage was not properly restored after deleting the MachineConfig")
 		logger.Infof("OK!\n")
 
@@ -247,18 +249,22 @@ RUN echo "echo 'Hello world! '$(whoami)" > /usr/bin/tc_54159_rpm_and_osimage && 
 			NotTo(o.HaveOccurred(),
 				"Error copying  %s to %s in node %s", yumRepoTemplate, yumRepoFile, node.GetName())
 
-		// rpm-ostree only uses the proxy from the yum.repos.d configuration, it ignores the env vars.
+		// The package manager only uses the proxy from the yum.repos.d configuration, it ignores the env vars.
 		logger.Infof("Configure proxy in yum")
 		_, err := node.DebugNodeWithChroot("sed", "-i", "s#proxy=#proxy="+proxy.GetOrFail(`{.status.httpProxy}`)+"#g", yumRepoFile)
 		o.Expect(err).NotTo(o.HaveOccurred(), "Error configuring the proxy in the centos yum repo config")
 
+		mgr := OrFail(node.BootManager())
+		pm := mgr.PackageManager()
+		o.Expect(pm).NotTo(o.BeNil(), "Boot manager on %s does not support package management", node.GetName())
+
 		defer func() {
 			logger.Infof("Start defer logic to uninstall the %s rpm", rpmName)
-			waitErr := node.WaitUntilRpmOsTreeIsIdle()
+			waitErr := mgr.WaitIdle(10 * time.Minute)
 			if waitErr != nil {
-				node.CancelRpmOsTreeTransactions()
+				pm.CancelTransaction()
 			}
-			node.UninstallRpm(rpmName)
+			pm.UninstallPackage(rpmName)
 			node.DebugNodeWithChroot("rm", yumRepoFile)
 			node.Reboot()
 			coreOSMcp.waitForComplete()
@@ -267,23 +273,21 @@ RUN echo "echo 'Hello world! '$(whoami)" > /usr/bin/tc_54159_rpm_and_osimage && 
 			o.Eventually(NewController(oc.AsAdmin()).HasAcquiredLease, "10m", "20s").Should(o.BeTrue(),
 				"Controller never acquired lease after the nodes was rebooted")
 
-			// Printing the status, apart from tracing the exact status of rpm-ostree,
+			// Printing the status, apart from tracing the exact status,
 			// is a way of waiting for the node to be ready after the reboot, so that the next test case
 			// can be executed without problems. Because the status cannot be retreived until the node is ready.
-			status, _ := node.GetRpmOstreeStatus(false)
+			status, _ := mgr.GetRawStatus(false)
 			logger.Infof("%s", status)
 		}()
 		// We wait, but we dont fail, if it does not become idle we cancel the transaction in the installation command
-		waitErr := node.WaitUntilRpmOsTreeIsIdle()
+		waitErr := mgr.WaitIdle(10 * time.Minute)
 		if waitErr != nil {
-			logger.Infof("rpm-ostree state is NOT IDLE. We cancel the current transactions to continue the test!!!")
-			cOut, err := node.CancelRpmOsTreeTransactions()
-			o.Expect(err).
-				NotTo(o.HaveOccurred(),
-					"Error cancelling transactions in node %s.\n%s", node.GetName(), cOut)
+			logger.Infof("Boot manager state is NOT IDLE. We cancel the current transactions to continue the test!!! Error: %s", waitErr)
+			o.Expect(pm.CancelTransaction()).To(o.Succeed(),
+				"Error cancelling transactions in node %s", node.GetName())
 
 		}
-		instOut, err := node.InstallRpm(rpmName)
+		instOut, err := pm.InstallPackage(rpmName)
 		logger.Debugf("Install rpm output: %s", instOut)
 		o.Expect(err).
 			NotTo(o.HaveOccurred(),
@@ -306,22 +310,21 @@ RUN echo "echo 'Hello world! '$(whoami)" > /usr/bin/tc_54159_rpm_and_osimage && 
 
 		logger.Infof("OK\n")
 
-		// Capture current rpm-ostree status
+		// Capture current boot manager status
 		g.By("Capture the current ostree deployment")
-		o.Eventually(node.IsRpmOsTreeIdle, "10m", "20s").
-			Should(o.BeTrue(), "rpm-ostree status didn't become idle after installing wget")
+		o.Eventually(mgr.IsIdle, "10m", "20s").
+			Should(o.BeTrue(), "boot manager status didn't become idle after installing wget")
 
-		initialDeployment, derr := node.GetBootedOsTreeDeployment(false)
+		initialStatus, derr := mgr.GetRawStatus(false)
 		o.Expect(derr).NotTo(o.HaveOccurred(),
-			"Error getting the rpm-ostree status value in node %s", node.GetName())
-		logger.Infof("Current status with date:\n %s", initialDeployment)
+			"Error getting the boot manager status value in node %s", node.GetName())
+		logger.Infof("Current status with date:\n %s", initialStatus)
 
-		o.Expect(initialDeployment).
+		o.Expect(initialStatus).
 			To(o.MatchRegexp("LayeredPackages: .*%s", rpmName),
-				"rpm-ostree is not reporting the installed '%s' package in the rpm-ostree status command", rpmName)
+				"boot manager is not reporting the installed '%s' package in the status command", rpmName)
 
-		initialBootedImage, err := node.GetCurrentBootOSImage()
-		o.Expect(err).NotTo(o.HaveOccurred(), "Error getting the initial booted image")
+		initialBootedImage := OrFail(mgr.GetCurrentBootOSImage())
 		logger.Infof("Initial booted osImage: %s", initialBootedImage)
 		logger.Infof("OK\n")
 
@@ -343,18 +346,18 @@ RUN echo "echo 'Hello world! '$(whoami)" > /usr/bin/tc_54159_rpm_and_osimage && 
 		coreOSMcp.waitForComplete()
 		logger.Infof("The new osImage was deployed successfully\n")
 
-		// Check rpm-ostree status
-		g.By("Check that the rpm-ostree status is reporting the right booted image and installed rpm")
-		bootedDeployment, err := node.GetBootedOsTreeDeployment(false)
+		// Check boot manager status
+		g.By("Check that the boot manager status is reporting the right booted image and installed rpm")
+		bootedStatus, err := mgr.GetRawStatus(false)
 		o.Expect(err).NotTo(o.HaveOccurred(),
-			"Error getting the rpm-ostree status value in node %s", node.GetName())
-		logger.Infof("Current rpm-ostree booted status:\n%s\n", bootedDeployment)
+			"Error getting the boot manager status value in node %s", node.GetName())
+		logger.Infof("Current booted status:\n%s\n", bootedStatus)
 
-		o.Expect(bootedDeployment).
+		o.Expect(bootedStatus).
 			To(o.MatchRegexp("LayeredPackages: .*%s", rpmName),
-				"rpm-ostree is not reporting the installed 'wget' package in the rpm-ostree status command")
+				"boot manager is not reporting the installed 'wget' package in the status command")
 
-		o.Expect(node.GetCurrentBootOSImage()).To(o.Equal(digestedImage),
+		o.Expect(mgr.GetCurrentBootOSImage()).To(o.Equal(digestedImage),
 			"container reference in the status is not reporting the right booted image")
 		logger.Infof("OK!\n")
 
@@ -389,19 +392,19 @@ RUN echo "echo 'Hello world! '$(whoami)" > /usr/bin/tc_54159_rpm_and_osimage && 
 		layeringMC.DeleteWithWait()
 		logger.Infof("MC was successfully deleted\n")
 
-		// Check the rpm-ostree status after the MC deletion
+		// Check the boot manager status after the MC deletion
 		g.By("Check that the original ostree deployment was restored")
-		logger.Infof("Waiting for rpm-ostree status to be idle")
-		o.Eventually(node.IsRpmOsTreeIdle, "10m", "20s").
-			Should(o.BeTrue(), "rpm-ostree status didn't become idle after installing wget")
+		logger.Infof("Waiting for boot manager status to be idle")
+		o.Eventually(mgr.IsIdle, "10m", "20s").
+			Should(o.BeTrue(), "boot manager status didn't become idle after installing wget")
 
 		logger.Infof("Checking original status")
-		deployment, derr := node.GetBootedOsTreeDeployment(false) // for debugging
+		restoredStatus, derr := mgr.GetRawStatus(false) // for debugging
 		o.Expect(derr).NotTo(o.HaveOccurred(),
-			"Error getting the rpm-ostree status value in node %s", node.GetName())
-		logger.Infof("Current status with date:\n %s", deployment)
+			"Error getting the boot manager status value in node %s", node.GetName())
+		logger.Infof("Current status with date:\n %s", restoredStatus)
 
-		o.Expect(node.GetCurrentBootOSImage()).To(o.Equal(initialBootedImage),
+		o.Expect(mgr.GetCurrentBootOSImage()).To(o.Equal(initialBootedImage),
 			"Error! the initial osImage was not properly restored after deleting the MachineConfig")
 		logger.Infof("OK!\n")
 
@@ -507,42 +510,32 @@ RUN printf '[baseos]\nname=CentOS-$releasever - Base\nbaseurl=http://mirror.stre
 		o.Expect(mMcp.WaitForUpdatedStatus()).To(o.Succeed())
 		logger.Infof("The new osImage was deployed successfully in 'master' pool\n")
 
-		// Check rpm-ostree status in worker node
-		g.By("Check that the rpm-ostree status is reporting the right booted image in worker nodes")
+		// Check boot manager status in worker node
+		g.By("Check that the boot manager status is reporting the right booted image in worker nodes")
 
-		wStatus, err := workerNode.GetRpmOstreeStatus(false)
+		wMgr := OrFail(workerNode.BootManager())
+		wStatus, err := wMgr.GetRawStatus(false)
 		o.Expect(err).NotTo(o.HaveOccurred(),
-			"Error getting the rpm-ostree status value in worker node %s", workerNode.GetName())
-		logger.Infof("Current rpm-ostree status in worker node:\n%s\n", wStatus)
+			"Error getting the boot manager status value in worker node %s", workerNode.GetName())
+		logger.Infof("Current boot manager status in worker node:\n%s\n", wStatus)
 
-		wDeployment, err := workerNode.GetBootedOsTreeDeployment(true)
-		o.Expect(err).NotTo(o.HaveOccurred(),
-			"Error getting the rpm-ostree status value in worker node %s", workerNode.GetName())
-
-		wContainerRef, jerr := JSON(wDeployment).GetSafe("container-image-reference")
-		o.Expect(jerr).NotTo(o.HaveOccurred(),
-			"We cant get 'container-image-reference' from the deployment status in worker node. Wrong rpm-ostree status!")
-		o.Expect(wContainerRef.ToString()).To(o.Equal("ostree-unverified-registry:"+digestedImage),
-			"container reference in the worker node's status is not the exepeced one")
+		wDep := OrFail(wMgr.GetBootedDeployment())
+		o.Expect(wDep.Image.Raw).To(o.Equal("ostree-unverified-registry:"+digestedImage),
+			"container reference in the worker node's status is not the expected one")
 		logger.Infof("OK!\n")
 
-		// Check rpm-ostree status in master node
-		g.By("Check that the rpm-ostree status is reporting the right booted image in master nodes")
+		// Check boot manager status in master node
+		g.By("Check that the boot manager status is reporting the right booted image in master nodes")
 
-		mStatus, err := masterNode.GetRpmOstreeStatus(false)
+		mMgr := OrFail(masterNode.BootManager())
+		mStatus, err := mMgr.GetRawStatus(false)
 		o.Expect(err).NotTo(o.HaveOccurred(),
-			"Error getting the rpm-ostree status value in master node %s", masterNode.GetName())
-		logger.Infof("Current rpm-ostree status in master node:\n%s\n", mStatus)
+			"Error getting the boot manager status value in master node %s", masterNode.GetName())
+		logger.Infof("Current boot manager status in master node:\n%s\n", mStatus)
 
-		mDeployment, err := masterNode.GetBootedOsTreeDeployment(true)
-		o.Expect(err).NotTo(o.HaveOccurred(),
-			"Error getting the rpm-ostree status value in master node %s", masterNode.GetName())
-
-		mContainerRef, jerr := JSON(mDeployment).GetSafe("container-image-reference")
-		o.Expect(jerr).NotTo(o.HaveOccurred(),
-			"We cant get 'container-image-reference' from the deployment status in master node. Wrong rpm-ostree status!")
-		o.Expect(mContainerRef.ToString()).To(o.Equal("ostree-unverified-registry:"+digestedImage),
-			"container reference in the master node's status is not the exepeced one")
+		mDep := OrFail(mMgr.GetBootedDeployment())
+		o.Expect(mDep.Image.Raw).To(o.Equal("ostree-unverified-registry:"+digestedImage),
+			"container reference in the master node's status is not the expected one")
 		logger.Infof("OK!\n")
 
 		// Check rpm is installed in worker node
@@ -606,46 +599,34 @@ RUN printf '[baseos]\nname=CentOS-$releasever - Base\nbaseurl=http://mirror.stre
 				"Error. %s rpm is not installed after changing the osImage in master node %s.", extensionRpmName, masterNode.GetName())
 		logger.Infof("OK\n")
 
-		// Check rpm-ostree status in worker node after extension
-		g.By("Check that the rpm-ostree status is reporting the right booted image in worker nodes after the extension is installed")
+		// Check boot manager status in worker node after extension
+		g.By("Check that the boot manager status is reporting the right booted image in worker nodes after the extension is installed")
 
-		wStatus, err = workerNode.GetRpmOstreeStatus(false)
+		wStatus, err = wMgr.GetRawStatus(false)
 		o.Expect(err).NotTo(o.HaveOccurred(),
-			"Error getting the rpm-ostree status value in master node %s after the extension is installed", workerNode.GetName())
-		logger.Infof("Current rpm-ostree status in worker node after extension:\n%s\n", wStatus)
+			"Error getting the boot manager status value in worker node %s after the extension is installed", workerNode.GetName())
+		logger.Infof("Current boot manager status in worker node after extension:\n%s\n", wStatus)
 		o.Expect(wStatus).To(o.MatchRegexp("(?s)LayeredPackages:.*usbguard"),
 			"Status in worker node %s is not reporting the Layered %s package", workerNode.GetName(), extensionRpmName)
 
-		wDeployment, err = workerNode.GetBootedOsTreeDeployment(true)
-		o.Expect(err).NotTo(o.HaveOccurred(),
-			"Error getting the rpm-ostree status value in worker node %s after the extension is installed", workerNode.GetName())
-
-		wContainerRef, jerr = JSON(wDeployment).GetSafe("container-image-reference")
-		o.Expect(jerr).NotTo(o.HaveOccurred(),
-			"We cant get 'container-image-reference' from the deployment status in worker node after the extension is installed. Wrong rpm-ostree status!")
-		o.Expect(wContainerRef.ToString()).To(o.Equal("ostree-unverified-registry:"+digestedImage),
-			"container reference in the worker node's status is not the exepeced one after the extension is installed")
+		wDep = OrFail(wMgr.GetBootedDeployment())
+		o.Expect(wDep.Image.Raw).To(o.Equal("ostree-unverified-registry:"+digestedImage),
+			"container reference in the worker node's status is not the expected one after the extension is installed")
 		logger.Infof("OK!\n")
 
-		// Check rpm-ostree status in master node after the extension
-		g.By("Check that the rpm-ostree status is reporting the right booted image in master nodes after the extension is installed")
+		// Check boot manager status in master node after the extension
+		g.By("Check that the boot manager status is reporting the right booted image in master nodes after the extension is installed")
 
-		mStatus, err = masterNode.GetRpmOstreeStatus(false)
+		mStatus, err = mMgr.GetRawStatus(false)
 		o.Expect(err).NotTo(o.HaveOccurred(),
-			"Error getting the rpm-ostree status value in master node %s after the extension is installed", masterNode.GetName())
-		logger.Infof("Current rpm-ostree status in master node:\n%s\n", mStatus)
+			"Error getting the boot manager status value in master node %s after the extension is installed", masterNode.GetName())
+		logger.Infof("Current boot manager status in master node:\n%s\n", mStatus)
 		o.Expect(mStatus).To(o.MatchRegexp("(?s)LayeredPackages:.*usbguard"),
 			"Status in master node %s is not reporting the Layered %s package", workerNode.GetName(), extensionRpmName)
 
-		mDeployment, err = masterNode.GetBootedOsTreeDeployment(true)
-		o.Expect(err).NotTo(o.HaveOccurred(),
-			"Error getting the rpm-ostree status value in master node %s the extension is installed", masterNode.GetName())
-
-		mContainerRef, jerr = JSON(mDeployment).GetSafe("container-image-reference")
-		o.Expect(jerr).NotTo(o.HaveOccurred(),
-			"We cant get 'container-image-reference' from the deployment status in master node after the extension is installed. Wrong rpm-ostree status!")
-		o.Expect(mContainerRef.ToString()).To(o.Equal("ostree-unverified-registry:"+digestedImage),
-			"container reference in the master node's status is not the exepeced one after the extension is installed")
+		mDep = OrFail(mMgr.GetBootedDeployment())
+		o.Expect(mDep.Image.Raw).To(o.Equal("ostree-unverified-registry:"+digestedImage),
+			"container reference in the master node's status is not the expected one after the extension is installed")
 		logger.Infof("OK!\n")
 
 		g.By("Remove custom layering MCs")
@@ -683,13 +664,13 @@ RUN printf '[baseos]\nname=CentOS-$releasever - Base\nbaseurl=http://mirror.stre
 				"Error. %s rpm is not installed after changing the osImage in master node %s.", extensionRpmName, masterNode.GetName())
 		logger.Infof("OK\n")
 
-		// Check rpm-ostree status in worker node after deleting custom osImage
-		g.By("Check that the rpm-ostree status is reporting the right booted image in worker nodes after deleting custom osImage")
+		// Check boot manager status in worker node after deleting custom osImage
+		g.By("Check that the boot manager status is reporting the right booted image in worker nodes after deleting custom osImage")
 
-		wStatus, err = workerNode.GetRpmOstreeStatus(false)
+		wStatus, err = wMgr.GetRawStatus(false)
 		o.Expect(err).NotTo(o.HaveOccurred(),
-			"Error getting the rpm-ostree status value in worker node %s after deleting custom osImage", workerNode.GetName())
-		logger.Infof("Current rpm-ostree status in worker node after deleting custom osImage:\n%s\n", wStatus)
+			"Error getting the boot manager status value in worker node %s after deleting custom osImage", workerNode.GetName())
+		logger.Infof("Current boot manager status in worker node after deleting custom osImage:\n%s\n", wStatus)
 		o.Expect(wStatus).To(o.MatchRegexp("(?s)LayeredPackages:.*usbguard"),
 			"Status in worker node %s is not reporting the Layered %s package after deleting custom osImage", workerNode.GetName(), extensionRpmName)
 		o.Expect(wStatus).NotTo(o.ContainSubstring(digestedImage),
@@ -697,13 +678,13 @@ RUN printf '[baseos]\nname=CentOS-$releasever - Base\nbaseurl=http://mirror.stre
 
 		logger.Infof("OK!\n")
 
-		// Check rpm-ostree status in master node after deleting custom  osImage
-		g.By("Check that the rpm-ostree status is reporting the right booted image in master nodes after deleting custom osImage")
+		// Check boot manager status in master node after deleting custom osImage
+		g.By("Check that the boot manager status is reporting the right booted image in master nodes after deleting custom osImage")
 
-		mStatus, err = masterNode.GetRpmOstreeStatus(false)
+		mStatus, err = mMgr.GetRawStatus(false)
 		o.Expect(err).NotTo(o.HaveOccurred(),
-			"Error getting the rpm-ostree status value in master node %s after deleting custom osIMage", masterNode.GetName())
-		logger.Infof("Current rpm-ostree status in master node:\n%s\n", mStatus)
+			"Error getting the boot manager status value in master node %s after deleting custom osImage", masterNode.GetName())
+		logger.Infof("Current boot manager status in master node:\n%s\n", mStatus)
 		o.Expect(mStatus).To(o.MatchRegexp("(?s)LayeredPackages:.*usbguard"),
 			"Status in master node %s is not reporting the Layered %s package after deleting custom osImage", workerNode.GetName(), extensionRpmName)
 		o.Expect(mStatus).NotTo(o.ContainSubstring(digestedImage),
@@ -821,9 +802,10 @@ RUN printf '[baseos]\nname=CentOS-$releasever - Base\nbaseurl=http://mirror.stre
 			To(o.BeTrue(),
 				"Error. %s rpm is not installed after changing the osImage in worker node %s.", rpmName, workerNode.GetName())
 
-		wStatus, err := workerNode.GetRpmOstreeStatus(false)
+		wKMgr := OrFail(workerNode.BootManager())
+		wStatus, err := wKMgr.GetRawStatus(false)
 		o.Expect(err).NotTo(o.HaveOccurred(),
-			"Error getting the rpm-ostree status value in worker node %s", masterNode.GetName())
+			"Error getting the boot manager status value in worker node %s", masterNode.GetName())
 
 		o.Expect(wStatus).Should(o.And(
 			o.MatchRegexp("(?s)LayeredPackages:.*kernel-rt-core"),
@@ -834,7 +816,7 @@ RUN printf '[baseos]\nname=CentOS-$releasever - Base\nbaseurl=http://mirror.stre
 			o.MatchRegexp("(?s)RemovedBasePackages:.*kernel-modules"),
 			o.MatchRegexp("(?s)RemovedBasePackages:.*kernel"),
 			o.MatchRegexp("(?s)RemovedBasePackages:.*kernel-modules-extra")),
-			"rpm-ostree status is not reporting the kernel layered packages properly")
+			"boot manager status is not reporting the kernel layered packages properly")
 		logger.Infof("OK\n")
 
 		// Check rpm is installed in master node
@@ -843,9 +825,10 @@ RUN printf '[baseos]\nname=CentOS-$releasever - Base\nbaseurl=http://mirror.stre
 			To(o.BeTrue(),
 				"Error. %s rpm is not installed after changing the osImage in master node %s.", rpmName, workerNode.GetName())
 
-		mStatus, err := masterNode.GetRpmOstreeStatus(false)
+		mKMgr := OrFail(masterNode.BootManager())
+		mStatus, err := mKMgr.GetRawStatus(false)
 		o.Expect(err).NotTo(o.HaveOccurred(),
-			"Error getting the rpm-ostree status value in master node %s", masterNode.GetName())
+			"Error getting the boot manager status value in master node %s", masterNode.GetName())
 
 		o.Expect(mStatus).Should(o.And(
 			o.MatchRegexp("(?s)LayeredPackages:.*kernel-rt-core"),
@@ -856,7 +839,7 @@ RUN printf '[baseos]\nname=CentOS-$releasever - Base\nbaseurl=http://mirror.stre
 			o.MatchRegexp("(?s)RemovedBasePackages: .*kernel-modules"),
 			o.MatchRegexp("(?s)RemovedBasePackages: .*kernel"),
 			o.MatchRegexp("(?s)RemovedBasePackages: .*kernel-modules-extra")),
-			"rpm-ostree status is not reporting the kernel layered packages properly")
+			"boot manager status is not reporting the kernel layered packages properly")
 		logger.Infof("OK\n")
 
 		// Check that realtime kernel is active in worker nodes
@@ -901,14 +884,14 @@ RUN printf '[baseos]\nname=CentOS-$releasever - Base\nbaseurl=http://mirror.stre
 			To(o.BeTrue(),
 				"Error. %s rpm is not installed after changing the osImage in worker node %s.", rpmName, workerNode.GetName())
 
-		wStatus, err = workerNode.GetRpmOstreeStatus(false)
+		wStatus, err = wKMgr.GetRawStatus(false)
 		o.Expect(err).NotTo(o.HaveOccurred(),
-			"Error getting the rpm-ostree status value in worker node %s", masterNode.GetName())
+			"Error getting the boot manager status value in worker node %s", masterNode.GetName())
 
 		o.Expect(wStatus).ShouldNot(o.And(
 			o.ContainSubstring("LayeredPackages"),
 			o.ContainSubstring("RemovedBasePackages")),
-			"rpm-ostree status is not reporting the kernel layered packages properly in worker node %s", workerNode.GetName())
+			"boot manager status is not reporting the kernel layered packages properly in worker node %s", workerNode.GetName())
 		logger.Infof("OK\n")
 
 		// Check rpm is installed in master node
@@ -917,14 +900,14 @@ RUN printf '[baseos]\nname=CentOS-$releasever - Base\nbaseurl=http://mirror.stre
 			To(o.BeTrue(),
 				"Error. %s rpm is not installed after changing the osImage in master node %s.", rpmName, workerNode.GetName())
 
-		mStatus, err = masterNode.GetRpmOstreeStatus(false)
+		mStatus, err = mKMgr.GetRawStatus(false)
 		o.Expect(err).NotTo(o.HaveOccurred(),
-			"Error getting the rpm-ostree status value in worker node %s", masterNode.GetName())
+			"Error getting the boot manager status value in worker node %s", masterNode.GetName())
 
 		o.Expect(mStatus).ShouldNot(o.And(
 			o.ContainSubstring("LayeredPackages"),
 			o.ContainSubstring("RemovedBasePackages")),
-			"rpm-ostree status is not reporting the kernel layered packages properly in master node %s", workerNode.GetName())
+			"boot manager status is not reporting the kernel layered packages properly in master node %s", workerNode.GetName())
 		logger.Infof("OK\n")
 
 	})
@@ -1209,8 +1192,9 @@ RUN printf '[baseos]\nname=CentOS-$releasever - Base\nbaseurl=http://mirror.stre
 		).To(o.BeTrue(),
 			"Error. %s rpm is not installed after changing the osImage in node %s.", rpmName, node.GetName())
 
+		k64Mgr := OrFail(node.BootManager())
 		o.Expect(
-			node.GetRpmOstreeStatus(false),
+			k64Mgr.GetRawStatus(false),
 		).Should(o.And(
 			o.MatchRegexp("(?s)LayeredPackages:.*kernel-64k-core"),
 			o.MatchRegexp("(?s)LayeredPackages:.*kernel-64k-modules"),
@@ -1219,7 +1203,7 @@ RUN printf '[baseos]\nname=CentOS-$releasever - Base\nbaseurl=http://mirror.stre
 			o.MatchRegexp("(?s)RemovedBasePackages:.*kernel-modules"),
 			o.MatchRegexp("(?s)RemovedBasePackages:.*kernel "),
 			o.MatchRegexp("(?s)RemovedBasePackages:.*kernel-modules-extra")),
-			"rpm-ostree status is not reporting the kernel layered packages properly")
+			"boot manager status is not reporting the kernel layered packages properly")
 		logger.Infof("OK\n")
 
 		// Check that 64k-pages kernel is active
@@ -1246,11 +1230,11 @@ RUN printf '[baseos]\nname=CentOS-$releasever - Base\nbaseurl=http://mirror.stre
 				"Error. %s rpm is not installed after changing the osImage in node %s.", rpmName, node.GetName())
 
 		o.Expect(
-			node.GetRpmOstreeStatus(false),
+			k64Mgr.GetRawStatus(false),
 		).ShouldNot(o.And(
 			o.ContainSubstring("LayeredPackages"),
 			o.ContainSubstring("RemovedBasePackages")),
-			"rpm-ostree status is not reporting the layered packages properly in node %s", node.GetName())
+			"boot manager status is not reporting the layered packages properly in node %s", node.GetName())
 		logger.Infof("OK\n")
 	})
 
@@ -1306,9 +1290,8 @@ RUN echo '%s' > %s && chmod 0644 %s && ostree container commit
 
 		g.By("Patch the image.config cluster resource with allowed registries")
 		logger.Infof("Get the registry from the node's current OS image")
-		osImage, err := node.GetCurrentBootOSImage()
-		o.Expect(err).NotTo(o.HaveOccurred(),
-			"Error getting current boot OS image from node %s", node.GetName())
+		polMgr := OrFail(node.BootManager())
+		osImage := OrFail(polMgr.GetCurrentBootOSImage())
 
 		originalRegistry := OrFail(GetRegistryFromImageName(osImage))
 		logger.Infof("Registry extracted from node OS image: %s", originalRegistry)
@@ -1350,9 +1333,7 @@ RUN echo '%s' > %s && chmod 0644 %s && ostree container commit
 		logger.Infof("OK!\n")
 
 		g.By("Capture the current ostree deployment before applying MC")
-		initialBootedImage, err := node.GetCurrentBootOSImage()
-		o.Expect(err).NotTo(o.HaveOccurred(),
-			"Error getting the initial booted image")
+		initialBootedImage := OrFail(polMgr.GetCurrentBootOSImage())
 		logger.Infof("Initial booted image: %s", initialBootedImage)
 		logger.Infof("OK!\n")
 
@@ -1370,8 +1351,8 @@ RUN echo '%s' > %s && chmod 0644 %s && ostree container commit
 		logger.Infof("The new osImage was deployed successfully\n")
 
 		g.By("Verify that the node is using the new image")
-		o.Eventually(node.GetCurrentBootOSImage, "2m", "10s").Should(o.Equal(digestedImage),
-			"The booted image reported by rpm-ostree status is not the expected one")
+		o.Eventually(polMgr.GetCurrentBootOSImage, "2m", "10s").Should(o.Equal(digestedImage),
+			"The booted image reported by boot manager status is not the expected one")
 		logger.Infof("OK!\n")
 
 		g.By("Verify the test file from the osImage exists on the node")
@@ -1388,7 +1369,7 @@ RUN echo '%s' > %s && chmod 0644 %s && ostree container commit
 		logger.Infof("MC was successfully deleted\n")
 
 		g.By("Check that the original ostree deployment was restored")
-		o.Eventually(node.GetCurrentBootOSImage, "2m", "10s").Should(o.Equal(initialBootedImage),
+		o.Eventually(polMgr.GetCurrentBootOSImage, "2m", "10s").Should(o.Equal(initialBootedImage),
 			"Error! the initial osImage was not properly restored after deleting the MachineConfig")
 		logger.Infof("OK!\n")
 
