@@ -389,7 +389,7 @@ func resolveExistingTemplateVM(
 		// Validate/upgrade the ignition stub before creating the template in vSphere. If this fails,
 		// we must not have already mutated vSphere state, or a subsequent reconcile would find the
 		// template already in place and silently drop the error (see reconcileVSphereProviderSpec).
-		if err := upgradeStubIgnitionIfRequired(providerSpec.UserDataSecret.Name, kubeClient); err != nil {
+		if err := upgradeStubIgnitionIfRequired(ctx, providerSpec.UserDataSecret.Name, kubeClient); err != nil {
 			return nil, "", false, err
 		}
 		ova, ovaErr := streamData.QueryDisk(arch, "vmware", "ova")
@@ -415,7 +415,7 @@ func resolveExistingTemplateVM(
 	// Rollback: restore the old template renamed away during a crashed atomic swap.
 	// Validate/upgrade the ignition stub before this rename, so an invalid user-data secret blocks
 	// even this recovery mutation rather than only the OVA-driven create/swap paths.
-	if err := upgradeStubIgnitionIfRequired(providerSpec.UserDataSecret.Name, kubeClient); err != nil {
+	if err := upgradeStubIgnitionIfRequired(ctx, providerSpec.UserDataSecret.Name, kubeClient); err != nil {
 		return nil, "", false, err
 	}
 	klog.Infof("Recovering from mid-swap crash: renaming %s back to %s", oldTempName, computedName)
@@ -860,7 +860,7 @@ func createNewVMTemplate(streamData *stream.Stream, providerSpec *machinev1beta1
 		// fails, we must not have already mutated vSphere state, or a subsequent reconcile would
 		// find the template already up to date and silently drop the error (see
 		// reconcileVSphereProviderSpec).
-		if err := upgradeStubIgnitionIfRequired(providerSpec.UserDataSecret.Name, kubeClient); err != nil {
+		if err := upgradeStubIgnitionIfRequired(ctx, providerSpec.UserDataSecret.Name, kubeClient); err != nil {
 			return "", false, false, err
 		}
 
