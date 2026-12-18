@@ -53,9 +53,13 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		logger.Infof("OK!\n")
 
 		exutil.By("Install package from repo")
+		mgr := OrFail(node.BootManager())
+		pm := mgr.PackageManager()
+		o.Expect(pm).NotTo(o.BeNil(), "Boot manager on %s does not support package management", node.GetName())
+
 		defer func() {
 			if deferredReesetNeeded {
-				if err := node.OSReset(); err != nil {
+				if err := pm.Reset(); err != nil {
 					logger.Errorf("Error in the OS Reset: %s", err)
 				}
 
@@ -70,7 +74,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		}()
 
 		installedPackage := "man-db"
-		_, err = node.InstallRpm(installedPackage)
+		_, err = pm.InstallPackage(installedPackage)
 		o.Expect(err).NotTo(o.HaveOccurred(),
 			"Error installing %s package in %s", installedPackage, node)
 		logger.Infof("OK!\n")
@@ -81,14 +85,14 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		_, err = node.DebugNodeWithChroot("sh", "-c", useProxyInCommand(fmt.Sprintf("curl -kL %s -o /tmp/%s", epelURL, epelRpmName)))
 		o.Expect(err).NotTo(o.HaveOccurred(), "Error downloading the epel rpm package")
 		logger.Infof("Install")
-		_, err = node.InstallRpm(fmt.Sprintf("/tmp/%s", epelRpmName))
+		_, err = pm.InstallPackage(fmt.Sprintf("/tmp/%s", epelRpmName))
 		o.Expect(err).NotTo(o.HaveOccurred(),
 			"Error installing %s package in %s", "epel-release", node)
 		logger.Infof("OK!\n")
 
 		exutil.By("Remove package from OS")
 		removedPackage := "git-core"
-		_, err = node.DebugNodeWithChroot("rpm-ostree", "override", "remove", removedPackage)
+		_, err = pm.OverrideRemove(removedPackage)
 		o.Expect(err).NotTo(o.HaveOccurred(), "Error removing package %s from %s", removedPackage, node)
 		logger.Infof("OK!\n")
 
@@ -98,7 +102,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 			pkgPath, err := node.DnfDownload(replacedPackage, "/tmp")
 			o.Expect(err).NotTo(o.HaveOccurred(), "Error downloading %s package", replacedPackage)
 
-			_, err = node.DebugNodeWithChroot("rpm-ostree", "override", "replace", "--experimental", pkgPath)
+			_, err = pm.OverrideReplace("--experimental", pkgPath)
 			o.Expect(err).NotTo(o.HaveOccurred(), "Error replacing %s package in the OS", replacedPackage)
 		} else {
 			expectedUnsupportedPackages = "4"
@@ -111,7 +115,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		_, err = node.DebugNodeWithChroot("sh", "-c", useProxyInCommand("curl -kL https://mirrors.rpmfusion.org/free/el/rpmfusion-free-release-9.noarch.rpm -o /tmp/rpmfusion-free-release-9.noarch.rpm"))
 		o.Expect(err).NotTo(o.HaveOccurred(), "Error downloading the rpmfusion rpm package")
 
-		_, err = node.DebugNodeWithChroot("rpm-ostree", "install", "--force-replacefiles", "/tmp/rpmfusion-free-release-9.noarch.rpm")
+		_, err = pm.InstallForceReplace("/tmp/rpmfusion-free-release-9.noarch.rpm")
 		o.Expect(err).NotTo(o.HaveOccurred(), "Error installing forcing a replace")
 		logger.Infof("OK!\n")
 
@@ -132,9 +136,9 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		logger.Infof("OK!\n")
 
 		exutil.By("Restore original OS status in the node")
-		o.Eventually(node.IsRpmOsTreeIdle, "10m", "20s").
-			Should(o.BeTrue(), "rpm-ostree status didn't become idle")
-		o.Expect(node.OSReset()).To(o.Succeed(),
+		o.Eventually(func() (bool, error) { return mgr.IsIdle() }, "10m", "20s").
+			Should(o.BeTrue(), "boot manager status didn't become idle")
+		o.Expect(pm.Reset()).To(o.Succeed(),
 			"Error restoring the original OS status in %s", node)
 		o.Expect(node.Reboot()).To(o.Succeed(),
 			"Error rebooting %s to restore the initial state", node)
