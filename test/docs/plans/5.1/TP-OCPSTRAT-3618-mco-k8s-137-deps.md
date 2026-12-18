@@ -30,7 +30,7 @@ Per the Jira acceptance criteria, the feature is expected to deliver:
 
 ### 2.3 Background — current behavior relevant to testing
 
-Grounded in the codebase at commit `19d25ab56` (`main`, also in `release-5.1`):
+Grounded in the codebase after the 1.37 dependency bump ([PR #6661](https://github.com/openshift/machine-config-operator/pull/6661), on both `main` and `release-5.1`):
 
 - **This is an update, not new work** — the same rebase pattern as the previous cycle
   ([MCO-2244](https://redhat.atlassian.net/browse/MCO-2244) / [PR #6321](https://github.com/openshift/machine-config-operator/pull/6321),
@@ -39,7 +39,7 @@ Grounded in the codebase at commit `19d25ab56` (`main`, also in `release-5.1`):
   and superseded by PR #6661.
 - [PR #6661](https://github.com/openshift/machine-config-operator/pull/6661) ("Update MCO dependencies to Kubernetes 1.37", merged 2026-10-22) is the entire implementation:
   - `k8s.io/kubernetes` bumped to v1.37.1
-  - All 33 `openshift/kubernetes` staging replace directives pinned to the openshift/kubernetes#2738 merge commit `20261001225056-adecb44d9f88`
+  - All 33 `openshift/kubernetes` staging replace directives pinned to the openshift/kubernetes#2738 rebase
   - `sigs.k8s.io/controller-runtime` bumped to v0.25.2 (k8s 1.37 aligned)
   - `github.com/openshift/api` bumped (Oct 2026 snapshot)
   - Go toolchain upgraded to 1.26
@@ -89,7 +89,7 @@ Grounded in the codebase at commit `19d25ab56` (`main`, also in `release-5.1`):
 | F8 | Config drift detection and irreconcilable-change handling unchanged after the bump | Medium | Implemented | [OCP-46943], [OCP-46999], [OCP-47045], [OCP-47008] |
 | F9 | Observability unaffected: MCO metrics, alerts (incl. MCDPivotError), telemetry counters still present and firing correctly | Medium | Implemented | [OCP-63866] MCDPivotError alert; observability and metrics suites; [OCP-55002] OSImageURL override metric in telemetry |
 | F10 | Full `test/extended-priv` and `test/extended` suites (295 PolarionID-tagged cases) pass in periodic CI on `main` and `release-5.1` with the upgraded components | High | Implemented | Periodic MCO e2e jobs (openshift-release) running the extended-priv and extended suites |
-| F11 | Long-duration shards (disruptive, tech-preview, SNO, OCL, bootstrap, IRI) pass on their periodic jobs | Medium | Implemented | Long-duration shards via the `periodic-ci-openshift-machine-config-operator-*` periodic jobs (see the MCO test README) |
+| F11 | Long-duration shards (disruptive, tech-preview, SNO, OCL, bootstrap, IRI) pass on their periodic jobs | Medium | Implemented | 5.1 periodic jobs (full list in Section 6.2): aws/azure/gcp/vsphere-mco-disruptive[-techpreview], aws-mco-single-node-disruptive, aws-ovn-ocl, fips-proxy/disconnected/vsphere-tp longduration shards; bootstrap and IRI targets run in presubmits |
 | F12 | Upgrade-in-use: clusters upgrade to 5.1 payloads containing the rebased MCO without MCO degradation; blocking payload tests pass | High | Implemented (indirect) | Indirect payload signal: 5.1 nightly payloads since 2026-10-26 (e.g. `5.1.0-0.nightly-2026-10-26-164535`) include the rebased MCO; release-controller signal on OCPSTRAT-3618 |
 | F13 | Test-harness vet compliance: the 14 `test/extended-priv/*` files adjusted in PR #6661 compile and pass under Go 1.26 vet | Medium | Implemented | Vet fixes in the PR #6661 diff; PR CI |
 
@@ -133,7 +133,16 @@ The Go 1.26 vet strictness already surfaced one real interaction (non-constant f
 
 **Extended E2E (Ginkgo)** — `test/extended-priv` and `test/extended` suites in periodic MCO CI jobs on `main` and `release-5.1`. Covers F1, F3, F4, F5, F6, F7, F8, F9, F10.
 
-**Long-duration periodic shards** — `test/e2e-*` disruptive/tech-preview/SNO/OCL/bootstrap/IRI shards via `periodic-ci-openshift-machine-config-operator-*` jobs. Covers F11.
+**Long-duration periodic shards** — disruptive, tech-preview, SNO, and OCL shards run via the
+`periodic-ci-openshift-machine-config-operator-release-5.1-periodics-*` jobs defined in
+[openshift/release](https://github.com/openshift/release/blob/master/ci-operator/jobs/openshift/machine-config-operator/openshift-machine-config-operator-release-5.1-periodics.yaml):
+`e2e-aws-mco-disruptive[-techpreview-*]`, `e2e-azure-mco-disruptive[-techpreview-*]`,
+`e2e-gcp-mco-disruptive[-techpreview-*]`, `e2e-vsphere-mco-disruptive[-techpreview]`,
+`e2e-aws-mco-single-node-disruptive[-techpreview-*]`, `e2e-aws-ovn[-day1|-upgrade]-ocl`,
+`e2e-aws-mco-fips-proxy-longduration-*`, `e2e-aws-mco-disconnected-longduration-*`, and
+`e2e-vsphere-mco-tp-longduration-*`. The bootstrap shard runs via the `bootstrap-unit` target
+(`make bootstrap-e2e`) and the IRI shard via the `iri-e2e-step` (`make test-e2e-iri`) in the
+agent compact presubmit jobs. Covers F11.
 
 **Payload/nightly (indirect)** — 5.1 nightly payloads containing the rebased MCO and blocking payload tests. Covers F12.
 
@@ -192,7 +201,7 @@ Populate in Jira; track via MCO-2538 epic/story hierarchy. No new test developme
 - Architectures: x86_64, arm64 (per CI job matrix); s390x/ppc64le via the matrix where provisioned
 - Topology: multi-node (standard jobs); SNO via `test/e2e-single-node` shard
 - FIPS / disconnected: covered where existing shards include them (e.g. `[Skipped:Disconnected]`-gated layering cases); no dedicated new runs
-- OCP versions in scope: 5.1 (`main` and `release-5.1` at/after `19d25ab56`)
+- OCP versions in scope: 5.1 (`main` and `release-5.1` including the 1.37 dependency bump, [PR #6661](https://github.com/openshift/machine-config-operator/pull/6661))
 - Build / image source: standard periodic pipeline images built from `Dockerfile` (OCP 5.1 builder/base); no custom payload needed
 - Tooling: `oc`/`kubectl`, must-gather, standard Ginkgo e2e runners
 - Test data / fixtures: none beyond existing suite fixtures
@@ -226,7 +235,7 @@ Tracked in the Jira feature: [MCO-2538](https://redhat.atlassian.net/browse/MCO-
 | R-1 | controller-runtime v0.25.2 behavioral changes (informers, leader election, webhook plumbing) may only surface under long-duration or scaled workloads, not in PR CI runs | Latent degradation of MCC/MCO/MCS controllers or OCB in production | Long-duration shards (F11) and scale-up tests (PolarionIDs 89097/90923) are the regression net; monitor periodic job history through the 5.1 cycle |
 | R-2 | Nightly payload signal is only "partially included" for OCPSTRAT-3618 — MCO-2538 is done but sibling components are still in flight, so payload-level failures may be caused by other teams' work | F12 evidence is noisy; MCO regressions could be masked or falsely attributed | Treat MCO-scoped CI (F10) as the primary acceptance signal; attribute payload failures by component |
 | R-3 | Transitive dependency changes (etcd client v3.7.0, cel-go v0.29.2, konnectivity-client v0.36.0) have no dedicated MCO unit tests | Regressions in these libraries surface indirectly through controller/daemon tests, complicating root-cause analysis | Rely on the full corpus (F3–F10); if a failure traces to a transitive dep, file an OCPBUGS and pin or bump the dependency deliberately |
-| R-4 | `release-5.1` continues to take merges after `19d25ab56`; future dependency-touching PRs may conflict with or partially revert the 1.37 pin | Silent version skew between `main` and `release-5.1` | Re-verify `go.mod` (k8s.io/kubernetes v1.37.1, 33 replace directives at `adecb44d9f88`) whenever a dependency PR lands on either branch; update the commit pin in Section 2.3 |
+| R-4 | `release-5.1` continues to take merges after the 1.37 bump (PR #6661); future dependency-touching PRs may conflict with or partially revert the 1.37 pin | Silent version skew between `main` and `release-5.1` | Re-verify `go.mod` (k8s.io/kubernetes v1.37.1 and the 33 `openshift/kubernetes` replace directives) whenever a dependency PR lands; update the references in Section 2.3 |
 | R-5 | Go 1.26 vet/toolchain strictness will apply to all future PRs, not just the bump | Contributor friction and CI breakage unrelated to MCO-2538 | Pattern for fixes established in PR #6661 (F13); pre-commit/CI catches it at PR time |
 
 ---
@@ -237,7 +246,7 @@ Tracked in the Jira feature: [MCO-2538](https://redhat.atlassian.net/browse/MCO-
 
 ---
 
-*Generated to accompany OCPSTRAT-3618/MCO-2538. File paths, line numbers, and commit references correspond to the revision named in Section 2.3; re-verify after the referenced PRs merge.*
+*Generated to accompany OCPSTRAT-3618/MCO-2538. Re-verify the referenced PRs and Jira tickets if they change (see Risks).*
 
 <!-- Polarion test-case links (rendered as clickable OCP-XXXXXX references above) -->
 [OCP-42347]: https://polarion.engineering.redhat.com/polarion/#/project/OSE/workitem?id=OCP-42347
