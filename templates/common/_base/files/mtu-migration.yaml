@@ -30,10 +30,20 @@ contents:
     set_mtu_on_dev(){
         local dev=$1
         local new_mtu=$2
+        local ovs_uuid
         local ovs_type
-        ovs_type="$(ovs-vsctl --if-exists get int "$dev" type)"
-        if [[ "$ovs_type" == "system" ]] || [[ "$ovs_type" == "internal" ]]; then
-            ovs-vsctl set int "$dev" mtu_request="$new_mtu"
+        # An empty type is only a stand-in for "system" when OVS actually has
+        # a record for this device (non-empty _uuid); a device OVS doesn't
+        # track at all (e.g. a VLAN-parent) also reports an empty type and
+        # must still go through "ip link", not "ovs-vsctl set int".
+        ovs_uuid="$(ovs-vsctl --if-exists get interface "$dev" _uuid)"
+        if [ -n "$ovs_uuid" ]; then
+            ovs_type="$(ovs-vsctl --if-exists get int "$dev" type)"
+            if [[ -z "$ovs_type" ]] || [[ "$ovs_type" == '""' ]] || [[ "$ovs_type" == "system" ]] || [[ "$ovs_type" == "internal" ]]; then
+                ovs-vsctl set int "$dev" mtu_request="$new_mtu"
+            else
+                ip link set dev "$dev" mtu "$new_mtu"
+            fi
         else
             ip link set dev "$dev" mtu "$new_mtu"
         fi
@@ -168,15 +178,73 @@ contents:
         exit 0
     fi
 
-    # for ovn-k, we handle interfaces from well known NM profiles
+    # for ovn-k, we handle interfaces from well known NM profiles. A node
+    # using a customized br-ex configuration (see /etc/nmstate/openshift/applied)
+    # bypasses configure-ovs.sh and never creates these well-known profiles. In
+    # that case, fall back to discovering the real interfaces directly via
+    # OVS: "br-ex" is always the bridge's own device name regardless of
+    # customization, and its system-typed ports are the uplink(s). Other port
+    # types (e.g. the OVN patch port to br-int) are excluded since they have
+    # no host netdev/MTU to migrate.
+    ovs_uplink_ifaces() {
+        # list-ifaces reports every port attached to the bridge, including
+        # non-netdev ports (e.g. the OVN patch port to br-int, type=patch);
+        # only system/internal ports are real host netdevs with an MTU. OVS
+        # treats an empty type (printed by ovs-vsctl as blank or as the
+        # literal string "\"\"") as a synonym for "system". Propagate any
+        # ovs-vsctl failure so the caller doesn't mistake it for "not found".
+        local ovs_list
+        ovs_list="$(ovs-vsctl list-ifaces br-ex)" || return 1
+        local ovs_iface ovs_iface_type
+        while IFS= read -r ovs_iface; do
+            [ -z "$ovs_iface" ] && continue
+            [ "$ovs_iface" = "br-ex" ] && continue
+            ovs_iface_type="$(ovs-vsctl --if-exists get interface "$ovs_iface" type)" || return 1
+            if [[ -z "$ovs_iface_type" ]] || [[ "$ovs_iface_type" == '""' ]] || [[ "$ovs_iface_type" == "system" ]] || [[ "$ovs_iface_type" == "internal" ]]; then
+                echo "$ovs_iface"
+            fi
+        done <<< "$ovs_list"
+    }
+
     ifaces=()
-    ifaces+=("$(nmcli -g connection.interface-name c show ovs-if-br-ex)")
-    ifaces+=("$(nmcli -g connection.interface-name c show ovs-if-phys0)")
+
+    br_ex_iface="$(nmcli -g connection.interface-name c show ovs-if-br-ex || [ "$?" = "10" ])"
+    if [ -z "$br_ex_iface" ]; then
+        echo "warning: NetworkManager connection profile 'ovs-if-br-ex' not found (customized br-ex?); using the bridge device directly"
+        br_ex_iface="br-ex"
+    fi
+    ifaces+=("$br_ex_iface")
+
+    phys0_iface="$(nmcli -g connection.interface-name c show ovs-if-phys0 || [ "$?" = "10" ])"
+    if [ -n "$phys0_iface" ]; then
+        ifaces+=("$phys0_iface")
+    else
+        echo "warning: NetworkManager connection profile 'ovs-if-phys0' not found (customized br-ex?); falling back to OVS to discover the uplink interface(s) directly"
+        uplinks_output="$(ovs_uplink_ifaces)" || { echo "error: failed to discover br-ex uplink interfaces via OVS" >&2; exit 1; }
+        while IFS= read -r uplink_iface; do
+            [ -n "$uplink_iface" ] && ifaces+=("$uplink_iface")
+        done <<< "$uplinks_output"
+    fi
+
+    # Capture this before appending the optional secondary bond-member
+    # interfaces below: those belong to a second NIC in a bonded uplink and
+    # must not be able to mask a failure to find the primary br-ex uplink.
+    num_primary_ifaces=${#ifaces[@]}
+
     for connection in ovs-if-br-ex1 ovs-if-phys1; do
         # nmcli exit code is 10 when not found
         iface="$(nmcli -g connection.interface-name c show $connection || [ "$?" = "10" ])"
         [ -n "$iface" ] && ifaces+=("$iface")
     done
+
+    # Safety net: if neither NetworkManager nor OVS discovery found a
+    # primary uplink interface (only the bridge device itself was found),
+    # refuse to silently raise the cluster network MTU without the host
+    # interface able to carry the larger frames.
+    if [ "$num_primary_ifaces" -lt 2 ] && [ "$TARGET_MTU" -gt "$(get_mtu_on_dev br-ex)" ]; then
+        echo "error: could not find any host uplink interface for br-ex; refusing to increase the host MTU to $TARGET_MTU without migrating it"
+        exit 1
+    fi
 
     # if it's a bond or team interface, MTU propagates to slaves when set on
     # master.
