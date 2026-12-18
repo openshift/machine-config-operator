@@ -106,8 +106,12 @@ const (
 	// ClusterAPINamespace is the Cluster API namespace
 	ClusterAPINamespace = "openshift-cluster-api"
 
+	// Machine phase Pending
+	MachinePhasePending = "Pending"
 	// Machine phase Provisioning
 	MachinePhaseProvisioning = "Provisioning"
+	// Machine phase Provisioned
+	MachinePhaseProvisioned = "Provisioned"
 	// Machine phase Deleting
 	MachinePhaseDeleting = "Deleting"
 	// We use full name to get machineset/machine xref: https://access.redhat.com/solutions/7040368
