@@ -170,6 +170,13 @@ const (
 	// This is used to key in to the user-data secret
 	UserDataKey = "userData"
 
+	// CAPIUserDataKey keys in to a Cluster API bootstrap data secret, e.g. the user-data secret in the Cluster API namespace
+	CAPIUserDataKey = "value"
+	// CAPIUserDataFormatKey holds the format of the data stored under CAPIUserDataKey
+	CAPIUserDataFormatKey = "format"
+	// CAPIUserDataFormatIgnition is the CAPIUserDataFormatKey value of Cluster API bootstrap data that is an ignition config
+	CAPIUserDataFormatIgnition = "ignition"
+
 	// ign* are for the user-data ignition fields
 	IgnFieldIgnition = "ignition"
 	IgnFieldSource   = "source"
