@@ -146,8 +146,10 @@ func TestGetIRIHostnamesCanonicalizesIPs(t *testing.T) {
 	require.ElementsMatch(t, []string{"api-int.example.com", "localhost", "127.0.0.1", "::1", compressedIPv6VIP, ipv4VIP}, hostnames)
 
 	// A cert generated for these hostnames must pass isIRICertValid.
+	// A nil key generator selects the legacy RSA path, matching how the IRI
+	// cert is generated when no PKI configuration is in effect.
 	ca := newTestSigningCA(t)
-	certPEM, keyPEM, err := ctrl.generateIRICert(ca, hostnames)
+	certPEM, keyPEM, err := ctrl.generateIRICert(ca, hostnames, nil)
 	require.NoError(t, err)
 	secret := &corev1.Secret{
 		Data: map[string][]byte{
