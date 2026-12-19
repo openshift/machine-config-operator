@@ -100,7 +100,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 
 	// OCPBUGS-112619: 4.16 is the first boot image version with composefs support,
 	// making it the oldest version that can join both rhel-9 and rhel-10 clusters.
-	g.It("[PolarionID:90923][OTP] Scaleup using 4.16 cloud image", g.Label("Platform:aws", "Platform:gce", "Platform:vsphere"), func() {
+	g.It("[PolarionID:90923][OTP] Scaleup using 4.16 cloud image", g.Label("Platform:aws", "Platform:gce", "Platform:vsphere"), g.Label("known-issue-no-skip: OCPBUGS-144708"), func() {
 		var (
 			imageVersion = "4.16"
 			numNewNodes  = 1

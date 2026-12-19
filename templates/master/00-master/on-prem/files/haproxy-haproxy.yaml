@@ -47,8 +47,22 @@ contents:
        timeout check 10s
        option redispatch 1
        timeout connect 2s
+       # tcp-ut on the server lines and the srvtcpka settings detect a
+       # blackholed master on each connection, so established sessions (kubelet
+       # lease, watches) to it are closed in about 5-12s instead of after
+       # client-go's ~45s HTTP/2 health check (OCPBUGS-156064). Unlike
+       # on-marked-down shutdown-sessions, which was removed for killing
+       # connections still being established on HAProxy 3.2
+       # (openshift/machine-config-operator#6716), this does not touch those
+       # connections, nor cut sessions while a master drains with /readyz
+       # returning 503. Trade-off: sessions to a healthy master that is
+       # unreachable for longer than ~5s are cut.
+       option srvtcpka
+       srvtcpka-idle 5s
+       srvtcpka-intvl 2s
+       srvtcpka-cnt 3
        option  httpchk GET /readyz HTTP/1.0
        balance roundrobin
     {{`{{- range .LBConfig.Backends }}
-       server {{ .Host }} {{ .Address }}:{{ .Port }} weight 256 verify none check check-ssl inter 5s fall 3 rise 3 slowstart 60s
+       server {{ .Host }} {{ .Address }}:{{ .Port }} weight 256 verify none check check-ssl inter 5s fall 3 rise 3 slowstart 60s tcp-ut 5s
     {{- end }}`}}

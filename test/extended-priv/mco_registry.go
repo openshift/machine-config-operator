@@ -235,7 +235,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		logger.Infof("MCD log on worker node %s contains expected strings: %v", workerNode.name, expectedStringsForWorker)
 	})
 
-	g.It("[PolarionID:52520][OTP] Configure unqualified-search-registries in Image.config resource [Disruptive]", func() {
+	g.It("[PolarionID:52520][OTP] Configure unqualified-search-registries in Image.config resource [Disruptive]", g.Label("known-issue-no-skip: OCPBUGS-143989"), g.Label("known-issue-no-skip: OCPBUGS-152297"), func() {
 		expectedDropinFilePath := "/etc/containers/registries.conf.d/01-image-searchRegistries.conf"
 		expectedDropinContent := "unqualified-search-registries = [\"quay.io\"]\nshort-name-mode = \"\"\nadditional-layer-store-auth-helper = \"\"\n"
 
