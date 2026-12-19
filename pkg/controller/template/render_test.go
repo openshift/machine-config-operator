@@ -290,7 +290,11 @@ func TestNodeipConfigurationVIPArgsForFamilies(t *testing.T) {
 		},
 	}
 
-	got, err := renderTemplate(RenderConfig{&config.Spec, `{"dummy":"dummy"}`, "dummy", nil, nil}, path, templateData)
+	got, err := renderTemplate(RenderConfig{
+		ControllerConfigSpec: &config.Spec,
+		PullSecret:           `{"dummy":"dummy"}`,
+		TLSMinVersion:        "dummy",
+	}, path, templateData)
 	if err != nil {
 		t.Fatalf("renderTemplate: %v", err)
 	}
