@@ -247,8 +247,12 @@ func main() {
 	// before the Ginkgo tree is built below.
 	skipKnownIssueTests()
 
-	// If using Ginkgo, build test specs automatically
-	specs, err := g.BuildExtensionTestSpecsFromOpenShiftGinkgoSuite()
+	// If using Ginkgo, build test specs automatically.
+	// We pass a custom SelectFunction instead of relying on the default
+	// ModuleTestsOnly because the top-level BeforeEach registered by
+	// skipKnownIssueTests injects main.go as a code location into every
+	// spec, which makes ModuleTestsOnly admit vendored upstream specs.
+	specs, err := g.BuildExtensionTestSpecsFromOpenShiftGinkgoSuite(moduleTestsOnlyIgnoringMain())
 	if err != nil {
 		panic(fmt.Sprintf("couldn't build extension test specs from ginkgo: %+v", err.Error()))
 	}
@@ -301,6 +305,29 @@ func main() {
 		return root.Execute()
 	}(); err != nil {
 		os.Exit(1)
+	}
+}
+
+// moduleTestsOnlyIgnoringMain replicates the OTE ModuleTestsOnly filter but
+// ignores code locations pointing at this binary's main.go. A top-level
+// ginkgo.BeforeEach (such as skipKnownIssueTests) injects main.go into every
+// spec's code locations; without this exclusion the filter would admit vendored
+// upstream specs that have no other local code location.
+func moduleTestsOnlyIgnoringMain() et.SelectFunction {
+	return func(spec *et.ExtensionTestSpec) bool {
+		for _, cl := range spec.CodeLocations {
+			if !strings.Contains(cl, "/") {
+				continue
+			}
+			if strings.Contains(cl, "/vendor/") || strings.HasPrefix(cl, "k8s.io/kubernetes") {
+				continue
+			}
+			if strings.Contains(cl, "/cmd/machine-config-tests-ext/main.go") {
+				continue
+			}
+			return true
+		}
+		return false
 	}
 }
 
