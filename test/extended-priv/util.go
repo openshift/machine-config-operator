@@ -1341,7 +1341,7 @@ func skipTestIfNotSupportedPlatform(oc *exutil.CLI, notsupported ...string) {
 }
 
 func getAlertsByName(oc *exutil.CLI, alertName string) ([]map[string]interface{}, error) {
-	mon, monErr := exutil.NewPrometheusMonitor(oc.AsAdmin())
+	mon, monErr := exutil.NewMonitor(oc.AsAdmin())
 	if monErr != nil {
 		return nil, monErr
 	}

@@ -175,6 +175,16 @@ func RemoteShContainer(oc *CLI, namespace, podName, container string, cmd ...str
 	return remoteShPod(oc, namespace, podName, false, false, container, cmd...)
 }
 
+// RemoteExecPod executes the given command in the pod with "oc exec".
+// Unlike the RemoteSh* helpers, which use "oc rsh" and its terminal session,
+// the output is streamed raw and is not truncated when it is too large
+// (e.g. a big JSON payload).
+func RemoteExecPod(oc *CLI, namespace, podName string, cmd ...string) (string, error) {
+	args := []string{"-n", namespace, podName, "--"}
+	args = append(args, cmd...)
+	return oc.AsAdmin().WithoutNamespace().Run("exec").Args(args...).Output()
+}
+
 // GetAllPods returns a list of the names of all pods in the cluster in a given namespace
 func GetAllPods(oc *CLI, namespace string) ([]string, error) {
 	pods, err := oc.AsAdmin().WithoutNamespace().Run("get").Args("pods", "-n", namespace, "-o", "jsonpath='{.items[*].metadata.name}'").Output()
