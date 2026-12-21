@@ -2,6 +2,7 @@ package common
 
 import (
 	"fmt"
+	"github.com/openshift/api/features"
 
 	configlistersv1 "github.com/openshift/client-go/config/listers/config/v1"
 	mcfglistersv1 "github.com/openshift/client-go/machineconfiguration/listers/machineconfiguration/v1"
@@ -14,6 +15,8 @@ import (
 
 // NewSysContextFactory builds a SysContextFactory that resolves pull secrets,
 // ControllerConfig, and registry mirror rules from informer-backed listers.
+// While the features.FeatureGateMultiSecretGlobalPullConfig feature gate is enabled, the merged
+// pull secret is preferred over the baseline pull secret.
 func NewSysContextFactory(
 	ccLister mcfglistersv1.ControllerConfigLister,
 	secretLister corelistersv1.SecretLister,
@@ -21,6 +24,7 @@ func NewSysContextFactory(
 	icspLister operatorlistersv1alpha1.ImageContentSourcePolicyLister,
 	idmsLister configlistersv1.ImageDigestMirrorSetLister,
 	itmsLister configlistersv1.ImageTagMirrorSetLister,
+	fgHandler FeatureGatesHandler,
 ) imageutils.SysContextFactory {
 	return func() (*imageutils.SysContext, error) {
 		cc, err := ccLister.Get(ControllerConfigName)
@@ -30,6 +34,14 @@ func NewSysContextFactory(
 		secret, err := secretLister.Secrets(OpenshiftConfigNamespace).Get(GlobalPullSecretName)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get pull secret: %w", err)
+		}
+		if fgHandler != nil && fgHandler.Enabled(features.FeatureGateMultiSecretGlobalPullConfig) {
+			mergedSecret, err := secretLister.Secrets(OpenshiftConfigNamespace).Get(GlobalPullSecretMergedName)
+			if err == nil {
+				secret = mergedSecret
+			} else if !apierrors.IsNotFound(err) {
+				return nil, fmt.Errorf("failed to get merged pull secret: %w", err)
+			}
 		}
 
 		builder := imageutils.NewSysContextBuilder().

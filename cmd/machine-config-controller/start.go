@@ -8,6 +8,7 @@ import (
 	"path"
 	"time"
 
+	"github.com/openshift/api/features"
 	"github.com/openshift/machine-config-operator/cmd/common"
 	"github.com/openshift/machine-config-operator/internal/clients"
 	bootimagecontroller "github.com/openshift/machine-config-operator/pkg/controller/bootimage"
@@ -15,6 +16,7 @@ import (
 	ctrlcommon "github.com/openshift/machine-config-operator/pkg/controller/common"
 	containerruntimeconfig "github.com/openshift/machine-config-operator/pkg/controller/container-runtime-config"
 	"github.com/openshift/machine-config-operator/pkg/controller/drain"
+	globalpullsecret "github.com/openshift/machine-config-operator/pkg/controller/global-pull-secret"
 	"github.com/openshift/machine-config-operator/pkg/controller/internalreleaseimage"
 	kubeletconfig "github.com/openshift/machine-config-operator/pkg/controller/kubelet-config"
 	"github.com/openshift/machine-config-operator/pkg/controller/node"
@@ -146,6 +148,7 @@ func runStartCmd(_ *cobra.Command, _ []string) {
 					ctrlctx.OperatorInformerFactory.Operator().V1alpha1().ImageContentSourcePolicies().Lister(),
 					ctrlctx.ConfigInformerFactory.Config().V1().ImageDigestMirrorSets().Lister(),
 					ctrlctx.ConfigInformerFactory.Config().V1().ImageTagMirrorSets().Lister(),
+					ctrlctx.FeatureGatesHandler,
 				),
 			)
 			inspectionCache.RegisterEvicter(cacheWarmer)
@@ -365,6 +368,15 @@ func createControllers(ctx *ctrlcommon.ControllerContext, inspectionCache *image
 			pisCacheWarmer,
 		),
 	)
+	if ctx.FeatureGatesHandler.Enabled(features.FeatureGateMultiSecretGlobalPullConfig) {
+		controllers = append(controllers, globalpullsecret.New(
+			ctx.OpenShiftConfigKubeNamespacedInformerFactory.Core().V1().Secrets(),
+			ctx.ConfigInformerFactory.Config().V1alpha1().GlobalPullCredentials(),
+			ctx.ClientBuilder.KubeClientOrDie("global-pull-credential-controller"),
+			ctx.ClientBuilder.ConfigClientOrDie("global-pull-credential-controller"),
+			ctx.FeatureGatesHandler,
+		))
+	}
 
 	return controllers
 }

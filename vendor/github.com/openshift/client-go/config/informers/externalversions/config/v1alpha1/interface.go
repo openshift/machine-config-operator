@@ -8,12 +8,12 @@ import (
 
 // Interface provides access to all the informers in this group version.
 type Interface interface {
-	// Backups returns a BackupInformer.
-	Backups() TypedBackupInformer
 	// ClusterMonitorings returns a ClusterMonitoringInformer.
 	ClusterMonitorings() TypedClusterMonitoringInformer
 	// ControllerManagers returns a ControllerManagerInformer.
 	ControllerManagers() TypedControllerManagerInformer
+	// GlobalPullCredentials returns a GlobalPullCredentialInformer.
+	GlobalPullCredentials() TypedGlobalPullCredentialInformer
 	// InsightsDataGathers returns a InsightsDataGatherInformer.
 	InsightsDataGathers() TypedInsightsDataGatherInformer
 	// PKIs returns a PKIInformer.
@@ -31,11 +31,6 @@ func New(f internalinterfaces.SharedInformerFactory, namespace string, tweakList
 	return &version{factory: f, namespace: namespace, tweakListOptions: tweakListOptions}
 }
 
-// Backups returns a TypedBackupInformer.
-func (v *version) Backups() TypedBackupInformer {
-	return &backupInformer{factory: v.factory, tweakListOptions: v.tweakListOptions}
-}
-
 // ClusterMonitorings returns a TypedClusterMonitoringInformer.
 func (v *version) ClusterMonitorings() TypedClusterMonitoringInformer {
 	return &clusterMonitoringInformer{factory: v.factory, tweakListOptions: v.tweakListOptions}
@@ -44,6 +39,11 @@ func (v *version) ClusterMonitorings() TypedClusterMonitoringInformer {
 // ControllerManagers returns a TypedControllerManagerInformer.
 func (v *version) ControllerManagers() TypedControllerManagerInformer {
 	return &controllerManagerInformer{factory: v.factory, tweakListOptions: v.tweakListOptions}
+}
+
+// GlobalPullCredentials returns a TypedGlobalPullCredentialInformer.
+func (v *version) GlobalPullCredentials() TypedGlobalPullCredentialInformer {
+	return &globalPullCredentialInformer{factory: v.factory, tweakListOptions: v.tweakListOptions}
 }
 
 // InsightsDataGathers returns a TypedInsightsDataGatherInformer.

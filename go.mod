@@ -42,7 +42,7 @@ require (
 	github.com/opencontainers/go-digest v1.0.0
 	github.com/openshift-eng/kit/daemon v0.0.0-20261214214043-6b1dbf6191f6
 	github.com/openshift-eng/openshift-tests-extension v0.0.0-20260812190735-a8b44e9f9fed
-	github.com/openshift/api v0.0.0-20261023091600-9809689a2448
+	github.com/openshift/api v0.0.0-20261115175812-954ae9d7f532
 	github.com/openshift/client-go v0.0.0-20261026144452-41e357d76bc8
 	github.com/openshift/imagebuilder v1.2.22
 	github.com/openshift/library-go v0.0.0-20261030161254-298cf2d19148
@@ -474,3 +474,7 @@ replace (
 	k8s.io/sample-controller => github.com/openshift/kubernetes/staging/src/k8s.io/sample-controller v0.0.0-20261001225056-adecb44d9f88
 	k8s.io/streaming => github.com/openshift/kubernetes/staging/src/k8s.io/streaming v0.0.0-20261001225056-adecb44d9f88
 )
+
+replace github.com/openshift/api => github.com/Chandan9112/api v0.0.0-20261210090238-3c525b7b622b
+
+replace github.com/openshift/client-go => github.com/Chandan9112/client-go v0.0.0-20261210101257-839b96b11243
