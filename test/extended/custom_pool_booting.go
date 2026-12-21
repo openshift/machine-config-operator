@@ -3,13 +3,10 @@ package extended
 import (
 	"context"
 	"fmt"
-	"math/rand"
 	"time"
 
 	g "github.com/onsi/ginkgo/v2"
 	o "github.com/onsi/gomega"
-	machinev1beta1 "github.com/openshift/api/machine/v1beta1"
-	machineclient "github.com/openshift/client-go/machine/clientset/versioned"
 	machineconfigclient "github.com/openshift/client-go/machineconfiguration/clientset/versioned"
 	daemonconsts "github.com/openshift/machine-config-operator/pkg/daemon/constants"
 	extpriv "github.com/openshift/machine-config-operator/test/extended-priv"
@@ -25,28 +22,24 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 	var (
 		oc                  = exutil.NewCLI("custom-pool-booting", exutil.KubeConfigPath()).AsAdmin()
 		customMCPName       = "infra"
-		clonedMachineSet    *machinev1beta1.MachineSet
+		clonedMachineSet    extpriv.ManagedMachineResource
 		newNodeName         string
-		machineClient       *machineclient.Clientset
 		machineConfigClient *machineconfigclient.Clientset
 		err                 error
 	)
 
 	g.BeforeEach(func() {
-		// Skip if worker scale-ups aren't possible
+		// Skip if worker scale-ups aren't possible (MAPI or CAPI MachineSets)
 		extpriv.SkipTestIfWorkersCannotBeScaled(oc)
 
 		// Skip on single-node topologies
 		exutil.SkipOnSingleNodeTopology(oc)
 
-		machineClient, err = machineclient.NewForConfig(oc.KubeFramework().ClientConfig())
-		o.Expect(err).NotTo(o.HaveOccurred())
-
 		machineConfigClient, err = machineconfigclient.NewForConfig(oc.KubeFramework().ClientConfig())
 		o.Expect(err).NotTo(o.HaveOccurred())
 	})
 
-	g.AfterEach(func(ctx context.Context) {
+	g.AfterEach(func() {
 		exutil.By("Performing cleanup")
 		logger.Infof("Cleaning up custom MCP %s", customMCPName)
 		// Cleanup: Delete custom MCP if it exists
@@ -58,36 +51,28 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		}
 
 		// Cleanup: Scale down and delete the cloned machineset if it exists
-		clonedMachineSet, err := machineClient.MachineV1beta1().MachineSets(MAPINamespace).Get(ctx, clonedMachineSet.Name, metav1.GetOptions{})
-		if err != nil {
-			logger.Infof("Failed to get machineset: %v", err)
+		if clonedMachineSet == nil || !clonedMachineSet.Exists() {
 			return
 		}
 
-		logger.Infof("Scaling down machineset %s to 0", clonedMachineSet.Name)
-		clonedMachineSet.Spec.Replicas = new(int32)
-		*clonedMachineSet.Spec.Replicas = 0
-		_, err = machineClient.MachineV1beta1().MachineSets(MAPINamespace).Update(ctx, clonedMachineSet, metav1.UpdateOptions{})
-		if err != nil {
+		logger.Infof("Scaling down machineset %s to 0", clonedMachineSet.GetName())
+		if err := clonedMachineSet.ScaleTo(0); err != nil {
 			logger.Infof("Failed to scale down machineset: %v", err)
 		}
 
-		// Wait for the machine to be deleted
-		o.Eventually(func() bool {
-			machines, err := machineClient.MachineV1beta1().Machines(MAPINamespace).List(ctx, metav1.ListOptions{
-				LabelSelector: fmt.Sprintf("machine.openshift.io/cluster-api-machineset=%s", clonedMachineSet.Name),
-			})
+		// Wait for the machines to be deleted
+		o.Eventually(func() int {
+			nodes, err := clonedMachineSet.GetNodes()
 			if err != nil {
-				logger.Infof("Failed to list machines: %v", err)
-				return false
+				logger.Infof("Failed to get nodes of machineset %s: %v", clonedMachineSet.GetName(), err)
+				return -1
 			}
-			return len(machines.Items) == 0
-		}, 5*time.Minute, 10*time.Second).Should(o.BeTrue(), "Timed out waiting for machine to be deleted")
+			return len(nodes)
+		}, 5*time.Minute, 10*time.Second).Should(o.BeZero(), "Timed out waiting for machine to be deleted")
 
 		// Delete the machineset
-		logger.Infof("Deleting machineset %s", clonedMachineSet.Name)
-		err = machineClient.MachineV1beta1().MachineSets(MAPINamespace).Delete(ctx, clonedMachineSet.Name, metav1.DeleteOptions{})
-		if err != nil {
+		logger.Infof("Deleting machineset %s", clonedMachineSet.GetName())
+		if err := clonedMachineSet.Delete(); err != nil {
 			logger.Infof("Failed to delete machineset: %v", err)
 		}
 	})
@@ -106,47 +91,29 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 
 		exutil.By("Cloning an existing machineset, edit the user-data-secret field to point to infra-user-data-managed")
 
-		// Get a random machineset to clone
-		originalMachineSet := getRandomMachineSet(machineClient)
+		// Get a machineset to clone. MAPI MachineSets are preferred, CAPI ones are used if there are no MAPI ones.
+		originalMachineSet, err := extpriv.GetValidManagedMachineResource(oc.AsAdmin())
+		o.Expect(err).NotTo(o.HaveOccurred(), "Could not find a machineset to clone")
 
-		// Create a clone without modifying user-data-secret yet
-		clonedMachineSet = originalMachineSet.DeepCopy()
-		clonedMachineSet.Name = fmt.Sprintf("%s-custom-pool-test", customMCPName)
-		clonedMachineSet.ResourceVersion = ""
-		clonedMachineSet.UID = ""
-		clonedMachineSet.Spec.Replicas = new(int32)
-		*clonedMachineSet.Spec.Replicas = 0 // Start with 0 replicas
-		clonedMachineSet.Spec.Selector.MatchLabels["machine.openshift.io/cluster-api-machineset"] = clonedMachineSet.Name
-		clonedMachineSet.Spec.Template.Labels["machine.openshift.io/cluster-api-machineset"] = clonedMachineSet.Name
-
-		// Create the cloned machineset
-		clonedMachineSet, err = machineClient.MachineV1beta1().MachineSets(MAPINamespace).Create(ctx, clonedMachineSet, metav1.CreateOptions{})
+		clonedMachineSet, err = originalMachineSet.Duplicate(fmt.Sprintf("%s-custom-pool-test", customMCPName))
 		o.Expect(err).NotTo(o.HaveOccurred(), "Failed to create cloned machineset")
-		logger.Infof("Successfully created cloned machineset %s", clonedMachineSet.Name)
+		logger.Infof("Successfully created cloned machineset %s from %s", clonedMachineSet.GetName(), originalMachineSet.GetName())
 
-		// Use JSON patch to modify the user-data-secret field to point to infra-user-data-managed
-		userDataSecretName := fmt.Sprintf("%s-user-data-managed", customMCPName)
-		jsonPatch := fmt.Sprintf(`[{"op": "replace", "path": "/spec/template/spec/providerSpec/value/userDataSecret/name", "value": "%s"}]`, userDataSecretName)
-		err = oc.AsAdmin().Run("patch").Args(MAPIMachinesetQualifiedName, clonedMachineSet.Name, "-p", jsonPatch, "-n", MAPINamespace, "--type=json").Execute()
-		o.Expect(err).NotTo(o.HaveOccurred(), "Failed to patch user-data-secret in machineset")
-		logger.Infof("Successfully patched machineset %s to use user-data-secret %s", clonedMachineSet.Name, userDataSecretName)
+		// Point the machineset to infra-user-data-managed
+		o.Expect(clonedMachineSet.SetPool(customMCPName)).To(o.Succeed(), "Failed to set the %s pool in machineset %s", customMCPName, clonedMachineSet.GetName())
+		logger.Infof("Successfully patched machineset %s to use user-data-secret %s-user-data-managed", clonedMachineSet.GetName(), customMCPName)
 
 		exutil.By("Scale up a new node from cloned machineset")
-		// Scale up the machineset to 1 replica
-		logger.Infof("Scaling up machineset %s to 1 replica", clonedMachineSet.Name)
-		err = oc.AsAdmin().Run("scale").Args(MAPIMachinesetQualifiedName, clonedMachineSet.Name, "--replicas=1", "-n", MAPINamespace).Execute()
-		o.Expect(err).NotTo(o.HaveOccurred(), "Failed to scale up machineset")
-		logger.Infof("Successfully scaled up machineset %s", clonedMachineSet.Name)
+		logger.Infof("Scaling up machineset %s to 1 replica", clonedMachineSet.GetName())
+		o.Expect(clonedMachineSet.ScaleTo(1)).To(o.Succeed(), "Failed to scale up machineset")
 
-		logger.Infof("Waiting for new machine to be running from machineset %s", clonedMachineSet.Name)
-		machineSetHelper := extpriv.NewMachineSet(oc.AsAdmin(), MAPINamespace, clonedMachineSet.Name)
-		runningMachines := machineSetHelper.WaitForRunningMachines(1, 15*time.Minute, 30*time.Second)
-		o.Expect(runningMachines).To(o.HaveLen(1), "Expected 1 running machine from machineset %s", clonedMachineSet.Name)
+		logger.Infof("Waiting for new machine to be running from machineset %s", clonedMachineSet.GetName())
+		o.Eventually(clonedMachineSet.GetIsReady, "15m", "30s").Should(o.BeTrue(), "MachineSet %s is not ready", clonedMachineSet.GetName())
+		newNodes := clonedMachineSet.GetNodesOrFail()
+		o.Expect(newNodes).To(o.HaveLen(1), "Expected 1 node from machineset %s", clonedMachineSet.GetName())
 
-		// Grab node name from the new machine object
-		machine := runningMachines[0]
-		newNodeName = extpriv.OrFail(machine.GetNode()).GetName()
-		logger.Infof("Machine %s is running with node %s", machine.GetName(), newNodeName)
+		newNodeName = newNodes[0].GetName()
+		logger.Infof("Machineset %s created node %s", clonedMachineSet.GetName(), newNodeName)
 
 		exutil.By("Verifying node labels and annotations")
 		// Wait for the node to have the FirstPivot annotation
@@ -244,13 +211,3 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		logger.Infof("Verified that node %s is now in the worker pool with custom pool count at 0", newNodeName)
 	})
 })
-
-// getRandomMachineSet picks a random machineset present on the cluster
-func getRandomMachineSet(machineClient *machineclient.Clientset) machinev1beta1.MachineSet {
-	machineSets, err := machineClient.MachineV1beta1().MachineSets("openshift-machine-api").List(context.TODO(), metav1.ListOptions{})
-	o.Expect(err).NotTo(o.HaveOccurred())
-	// #nosec Not sure why this is needed, we are using math/rand
-	rnd := rand.New(rand.NewSource(time.Now().UnixNano()))
-	machineSetUnderTest := machineSets.Items[rnd.Intn(len(machineSets.Items))]
-	return machineSetUnderTest
-}
