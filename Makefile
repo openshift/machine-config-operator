@@ -29,6 +29,7 @@ export GOPROXY=https://proxy.golang.org
 export GOLANGCI_LINT_CACHE=$(shell echo $${GOLANGCI_LINT_CACHE:-$$GOPATH/cache})
 
 GOTAGS = "$(TAGS)"
+REPORT_GROUP_BY ?= tests
 
 all: binaries
 
@@ -171,6 +172,19 @@ $(foreach C, $(HELPER_BINARIES), $(eval $(call helper_target_template,$(C))))
 # one step. Extra flags can be passed via ARGS, e.g. `make check-aws-marketplace-skew ARGS="--json"`.
 check-aws-marketplace-skew: _build-helper-check-aws-marketplace-skew
 	@_output/linux/$(GOARCH)/check-aws-marketplace-skew $(ARGS)
+
+# Build the current checkout's test catalog and analyze failures for one release.
+# OCP_RELEASE is required; REPORT_GROUP_BY may be tests (default) or jobs.
+# Examples:
+#    make regression-analysis OCP_RELEASE=5.1
+#    make regression-analysis OCP_RELEASE=5.1 REPORT_GROUP_BY=jobs
+.PHONY: regression-analysis
+regression-analysis:
+	+@OCP_RELEASE="$(OCP_RELEASE)" \
+		REPORT_GROUP_BY="$(REPORT_GROUP_BY)" \
+		GOARCH="$(GOARCH)" \
+		MAKE="$(MAKE)" \
+		./hack/regression-analysis.sh
 
 define verify_e2e_target_template =
  .PHONY: $(1)
