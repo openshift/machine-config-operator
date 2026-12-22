@@ -31,6 +31,7 @@ import (
 	mcfgv1 "github.com/openshift/api/machineconfiguration/v1"
 	fakeconfigv1client "github.com/openshift/client-go/config/clientset/versioned/fake"
 	configv1informer "github.com/openshift/client-go/config/informers/externalversions"
+	machineconfigurationv1 "github.com/openshift/client-go/machineconfiguration/applyconfigurations/machineconfiguration/v1"
 	"github.com/openshift/client-go/machineconfiguration/clientset/versioned/fake"
 	informers "github.com/openshift/client-go/machineconfiguration/informers/externalversions"
 	fakeoperatorclient "github.com/openshift/client-go/operator/clientset/versioned/fake"
@@ -1142,6 +1143,7 @@ func TestShouldMakeProgress(t *testing.T) {
 		infraPool   *mcfgv1.MachineConfigPool
 		mosc        *mcfgv1.MachineOSConfig
 		mosb        *mcfgv1.MachineOSBuild
+		mcn         *mcfgv1.MachineConfigNode
 
 		workerPoolBuilder       *helpers.MachineConfigPoolBuilder
 		infraPoolBuilder        *helpers.MachineConfigPoolBuilder
@@ -1161,6 +1163,7 @@ func TestShouldMakeProgress(t *testing.T) {
 		{
 			description:           "node not at desired config, patch on annotation and taints", // failing
 			node:                  newNodeWithLabel("nodeNeedingUpdates", machineConfigV0, machineConfigV0, map[string]string{"node-role/worker": "", "node-role/infra": ""}),
+			mcn:                   helpers.NewMachineConfigNode("nodeNeedingUpdates", "worker", machineConfigV0, "", false, false),
 			expectAnnotationPatch: true,
 			expectTaintsAddPatch:  true,
 		},
@@ -1175,6 +1178,7 @@ func TestShouldMakeProgress(t *testing.T) {
 		{
 			description:           "node not at desired config, patch on annotation but not on taint",
 			node:                  nodeWithNoDesiredConfigButTaints.DeepCopy(),
+			mcn:                   helpers.NewMachineConfigNode("nodeWithNoDesiredConfigButTaints", "infra", machineConfigV0, "", true, false),
 			expectAnnotationPatch: true,
 			expectTaintsAddPatch:  false,
 		},
@@ -1191,6 +1195,7 @@ func TestShouldMakeProgress(t *testing.T) {
 		{
 			description:           "node not at desired image, should proceed because image is built and populated",
 			node:                  helpers.NewNodeBuilder("layered-node").WithEqualConfigsAndImages(machineConfigV1, imageV0).WithLabels(map[string]string{"node-role/worker": "", "node-role/infra": ""}).Node(),
+			mcn:                   helpers.NewMachineConfigNode("layered-node", "worker", machineConfigV1, imageV1, false, false),
 			workerPool:            helpers.NewMachineConfigPoolBuilder("worker").WithNodeSelector(helpers.WorkerSelector).WithMachineConfig(machineConfigV1).MachineConfigPool(),
 			infraPool:             helpers.NewMachineConfigPoolBuilder("test-cluster-infra").WithNodeSelector(helpers.InfraSelector).WithMachineConfig(machineConfigV1).WithMaxUnavailable(1).MachineConfigPool(),
 			mosc:                  helpers.NewMachineOSConfigBuilder("mosc-1").WithMachineConfigPool("test-cluster-infra").WithCurrentImagePullspec(imageV1).MachineOSConfig(),
@@ -1202,6 +1207,7 @@ func TestShouldMakeProgress(t *testing.T) {
 		{
 			description:           "layered node should go back to unlayered if pool loses layering",
 			node:                  helpers.NewNodeBuilder("layered-node").WithEqualConfigsAndImages(machineConfigV1, imageV1).WithLabels(map[string]string{"node-role/worker": "", "node-role/infra": ""}).Node(),
+			mcn:                   helpers.NewMachineConfigNode("layered-node", "worker", machineConfigV1, imageV1, true, false),
 			expectAnnotationPatch: true,
 			expectTaintsAddPatch:  true,
 		},
@@ -1320,8 +1326,28 @@ func TestShouldMakeProgress(t *testing.T) {
 			} else {
 				t.Logf("not expecting annotation")
 			}
+
+			var mcns []*mcfgv1.MachineConfigNode
+			if test.mcn != nil {
+				f.objects = append(f.objects, test.mcn.DeepCopy())
+				mcns = append(mcns, test.mcn)
+				if test.expectAnnotationPatch {
+					name := test.node.Name
+					spec := machineconfigurationv1.MachineConfigNodeSpec().
+						WithNode(machineconfigurationv1.MCOObjectReference().WithName(name)).
+						WithPool(machineconfigurationv1.MCOObjectReference().WithName(mcp.Name)).
+						WithConfigVersion(machineconfigurationv1.MachineConfigNodeSpecMachineConfigVersion().
+							WithDesired(machineConfigV1))
+					patch, err := json.Marshal(machineconfigurationv1.MachineConfigNode(name).WithSpec(spec))
+					require.NoError(t, err)
+					f.actions = append(f.actions, core.NewRootPatchAction(
+						mcfgv1.SchemeGroupVersion.WithResource("machineconfignodes"),
+						name, types.ApplyPatchType, patch,
+					))
+				}
+			}
 			c := f.newController()
-			expStatus := c.calculateStatus([]*mcfgv1.MachineConfigNode{}, cc, mcp, nodes, test.mosc, test.mosb)
+			expStatus := c.calculateStatus(mcns, cc, mcp, nodes, test.mosc, test.mosb)
 			expMcp := mcp.DeepCopy()
 			expMcp.Status = expStatus
 			f.expectUpdateMachineConfigPoolStatus(expMcp)
