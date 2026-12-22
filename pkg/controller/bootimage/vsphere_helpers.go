@@ -174,6 +174,94 @@ func upload(ctx context.Context, archive *importer.TapeArchive, lease *nfc.Lease
 	return lease.Upload(ctx, item, f, opts)
 }
 
+// networkLister is the subset of *find.Finder used to resolve a failure domain network.
+type networkLister interface {
+	NetworkList(ctx context.Context, path string) ([]object.NetworkReference, error)
+}
+
+var _ networkLister = (*find.Finder)(nil)
+
+// clusterNetworksFunc returns the networks attached to a failure domain's compute cluster.
+type clusterNetworksFunc func(ctx context.Context) ([]types.ManagedObjectReference, error)
+
+// clusterNetworkRefs returns the networks attached to the cluster's hosts (its network property).
+func clusterNetworkRefs(ctx context.Context, cluster *object.ClusterComputeResource) ([]types.ManagedObjectReference, error) {
+	var ccr mo.ClusterComputeResource
+	if err := cluster.Properties(ctx, cluster.Reference(), []string{"network"}, &ccr); err != nil {
+		return nil, fmt.Errorf("failed to get networks attached to compute cluster %s: %w", cluster.InventoryPath, err)
+	}
+	return ccr.Network, nil
+}
+
+// filterNetworksAttachedToCluster returns, in order, the candidates present in clusterNetworks.
+// References match on type and value; ServerGUID is ignored.
+func filterNetworksAttachedToCluster(candidates []object.NetworkReference, clusterNetworks []types.ManagedObjectReference) []object.NetworkReference {
+	type moRefKey struct{ kind, value string }
+	attached := make(map[moRefKey]struct{}, len(clusterNetworks))
+	for _, ref := range clusterNetworks {
+		attached[moRefKey{ref.Type, ref.Value}] = struct{}{}
+	}
+	var matches []object.NetworkReference
+	for _, candidate := range candidates {
+		ref := candidate.Reference()
+		if _, ok := attached[moRefKey{ref.Type, ref.Value}]; ok {
+			matches = append(matches, candidate)
+		}
+	}
+	return matches
+}
+
+// networkRefValues returns the managed object IDs of networks, in order.
+func networkRefValues(networks []object.NetworkReference) []string {
+	values := make([]string, 0, len(networks))
+	for _, n := range networks {
+		values = append(values, n.Reference().Value)
+	}
+	return values
+}
+
+// resolveFailureDomainNetwork resolves network to a single object. If it matches several, it returns
+// the one attached to the compute cluster (calling getClusterNetworks only then) and errors if zero or
+// several are attached.
+func resolveFailureDomainNetwork(
+	ctx context.Context,
+	lister networkLister,
+	getClusterNetworks clusterNetworksFunc,
+	clusterPath string,
+	network string,
+) (object.NetworkReference, error) {
+	candidates, err := lister.NetworkList(ctx, network)
+	if err != nil {
+		return nil, err
+	}
+	switch len(candidates) {
+	case 0:
+		// Defensive: NetworkList reports no match as NotFoundError.
+		return nil, fmt.Errorf("network '%s' not found", network)
+	case 1:
+		return candidates[0], nil
+	}
+
+	// Same wording as govmomi's MultipleFoundError.
+	ambiguous := fmt.Sprintf("path '%s' resolves to multiple networks", network)
+
+	clusterNetworks, err := getClusterNetworks(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", ambiguous, err)
+	}
+
+	attached := filterNetworksAttachedToCluster(candidates, clusterNetworks)
+	switch len(attached) {
+	case 0:
+		return nil, fmt.Errorf("%s (%s) and none is attached to compute cluster %s", ambiguous, strings.Join(networkRefValues(candidates), ", "), clusterPath)
+	case 1:
+		klog.Infof("Network %q resolves to %d networks; using %s, the only one attached to compute cluster %s", network, len(candidates), attached[0].Reference().Value, clusterPath)
+		return attached[0], nil
+	default:
+		return nil, fmt.Errorf("%s and %d are attached to compute cluster %s (%s); cannot choose one", ambiguous, len(attached), clusterPath, strings.Join(networkRefValues(attached), ", "))
+	}
+}
+
 // findAllRequiredResources locates all vSphere objects (folder, cluster, pool, network, etc.)
 func findAllRequiredResources(ctx context.Context, finder *find.Finder, providerSpec *machinev1beta1.VSphereMachineProviderSpec, failureDomain osconfigv1.VSpherePlatformFailureDomainSpec, name string) (*VsphereResources, error) {
 	vr := VsphereResources{}
@@ -190,9 +278,12 @@ func findAllRequiredResources(ctx context.Context, finder *find.Finder, provider
 	if err != nil {
 		return nil, fmt.Errorf("failed to find resource pool: %w", err)
 	}
-	// finder.Network handles the discovery of the network no matter
-	// the format of the string (absolute, relative, uuid, etc)
-	vr.networkRef, err = finder.Network(ctx, failureDomain.Topology.Networks[0])
+	// Pass the network string to govmomi unchanged; do not join it onto the cluster path.
+	vr.networkRef, err = resolveFailureDomainNetwork(ctx, finder,
+		func(ctx context.Context) ([]types.ManagedObjectReference, error) {
+			return clusterNetworkRefs(ctx, vr.cluster)
+		},
+		vr.cluster.InventoryPath, failureDomain.Topology.Networks[0])
 	if err != nil {
 		return nil, fmt.Errorf("failed to find network: %w", err)
 	}
