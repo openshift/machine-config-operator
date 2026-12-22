@@ -72,24 +72,33 @@ func (ctrl *Controller) syncStatusOnly(pool *mcfgv1.MachineConfigPool) error {
 	return err
 }
 
+// certExpirysFromControllerConfig returns the certificate expiry records a
+// MachineConfigPool publishes. An empty slice means the pool has nothing to
+// report; callers can compare the result to decide whether a ControllerConfig
+// update should sync pools.
+func certExpirysFromControllerConfig(cconfig *mcfgv1.ControllerConfig) []mcfgv1.CertExpiry {
+	certExpirys := []mcfgv1.CertExpiry{}
+	if cconfig == nil {
+		return certExpirys
+	}
+	for _, cert := range cconfig.Status.ControllerCertificates {
+		if cert.BundleFile != kubeAPIServerServingCABundleFile {
+			continue
+		}
+		certExpirys = append(certExpirys, mcfgv1.CertExpiry{
+			Bundle:  cert.BundleFile,
+			Subject: cert.Subject,
+			Expiry:  cert.NotAfter,
+		})
+	}
+	return certExpirys
+}
+
 // `calculateStatus` calculates the MachineConfigPoolStatus object for the desired MCP
 //
 //nolint:gocyclo,gosec
 func (ctrl *Controller) calculateStatus(mcns []*mcfgv1.MachineConfigNode, cconfig *mcfgv1.ControllerConfig, pool *mcfgv1.MachineConfigPool, nodes []*corev1.Node, mosc *mcfgv1.MachineOSConfig, mosb *mcfgv1.MachineOSBuild) mcfgv1.MachineConfigPoolStatus {
-	// Get the `CertExpiry` details for the MCP status
-	certExpirys := []mcfgv1.CertExpiry{}
-	if cconfig != nil {
-		for _, cert := range cconfig.Status.ControllerCertificates {
-			if cert.BundleFile == "KubeAPIServerServingCAData" {
-				certExpirys = append(certExpirys, mcfgv1.CertExpiry{
-					Bundle:  cert.BundleFile,
-					Subject: cert.Subject,
-					Expiry:  cert.NotAfter,
-				},
-				)
-			}
-		}
-	}
+	certExpirys := certExpirysFromControllerConfig(cconfig)
 
 	// Get total machine count and initialize pool synchronizer for MCP
 	totalMachineCount := int32(len(nodes))
