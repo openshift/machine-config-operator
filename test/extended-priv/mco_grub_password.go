@@ -159,12 +159,6 @@ func verifyScaleUpReceivesPassword(oc *exutil.CLI, mcp *MachineConfigPool,
 		exutil.By(fmt.Sprintf("Node scale-up verification skipped: no worker machineset available to clone (%v)", err))
 		return
 	}
-	// Skip scale tests when machines are managed with CAPI until
-	// https://redhat.atlassian.net/browse/OCPBUGS-140590 is fixed.
-	if source.GetAPIGroup() == CAPIApiGroup {
-		exutil.By("Node scale-up verification skipped due to OCPBUGS-140590.")
-		return
-	}
 
 	// Snapshot the pool size before scaling so the settlement checks below are derived
 	// from the observed pool size.
