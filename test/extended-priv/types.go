@@ -63,3 +63,9 @@ type ign32PaswdUser struct {
 	SSHAuthorizedKeys []string `json:"sshAuthorizedKeys,omitempty"`
 	PasswordHash      string   `json:"passwordHash,omitempty"`
 }
+
+type ign32Unit struct {
+	Name     string  `json:"name"`
+	Enabled  *bool   `json:"enabled,omitempty"`
+	Contents *string `json:"contents,omitempty"`
+}
