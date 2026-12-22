@@ -52,10 +52,6 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		SkipTestIfWorkersCannotBeScaled(oc.AsAdmin(), MAPI)
 		// Bootimages Update functionality is only available in GCP, AWS, vSphere and Azure
 		skipTestIfSupportedPlatformNotMatched(oc, GCPPlatform, AWSPlatform, VspherePlatform, AzurePlatform)
-		// Registered before any other cleanup so that, cleanups being LIFO, it runs last:
-		// the CAPI template cleanup must happen after the machineset and MachineConfiguration
-		// restorations
-		g.DeferCleanup(DeleteCAPIManagedTemplates, oc)
 		// The tests only manage rhel-9 machinesets, so relabel any rhel-10 ones as rhel-9
 		// for the duration of the test
 		relabelRhel10MachineSetsAsRhel9(oc)
