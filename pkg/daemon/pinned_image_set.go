@@ -297,8 +297,17 @@ func (p *PinnedImageSetManager) syncMachineConfigPools(ctx context.Context, pool
 	// digest ref when only a tag-only alias exists locally, so existence alone is
 	// not enough to mark the pinned image set complete.
 	if err := verifyImagesPinned(ctx, p.criClient, imageNames); err != nil {
-		p.cache.Clear()
-		return err
+		// The drop-in may already match desired content from an earlier sync whose
+		// CRI-O reload failed. ensureCrioPinnedImagesConfigFile skips reload when
+		// the file is unchanged, so retry reload before treating this as fatal.
+		if reloadErr := crioReload(); reloadErr != nil {
+			p.cache.Clear()
+			return fmt.Errorf("%w (crio reload retry failed: %v)", err, reloadErr)
+		}
+		if retryErr := verifyImagesPinned(ctx, p.criClient, imageNames); retryErr != nil {
+			p.cache.Clear()
+			return retryErr
+		}
 	}
 
 	return nil
@@ -792,7 +801,6 @@ func (p *PinnedImageSetManager) prefetchWorker(ctx context.Context) {
 			}
 			continue
 		}
-		task.monitor.Done()
 
 		cachedImage, ok := p.cache.Get(strings.TrimSpace(task.image))
 		if ok {
@@ -807,6 +815,9 @@ func (p *PinnedImageSetManager) prefetchWorker(ctx context.Context) {
 		} else {
 			p.cache.Add(strings.TrimSpace(task.image), imageInfo{Name: task.image, Pulled: true})
 		}
+		// Notify completion only after cache updates so a concurrent verification
+		// failure that clears the cache cannot be overwritten by a late Pulled write.
+		task.monitor.Done()
 
 		// throttle prefetching to avoid overloading the file system
 		select {

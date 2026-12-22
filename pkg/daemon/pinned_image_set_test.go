@@ -578,15 +578,20 @@ func TestEnsurePullImageAlwaysPullsDigestRef(t *testing.T) {
 	criClient, err := cri.NewClient(ctx, listener.Addr().String())
 	require.NoError(err)
 
-	exists, err := criClient.ImageStatus(ctx, tagOnlyRef)
+	// Before pull, CRI-O resolves the digest ref to the existing tag-only image.
+	exists, err := criClient.ImageStatus(ctx, digestRef)
 	require.NoError(err)
-	require.True(exists)
+	require.True(exists, "digest ref should resolve to the existing tag-only image")
+	img, err := criClient.GetImageStatus(ctx, digestRef)
+	require.NoError(err)
+	require.NotNil(img)
+	require.False(img.GetPinned())
 
 	err = ensurePullImage(ctx, criClient, wait.Backoff{Steps: 1, Duration: time.Millisecond}, digestRef, nil)
 	require.NoError(err)
-	require.Equal(1, runtime.imagesPulled())
+	require.Equal(1, runtime.imagesPulled(), "must pull even when digest resolves to a local tag-only image")
 
-	img, err := criClient.GetImageStatus(ctx, digestRef)
+	img, err = criClient.GetImageStatus(ctx, digestRef)
 	require.NoError(err)
 	require.NotNil(img)
 	require.True(img.GetPinned())
@@ -784,7 +789,8 @@ func (r *FakeRuntime) ImageFsInfo(ctx context.Context, req *runtimeapi.ImageFsIn
 func (r *FakeRuntime) ImageStatus(_ context.Context, req *runtimeapi.ImageStatusRequest) (*runtimeapi.ImageStatusResponse, error) {
 	image := req.Image.Image
 
-	for _, img := range r.localImages {
+	for i := range r.localImages {
+		img := r.localImages[i]
 		if img.Spec.Image == image {
 			return &runtimeapi.ImageStatusResponse{
 				Image: &img,
@@ -792,7 +798,31 @@ func (r *FakeRuntime) ImageStatus(_ context.Context, req *runtimeapi.ImageStatus
 		}
 	}
 
+	// Simulate CRI-O resolving a digest-qualified ref to an existing tag-only
+	// image in the same repository when the digest alias is not yet stored.
+	if repo, ok := imageRepository(image); ok {
+		for i := range r.localImages {
+			img := r.localImages[i]
+			local := img.Spec.Image
+			if local == repo || strings.HasPrefix(local, repo+":") {
+				return &runtimeapi.ImageStatusResponse{
+					Image: &img,
+				}, nil
+			}
+		}
+	}
+
 	return &runtimeapi.ImageStatusResponse{}, nil
+}
+
+// imageRepository returns the repository portion of a digest-qualified image
+// reference (name@sha256:...).
+func imageRepository(image string) (string, bool) {
+	repo, digest, ok := strings.Cut(image, "@")
+	if !ok || repo == "" || !strings.HasPrefix(digest, "sha256:") {
+		return "", false
+	}
+	return repo, true
 }
 
 // ListImages implements v1.ImageServiceServer.
