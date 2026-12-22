@@ -340,6 +340,108 @@ func notLatestKubeletConfigInPool(kcList []mcfgv1.KubeletConfig, cfg *mcfgv1.Kub
 	return false
 }
 
+// conflictingKubeletConfig returns the older KubeletConfig that selects pool and already
+// owns managedKey. The mc-name-suffix annotation is stored once per KubeletConfig, so a
+// config that was the only one in the first pool it synced keeps suffix "" and then
+// resolves to 99-<pool>-generated-kubelet in every other pool it selects. An empty name
+// means cfg is the owner of managedKey, or no other KubeletConfig owns it.
+func conflictingKubeletConfig(pool *mcfgv1.MachineConfigPool, client mcfgclientset.Interface, cfg *mcfgv1.KubeletConfig, managedKey string) (string, error) {
+	kcList, err := kubeletConfigsSelectingPool(pool, client)
+	if err != nil {
+		return "", err
+	}
+
+	var current *mcfgv1.KubeletConfig
+	var oldestOwner *mcfgv1.KubeletConfig
+	for i := range kcList {
+		kc := &kcList[i]
+		if kc.Name == cfg.Name {
+			current = kc
+			continue
+		}
+		if !kubeletConfigOwnsManagedKey(pool, kc, managedKey) {
+			continue
+		}
+		if oldestOwner == nil || kubeletConfigIsNewer(oldestOwner, kc) {
+			oldestOwner = kc
+		}
+	}
+	if oldestOwner == nil {
+		return "", nil
+	}
+
+	self := cfg
+	if current != nil {
+		self = current
+	}
+	// The oldest owner keeps the MachineConfig. A later KubeletConfig must not write it.
+	if kubeletConfigIsNewer(oldestOwner, self) {
+		return "", nil
+	}
+	return oldestOwner.Name, nil
+}
+
+func kubeletConfigConflictMessage(cfgName, otherName, poolName, managedKey string) string {
+	return fmt.Sprintf("KubeletConfig %q conflicts with KubeletConfig %q in pool %q: both resolve to MachineConfig %q. A KubeletConfig should target a single pool; narrow the selector or merge the settings into one KubeletConfig.", cfgName, otherName, poolName, managedKey)
+}
+
+func kubeletConfigsSelectingPool(pool *mcfgv1.MachineConfigPool, client mcfgclientset.Interface) ([]mcfgv1.KubeletConfig, error) {
+	kcListAll, err := client.MachineconfigurationV1().KubeletConfigs().List(context.TODO(), metav1.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("error listing kubelet configs: %w", err)
+	}
+	var kcList []mcfgv1.KubeletConfig
+	for _, kc := range kcListAll.Items {
+		selector, err := metav1.LabelSelectorAsSelector(kc.Spec.MachineConfigPoolSelector)
+		if err != nil {
+			return nil, fmt.Errorf("invalid label selector: %w", err)
+		}
+		if selector.Empty() || !selector.Matches(labels.Set(pool.Labels)) {
+			continue
+		}
+		kcList = append(kcList, kc)
+	}
+	return kcList, nil
+}
+
+func kubeletConfigOwnsManagedKey(pool *mcfgv1.MachineConfigPool, kc *mcfgv1.KubeletConfig, managedKey string) bool {
+	for _, finalizer := range kc.Finalizers {
+		if finalizer == managedKey {
+			return true
+		}
+	}
+	suffix, ok := kc.GetAnnotations()[ctrlcommon.MCNameSuffixAnnotationKey]
+	if !ok {
+		return false
+	}
+	if managedKubeletConfigKeyForSuffix(pool.Name, suffix) == managedKey {
+		return true
+	}
+	// Suffix "" is the unsuffixed generated name. During upgrade that name can still
+	// be the deprecated 99-<pool>-<uid>-kubelet key.
+	return suffix == "" && managedKey == getManagedKubeletConfigKeyDeprecated(pool)
+}
+
+func managedKubeletConfigKeyForSuffix(poolName, suffix string) string {
+	if suffix == "" {
+		return fmt.Sprintf("%s-%s-generated-kubelet", managedKubeletConfigKeyPrefix, poolName)
+	}
+	return fmt.Sprintf("%s-%s-generated-kubelet-%s", managedKubeletConfigKeyPrefix, poolName, suffix)
+}
+
+// kubeletConfigIsNewer reports whether a was created after b. Equal timestamps use
+// the name so exactly one of the two configs is treated as the later one.
+func kubeletConfigIsNewer(a, b *mcfgv1.KubeletConfig) bool {
+	switch a.CreationTimestamp.Compare(b.CreationTimestamp.Time) {
+	case 1:
+		return true
+	case -1:
+		return false
+	default:
+		return a.Name > b.Name
+	}
+}
+
 func getManagedFeaturesKey(pool *mcfgv1.MachineConfigPool, client mcfgclientset.Interface) (string, error) {
 	return ctrlcommon.GetManagedKey(pool, client, managedFeaturesKeyPrefix, "kubelet", getManagedFeaturesKeyDeprecated(pool))
 }

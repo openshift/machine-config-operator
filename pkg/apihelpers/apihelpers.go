@@ -6,6 +6,7 @@ package apihelpers
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	configv1 "github.com/openshift/api/config/v1"
@@ -415,7 +416,7 @@ func areContainerRuntimeConfigsCompletedForPool(crcLister mcfglistersv1.Containe
 	if err != nil {
 		return err
 	}
-	matchingCRCs := 0
+	var claims []generatedMCClaim
 	for _, crc := range containerConfigs {
 		selector, err := metav1.LabelSelectorAsSelector(crc.Spec.MachineConfigPoolSelector)
 		if err != nil {
@@ -430,12 +431,12 @@ func areContainerRuntimeConfigsCompletedForPool(crcLister mcfglistersv1.Containe
 		if len(crc.Status.Conditions) == 0 || crc.Status.Conditions[len(crc.Status.Conditions)-1].Type != mcfgv1.ContainerRuntimeConfigSuccess {
 			return fmt.Errorf("ContainerRuntimeConfig has not completed")
 		}
-		matchingCRCs++
+		claims = append(claims, newGeneratedMCClaim(crc.Name, crc.Annotations, crc.Finalizers))
 	}
 
-	if matchingCRCs > 0 {
-		if err := verifyGeneratedMCsExist(mcLister, poolName, "containerruntime", matchingCRCs); err != nil {
-			return err
+	if len(claims) > 0 {
+		if err := verifyGeneratedMCsExist(mcLister, poolName, "containerruntime", len(claims)); err != nil {
+			return generatedMCCountError(err, poolName, "containerruntime", "ContainerRuntimeConfig", claims)
 		}
 	}
 	return nil
@@ -446,7 +447,7 @@ func areKubeletConfigsCompletedForPool(mckLister mcfglistersv1.KubeletConfigList
 	if err != nil {
 		return err
 	}
-	matchingKCs := 0
+	var claims []generatedMCClaim
 	for _, mck := range kubeletConfigs {
 		selector, err := metav1.LabelSelectorAsSelector(mck.Spec.MachineConfigPoolSelector)
 		if err != nil {
@@ -459,19 +460,22 @@ func areKubeletConfigsCompletedForPool(mckLister mcfglistersv1.KubeletConfigList
 			return fmt.Errorf("status for KubeletConfig %s is being reported for %d, expecting it for %d", mck.ObjectMeta.Name, mck.Status.ObservedGeneration, mck.Generation)
 		}
 		if len(mck.Status.Conditions) == 0 {
-			return fmt.Errorf("KubeletConfig has not completed")
+			return fmt.Errorf("KubeletConfig %q has not completed", mck.Name)
 		}
 		lastCondition := mck.Status.Conditions[len(mck.Status.Conditions)-1]
 		if !((lastCondition.Type == mcfgv1.KubeletConfigAccepted && lastCondition.Status == corev1.ConditionTrue) ||
 			lastCondition.Type == mcfgv1.KubeletConfigSuccess) {
-			return fmt.Errorf("KubeletConfig has not completed")
+			if lastCondition.Message == "" {
+				return fmt.Errorf("KubeletConfig %q has not completed", mck.Name)
+			}
+			return fmt.Errorf("KubeletConfig %q has not completed: %s", mck.Name, lastCondition.Message)
 		}
-		matchingKCs++
+		claims = append(claims, newGeneratedMCClaim(mck.Name, mck.Annotations, mck.Finalizers))
 	}
 
-	if matchingKCs > 0 {
-		if err := verifyGeneratedMCsExist(mcLister, poolName, "kubelet", matchingKCs); err != nil {
-			return err
+	if len(claims) > 0 {
+		if err := verifyGeneratedMCsExist(mcLister, poolName, "kubelet", len(claims)); err != nil {
+			return generatedMCCountError(err, poolName, "kubelet", "KubeletConfig", claims)
 		}
 	}
 	return nil
@@ -497,6 +501,100 @@ func verifyGeneratedMCsExist(mcLister mcfglistersv1.MachineConfigLister, poolNam
 		return fmt.Errorf("expected at least %d generated %s MachineConfig(s) with prefix %q for pool %s, found %d", expectedCount, kind, prefix, poolName, found)
 	}
 	return nil
+}
+
+// mcNameSuffixAnnotationKey is machineconfiguration.openshift.io/mc-name-suffix.
+// It is duplicated from pkg/controller/common so this package does not import it.
+const mcNameSuffixAnnotationKey = "machineconfiguration.openshift.io/mc-name-suffix"
+
+// generatedMCClaim is one KubeletConfig or ContainerRuntimeConfig that selects a pool.
+type generatedMCClaim struct {
+	name       string
+	finalizers []string
+	suffix     string
+	hasSuffix  bool
+}
+
+func newGeneratedMCClaim(name string, annotations map[string]string, finalizers []string) generatedMCClaim {
+	claim := generatedMCClaim{name: name, finalizers: finalizers}
+	suffix, ok := annotations[mcNameSuffixAnnotationKey]
+	if !ok {
+		return claim
+	}
+	claim.hasSuffix = true
+	claim.suffix = suffix
+	return claim
+}
+
+// generatedMCCountError appends the configs that resolve to the same generated
+// MachineConfig, so a pool stalled by a suffix collision names those configs.
+func generatedMCCountError(err error, poolName, kind, resource string, claims []generatedMCClaim) error {
+	detail := describeGeneratedMCConflicts(poolName, kind, resource, claims)
+	if detail == "" {
+		return err
+	}
+	return fmt.Errorf("%s: %s", err.Error(), detail)
+}
+
+func describeGeneratedMCConflicts(poolName, kind, resource string, claims []generatedMCClaim) string {
+	prefix := fmt.Sprintf("99-%s-generated-%s", poolName, kind)
+	ownersByMC := map[string][]string{}
+	for _, claim := range claims {
+		seen := map[string]struct{}{}
+		add := func(mcName string) {
+			if mcName != prefix && !strings.HasPrefix(mcName, prefix+"-") {
+				return
+			}
+			if _, ok := seen[mcName]; ok {
+				return
+			}
+			seen[mcName] = struct{}{}
+			ownersByMC[mcName] = append(ownersByMC[mcName], claim.name)
+		}
+		for _, finalizer := range claim.finalizers {
+			add(finalizer)
+		}
+		if claim.hasSuffix {
+			if claim.suffix == "" {
+				add(prefix)
+			} else {
+				add(prefix + "-" + claim.suffix)
+			}
+		}
+	}
+
+	mcNames := make([]string, 0, len(ownersByMC))
+	for mcName, owners := range ownersByMC {
+		if len(owners) > 1 {
+			mcNames = append(mcNames, mcName)
+		}
+	}
+	sort.Strings(mcNames)
+
+	parts := make([]string, 0, len(mcNames))
+	for _, mcName := range mcNames {
+		owners := append([]string(nil), ownersByMC[mcName]...)
+		sort.Strings(owners)
+		parts = append(parts, fmt.Sprintf("%s %s resolve to MachineConfig %q", resource, joinQuotedNames(owners), mcName))
+	}
+	return strings.Join(parts, "; ")
+}
+
+func joinQuotedNames(names []string) string {
+	switch len(names) {
+	case 0:
+		return ""
+	case 1:
+		return fmt.Sprintf("%q", names[0])
+	case 2:
+		return fmt.Sprintf("%q and %q", names[0], names[1])
+	default:
+		quoted := make([]string, len(names)-1)
+		for i := 0; i < len(names)-1; i++ {
+			quoted[i] = fmt.Sprintf("%q", names[i])
+		}
+		return fmt.Sprintf("%s, and %q", strings.Join(quoted, ", "), names[len(names)-1])
+	}
 }
 
 // Merges the cluster's default node disruption policies with the user defined policies, if any.

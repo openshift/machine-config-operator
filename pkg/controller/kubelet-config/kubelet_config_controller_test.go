@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	ign3types "github.com/coreos/ignition/v2/config/v3_6/types"
 	"github.com/stretchr/testify/assert"
@@ -1571,6 +1572,65 @@ func TestKubeletConfigResync(t *testing.T) {
 			require.Equal(t, "1", val)
 		})
 	}
+}
+
+func TestKubeletConfigRejectsSharedGeneratedMachineConfig(t *testing.T) {
+	f := newFixture(t)
+	fgHandler := ctrlcommon.NewFeatureGatesHardcodedHandler([]osev1.FeatureGateName{"Example"}, nil)
+
+	cc := newControllerConfig(ctrlcommon.ControllerConfigName, osev1.NonePlatformType)
+	worker := helpers.NewMachineConfigPool("worker", nil, helpers.WorkerSelector, "v0")
+	workerSelector := metav1.AddLabelToSelector(&metav1.LabelSelector{}, "pools.operator.machineconfiguration.openshift.io/worker", "")
+
+	owner := newKubeletConfig("set-pids-limit", &kubeletconfigv1beta1.KubeletConfiguration{MaxPods: 100}, workerSelector)
+	owner.CreationTimestamp = metav1.NewTime(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	owner.Annotations = map[string]string{ctrlcommon.MCNameSuffixAnnotationKey: ""}
+	owner.Finalizers = []string{"99-worker-generated-kubelet"}
+
+	// Suffix "" was stored when this config synced a pool where it was the only KubeletConfig.
+	// It must not overwrite the worker MachineConfig the older config already owns.
+	newer := newKubeletConfig("auto-sizing-reserved", &kubeletconfigv1beta1.KubeletConfiguration{MaxPods: 200}, workerSelector)
+	newer.CreationTimestamp = metav1.NewTime(time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC))
+	newer.Annotations = map[string]string{ctrlcommon.MCNameSuffixAnnotationKey: ""}
+	newer.Finalizers = []string{"99-master-generated-kubelet"}
+
+	workerMC := helpers.NewMachineConfigWithAnnotation(
+		"99-worker-generated-kubelet",
+		map[string]string{"node-role/worker": ""},
+		map[string]string{"test-marker": "keep"},
+		"dummy://",
+		nil,
+	)
+
+	f.ccLister = append(f.ccLister, cc)
+	f.mcpLister = append(f.mcpLister, worker)
+	f.mckLister = append(f.mckLister, owner, newer)
+	f.objects = append(f.objects, owner, newer, workerMC)
+
+	c := f.newController(fgHandler)
+	err := c.syncHandler(getKey(newer, t))
+	require.Error(t, err)
+	var forgotten *forgetError
+	require.ErrorAs(t, err, &forgotten)
+	require.Equal(t, `KubeletConfig "auto-sizing-reserved" conflicts with KubeletConfig "set-pids-limit" in pool "worker": both resolve to MachineConfig "99-worker-generated-kubelet". A KubeletConfig should target a single pool; narrow the selector or merge the settings into one KubeletConfig.`, err.Error())
+
+	updated, getErr := c.client.MachineconfigurationV1().KubeletConfigs().Get(context.TODO(), newer.Name, metav1.GetOptions{})
+	require.NoError(t, getErr)
+	var accepted *mcfgv1.KubeletConfigCondition
+	for i := range updated.Status.Conditions {
+		if updated.Status.Conditions[i].Type == mcfgv1.KubeletConfigAccepted {
+			cond := updated.Status.Conditions[i]
+			accepted = &cond
+		}
+	}
+	require.NotNil(t, accepted)
+	require.Equal(t, corev1.ConditionFalse, accepted.Status)
+	require.Equal(t, err.Error(), accepted.Message)
+	require.Equal(t, []string{"99-master-generated-kubelet"}, updated.Finalizers)
+
+	gotMC, getErr := c.client.MachineconfigurationV1().MachineConfigs().Get(context.TODO(), workerMC.Name, metav1.GetOptions{})
+	require.NoError(t, getErr)
+	require.Equal(t, "keep", gotMC.Annotations["test-marker"])
 }
 
 func TestAddAnnotationExistingKubeletConfig(t *testing.T) {
