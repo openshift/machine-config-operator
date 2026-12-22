@@ -591,10 +591,34 @@ func TestEnsurePullImageAlwaysPullsDigestRef(t *testing.T) {
 	require.NoError(err)
 	require.Equal(1, runtime.imagesPulled(), "must pull even when digest resolves to a local tag-only image")
 
+	// Pull registers the digest alias; pin activation happens later via the CRI-O
+	// drop-in + reload path, so the pulled alias itself stays unpinned here.
 	img, err = criClient.GetImageStatus(ctx, digestRef)
 	require.NoError(err)
 	require.NotNil(img)
-	require.True(img.GetPinned())
+	require.Equal(digestRef, img.GetSpec().GetImage())
+	require.False(img.GetPinned())
+}
+
+func TestEnsurePullImageSkipsAlreadyPinned(t *testing.T) {
+	require := require.New(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	digestRef := "quay.io/openshift-release-dev/ocp-v4.0-art-dev@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	runtime := newFakeRuntime([]string{digestRef}, []string{digestRef})
+	runtime.localImages[0].Pinned = true
+	listener, err := newTestListener()
+	require.NoError(err)
+	require.NoError(runtime.Start(listener))
+	defer runtime.Stop()
+
+	criClient, err := cri.NewClient(ctx, listener.Addr().String())
+	require.NoError(err)
+
+	err = ensurePullImage(ctx, criClient, wait.Backoff{Steps: 1, Duration: time.Millisecond}, digestRef, nil)
+	require.NoError(err)
+	require.Equal(0, runtime.imagesPulled(), "already-pinned digest refs must not re-pull")
 }
 
 func TestVerifyImagesPinned(t *testing.T) {
@@ -846,14 +870,14 @@ func (r *FakeRuntime) PullImage(ctx context.Context, req *runtimeapi.PullImageRe
 	for _, img := range r.availableImages {
 		if img.Spec.Image == resp {
 			r.pulledImages++
-			// Register the pulled reference locally as pinned so GetImageStatus can
-			// reflect CRI-O pin status after a digest-qualified pull.
+			// Register the pulled digest alias locally. Pinning is controlled by the
+			// CRI-O drop-in/reload path, so a successful pull alone does not pin.
 			r.localImages = append(r.localImages, runtimeapi.Image{
 				Id: resp,
 				Spec: &runtimeapi.ImageSpec{
 					Image: resp,
 				},
-				Pinned: true,
+				Pinned: false,
 			})
 			return &runtimeapi.PullImageResponse{
 				ImageRef: resp,

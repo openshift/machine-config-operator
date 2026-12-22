@@ -300,6 +300,10 @@ func (p *PinnedImageSetManager) syncMachineConfigPools(ctx context.Context, pool
 		// The drop-in may already match desired content from an earlier sync whose
 		// CRI-O reload failed. ensureCrioPinnedImagesConfigFile skips reload when
 		// the file is unchanged, so retry reload before treating this as fatal.
+		if ctx.Err() != nil {
+			p.cache.Clear()
+			return fmt.Errorf("%w: %w", err, ctx.Err())
+		}
 		if reloadErr := crioReload(); reloadErr != nil {
 			p.cache.Clear()
 			return fmt.Errorf("%w (crio reload retry failed: %v)", err, reloadErr)
@@ -1202,16 +1206,26 @@ func (p *PinnedImageSetManager) getImageSize(ctx context.Context, imageName, aut
 	return totalSize, nil
 }
 
-// ensurePullImage always pulls the image reference through the container runtime
-// with retry/backoff. CRI-O ImageStatus can report a digest-qualified ref as
-// present when only a tag-only alias exists locally. Skipping PullImage in that
-// case leaves the digest name unregistered, so CRI-O later reports pinned=false.
-// Pulling an already-local image registers the digest-qualified alias without
-// re-downloading layers.
+// ensurePullImage ensures the digest-qualified image reference is registered with
+// the container runtime. CRI-O ImageStatus can report a digest ref as present when
+// only a tag-only alias exists locally; skipping PullImage in that case leaves the
+// digest name unregistered, so CRI-O later reports pinned=false. Pulling an
+// already-local image registers the digest-qualified alias without re-downloading
+// layers. Images that CRI-O already reports as pinned are left alone so offline
+// nodes do not depend on registry access after a daemon restart.
 func ensurePullImage(ctx context.Context, client *cri.Client, backoff wait.Backoff, image string, authConfig *runtimeapi.AuthConfig) error {
+	img, err := client.GetImageStatus(ctx, image)
+	if err != nil {
+		return err
+	}
+	if img != nil && img.GetPinned() {
+		klog.V(4).Infof("image %q already pinned", image)
+		return nil
+	}
+
 	var lastErr error
 	tries := 0
-	err := wait.ExponentialBackoffWithContext(ctx, backoff, func(ctx context.Context) (bool, error) {
+	err = wait.ExponentialBackoffWithContext(ctx, backoff, func(ctx context.Context) (bool, error) {
 		tries++
 		err := client.PullImage(ctx, image, authConfig)
 		if err != nil {
