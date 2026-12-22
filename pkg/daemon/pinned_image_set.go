@@ -290,6 +290,9 @@ func (p *PinnedImageSetManager) syncMachineConfigPools(ctx context.Context, pool
 	// images in an emergency
 	if err := ensureCrioPinnedImagesConfigFile(crioPinnedImagesDropInFilePath, imageNames); err != nil {
 		klog.Errorf("failed to write crio config file: %v", err)
+		// Clear the image-set cache so a later status update cannot report
+		// CurrentGeneration from a stale completed prefetch entry.
+		p.cache.Clear()
 		return err
 	}
 
@@ -304,7 +307,7 @@ func (p *PinnedImageSetManager) syncMachineConfigPools(ctx context.Context, pool
 			p.cache.Clear()
 			return fmt.Errorf("%w: %w", err, ctx.Err())
 		}
-		if reloadErr := crioReload(); reloadErr != nil {
+		if reloadErr := crioReloadContext(ctx); reloadErr != nil {
 			p.cache.Clear()
 			return fmt.Errorf("%w (crio reload retry failed: %v)", err, reloadErr)
 		}
@@ -448,6 +451,7 @@ func (p *PinnedImageSetManager) scheduleWork(ctx context.Context, prefetchCh cha
 			}
 			monitor.Add(1)
 			prefetchCh <- prefetch{
+				ctx:     ctx,
 				image:   image,
 				auth:    authConfig,
 				monitor: monitor,
@@ -792,7 +796,13 @@ func (p *PinnedImageSetManager) prefetchWorker(ctx context.Context) {
 			task.monitor.Done()
 			continue
 		}
-		if err := ensurePullImage(ctx, p.criClient, p.backoff, task.image, task.auth); err != nil {
+		// Use the sync-scoped task context so canceling a superseded sync stops
+		// in-flight pulls instead of the longer-lived worker context.
+		pullCtx := task.ctx
+		if pullCtx == nil {
+			pullCtx = ctx
+		}
+		if err := ensurePullImage(pullCtx, p.criClient, p.backoff, task.image, task.auth); err != nil {
 			task.monitor.Error(err)
 			klog.Warningf("failed to prefetch image %q: %v", task.image, err)
 			task.monitor.Done()
@@ -800,6 +810,8 @@ func (p *PinnedImageSetManager) prefetchWorker(ctx context.Context) {
 			// digest-qualified alias can be registered in container storage.
 			select {
 			case <-time.After(defaultPrefetchThrottleDuration):
+			case <-pullCtx.Done():
+				return
 			case <-ctx.Done():
 				return
 			}
@@ -826,6 +838,8 @@ func (p *PinnedImageSetManager) prefetchWorker(ctx context.Context) {
 		// throttle prefetching to avoid overloading the file system
 		select {
 		case <-time.After(defaultPrefetchThrottleDuration):
+		case <-pullCtx.Done():
+			return
 		case <-ctx.Done():
 			return
 		}
@@ -1326,6 +1340,21 @@ func crioReload() error {
 	return nil
 }
 
+// crioReloadContext reloads CRI-O using the provided context so callers can
+// cancel a stuck or superseded reload retry.
+func crioReloadContext(ctx context.Context) error {
+	serviceName := constants.CRIOServiceName
+	klog.Infof("Running: systemctl reload %s", serviceName)
+	cmd := exec.CommandContext(ctx, "systemctl", "reload", serviceName)
+	var stderr bytes.Buffer
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("could not apply update: reloading %s configuration failed. Error: %s: %w", serviceName, stderr.String(), err)
+	}
+	return nil
+}
+
 func deleteCrioConfigFile() error {
 	// remove the crio config file
 	if err := os.Remove(crioPinnedImagesDropInFilePath); err != nil {
@@ -1625,6 +1654,7 @@ func parseSupportedNames(name string) []string {
 
 // prefetch represents a task to prefetch an image.
 type prefetch struct {
+	ctx     context.Context
 	image   string
 	auth    *runtimeapi.AuthConfig
 	monitor *prefetchMonitor
