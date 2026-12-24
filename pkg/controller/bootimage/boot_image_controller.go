@@ -156,7 +156,7 @@ const (
 	MachineAPINamespace = "openshift-machine-api"
 
 	// CAPINamespace is the namespace for Cluster API resources.
-	CAPINamespace = "openshift-cluster-api"
+	CAPINamespace = ctrlcommon.ClusterAPINamespace
 
 	// Key to access stream data from the boot images configmap
 	StreamConfigMapKey = "stream"
