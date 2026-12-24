@@ -6,6 +6,9 @@ contents: |
   [Path]
   PathModified=/var/run/NetworkManager/resolv.conf
   PathModified=/run/resolv-prepender/env
+  # Run again when br-ex comes up. on-prem-resolv-prepender-refresh.service runs
+  # it again once nodeip-configuration has chosen the node IP.
+  PathModified=/run/nodeip-configuration/br-ex-up
   Unit=on-prem-resolv-prepender.service
   [Install]
   WantedBy=multi-user.target

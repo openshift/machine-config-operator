@@ -7,6 +7,9 @@ contents: |
   # address picking logic is flawed and may end up selecting an address from a
   # different subnet or a deprecated address
   Wants=NetworkManager-wait-online.service
+  # Runs on-prem-resolv-prepender again with the chosen node IP after this
+  # service is done. Neither this service nor kubelet waits for it.
+  Wants=on-prem-resolv-prepender-refresh.service
   After=NetworkManager-wait-online.service firstboot-osupdate.target
   Before=kubelet-dependencies.target ovs-configuration.service
   RequiresMountsFor=/var
