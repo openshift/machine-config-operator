@@ -187,7 +187,9 @@ func rotateTLSSecretOrFail(secret *Secret) string {
 }
 
 // verifyMcsCASecretRotateOrFail helps to edit the annotation MCS-CA secret and verify the cert update in *-user-data-* secret and mcs-ca config map.
-func verifyMcsCASecretRotateOrFail(mcsCAsecret *Secret, secret ...*Secret) {
+// The secrets are passed as ManagedUserDataSecret so that the user-data is read with the
+// right data key ("userData" for MAPI secrets, "value" for CAPI secrets).
+func verifyMcsCASecretRotateOrFail(mcsCAsecret *Secret, secret ...ManagedUserDataSecret) {
 	var (
 		oc = mcsCAsecret.GetOC()
 		cm = NewConfigMap(oc.AsAdmin(), MachineConfigNamespace, "machine-config-server-ca")
@@ -212,9 +214,13 @@ func verifyMcsCASecretRotateOrFail(mcsCAsecret *Secret, secret ...*Secret) {
 	updatedCMCert := cm.GetDataValueOrFail("ca-bundle.crt") // get the latest cert of CM
 	base64EncodedCert := base64.StdEncoding.EncodeToString([]byte(updatedCMCert))
 
-	logger.Infof("Verify the config map is updated by comparing it *-userdata-* secret in openshift-machine-api")
+	logger.Infof("Verify the config map is updated by comparing it with the *-user-data-* secrets")
 	for _, userDataSecret := range secret {
-		o.Eventually(userDataSecret.GetDataValueOrFail, "3m", "20s").WithArguments("userData").
+		if !userDataSecret.Exists() {
+			logger.Infof("The user-data secret %s/%s does not exist, skipping it", userDataSecret.GetNamespace(), userDataSecret.GetName())
+			continue
+		}
+		o.Eventually(userDataSecret.GetUserData, "3m", "20s").
 			Should(exutil.Secure(o.ContainSubstring(base64EncodedCert)),
 				"MCS-CA Config Map cert is not present in %s secret", userDataSecret)
 		logger.Infof("MCS-CA Config Map cert is present in %s secret !\n", userDataSecret)

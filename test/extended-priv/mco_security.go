@@ -882,15 +882,25 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		SkipTestIfWorkersCannotBeScaled(oc.AsAdmin())
 
 		var (
-			mcsCaSecret                 = NewSecret(oc.AsAdmin(), "openshift-machine-config-operator", "machine-config-server-ca")
-			mcsTLSSecret                = NewSecret(oc.AsAdmin(), "openshift-machine-config-operator", "machine-config-server-tls")
-			notAfterAnnotaion           = "auth.openshift.io/certificate-not-after"
-			notBeforeAnnotaion          = "auth.openshift.io/certificate-not-before"
-			workerUserDataSecret        = NewSecret(oc.AsAdmin(), MachineAPINamespace, "worker-user-data")
-			masterUserDataSecret        = NewSecret(oc.AsAdmin(), MachineAPINamespace, "master-user-data")
-			workerUserDataManagedSecret = NewSecret(oc.AsAdmin(), MachineAPINamespace, "worker-user-data-managed")
-			masterUserDataManagedSecret = NewSecret(oc.AsAdmin(), MachineAPINamespace, "worker-user-data-managed")
-			initialNodeCount            = len(mcp.GetNodesOrFail())
+			mcsCaSecret        = NewSecret(oc.AsAdmin(), "openshift-machine-config-operator", "machine-config-server-ca")
+			mcsTLSSecret       = NewSecret(oc.AsAdmin(), "openshift-machine-config-operator", "machine-config-server-tls")
+			notAfterAnnotaion  = "auth.openshift.io/certificate-not-after"
+			notBeforeAnnotaion = "auth.openshift.io/certificate-not-before"
+
+			// The *-user-data secrets live in openshift-machine-api on MAPI clusters and
+			// in openshift-cluster-api on CAPI clusters. CAPI secrets store the ignition
+			// config in the "value" key while MAPI ones use "userData"
+			userDataSecrets = []ManagedUserDataSecret{
+				NewMAPIUserDataSecret(NewSecret(oc.AsAdmin(), MachineAPINamespace, "worker-user-data")),
+				NewMAPIUserDataSecret(NewSecret(oc.AsAdmin(), MachineAPINamespace, "worker-user-data-managed")),
+				NewMAPIUserDataSecret(NewSecret(oc.AsAdmin(), MachineAPINamespace, "master-user-data")),
+				NewMAPIUserDataSecret(NewSecret(oc.AsAdmin(), MachineAPINamespace, "master-user-data-managed")),
+				NewCAPIUserDataSecret(NewSecret(oc.AsAdmin(), ClusterAPINamespace, "worker-user-data")),
+				NewCAPIUserDataSecret(NewSecret(oc.AsAdmin(), ClusterAPINamespace, "worker-user-data-managed")),
+				NewCAPIUserDataSecret(NewSecret(oc.AsAdmin(), ClusterAPINamespace, "master-user-data")),
+				NewCAPIUserDataSecret(NewSecret(oc.AsAdmin(), ClusterAPINamespace, "master-user-data-managed")),
+			}
+			initialNodeCount = len(mcp.GetNodesOrFail())
 		)
 
 		exutil.By("To verify the MCS-CA and MCS-TLS secret present with required annotation")
@@ -910,7 +920,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		logger.Infof("OK!\n")
 
 		exutil.By("Edit the MCS-CA Secret and check config map update with new one")
-		verifyMcsCASecretRotateOrFail(mcsCaSecret, workerUserDataManagedSecret, masterUserDataManagedSecret, workerUserDataSecret, masterUserDataSecret)
+		verifyMcsCASecretRotateOrFail(mcsCaSecret, userDataSecrets...)
 		logger.Infof("OK!\n")
 
 		exutil.By("Verify if able to add new worker node.")
