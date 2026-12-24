@@ -58,6 +58,20 @@ func newContainerRuntimeConfig(name string, generation, observedGeneration int64
 	}
 }
 
+func kubeletConfigClaimingMC(name, suffix string, finalizers ...string) *mcfgv1.KubeletConfig {
+	kc := newKubeletConfig(name, 1, 1, mcfgv1.KubeletConfigSuccess, corev1.ConditionTrue, map[string]string{"node-role.kubernetes.io/worker": ""})
+	kc.Annotations = map[string]string{mcNameSuffixAnnotationKey: suffix}
+	kc.Finalizers = finalizers
+	return kc
+}
+
+func containerRuntimeConfigClaimingMC(name, suffix string, finalizers ...string) *mcfgv1.ContainerRuntimeConfig {
+	crc := newContainerRuntimeConfig(name, 1, 1, mcfgv1.ContainerRuntimeConfigSuccess, map[string]string{"node-role.kubernetes.io/worker": ""})
+	crc.Annotations = map[string]string{mcNameSuffixAnnotationKey: suffix}
+	crc.Finalizers = finalizers
+	return crc
+}
+
 func newMachineConfig(name string) *mcfgv1.MachineConfig {
 	return &mcfgv1.MachineConfig{
 		ObjectMeta: metav1.ObjectMeta{
@@ -176,7 +190,7 @@ func TestAreMCGeneratingSubControllersCompletedForPool(t *testing.T) {
 			machineConfigs: []*mcfgv1.MachineConfig{
 				newMachineConfig("99-worker-generated-kubelet"),
 			},
-			errorContains: "KubeletConfig has not completed",
+			errorContains: `KubeletConfig "worker-default" has not completed`,
 		},
 		{
 			name:       "KubeletConfig not completed (no conditions)",
@@ -194,7 +208,7 @@ func TestAreMCGeneratingSubControllersCompletedForPool(t *testing.T) {
 			machineConfigs: []*mcfgv1.MachineConfig{
 				newMachineConfig("99-worker-generated-kubelet"),
 			},
-			errorContains: "KubeletConfig has not completed",
+			errorContains: `KubeletConfig "worker-default" has not completed`,
 		},
 		{
 			name:       "multiple KubeletConfigs matching pool, only one MC exists",
@@ -221,6 +235,19 @@ func TestAreMCGeneratingSubControllersCompletedForPool(t *testing.T) {
 				newMachineConfig("99-worker-generated-kubelet"),
 				newMachineConfig("99-worker-generated-kubelet-1"),
 			},
+		},
+		{
+			name:       "KubeletConfigs that share one generated MachineConfig are named",
+			poolName:   "worker",
+			poolLabels: workerLabels,
+			kubeletConfigs: []*mcfgv1.KubeletConfig{
+				kubeletConfigClaimingMC("set-pids-limit", "", "99-worker-generated-kubelet"),
+				kubeletConfigClaimingMC("auto-sizing-reserved", "", "99-master-generated-kubelet", "99-worker-generated-kubelet"),
+			},
+			machineConfigs: []*mcfgv1.MachineConfig{
+				newMachineConfig("99-worker-generated-kubelet"),
+			},
+			errorContains: `expected at least 2 generated kubelet MachineConfig(s) with prefix "99-worker-generated-kubelet" for pool worker, found 1: KubeletConfig "auto-sizing-reserved" and "set-pids-limit" resolve to MachineConfig "99-worker-generated-kubelet"`,
 		},
 		{
 			name:       "ContainerRuntimeConfig not completed (failure condition)",
@@ -260,6 +287,19 @@ func TestAreMCGeneratingSubControllersCompletedForPool(t *testing.T) {
 				newContainerRuntimeConfig("crc-1", 1, 1, mcfgv1.ContainerRuntimeConfigSuccess, workerLabels),
 			},
 			errorContains: "expected at least 1 generated containerruntime MachineConfig",
+		},
+		{
+			name:       "ContainerRuntimeConfigs that share one generated MachineConfig are named",
+			poolName:   "worker",
+			poolLabels: workerLabels,
+			containerRTConfigs: []*mcfgv1.ContainerRuntimeConfig{
+				containerRuntimeConfigClaimingMC("pids-limit", "", "99-worker-generated-containerruntime"),
+				containerRuntimeConfigClaimingMC("log-level", "", "99-worker-generated-containerruntime"),
+			},
+			machineConfigs: []*mcfgv1.MachineConfig{
+				newMachineConfig("99-worker-generated-containerruntime"),
+			},
+			errorContains: `ContainerRuntimeConfig "log-level" and "pids-limit" resolve to MachineConfig "99-worker-generated-containerruntime"`,
 		},
 		{
 			name:       "ContainerRuntimeConfig reconciled and generated MC exists",

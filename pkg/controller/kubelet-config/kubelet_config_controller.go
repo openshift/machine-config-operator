@@ -646,6 +646,16 @@ func (ctrl *Controller) syncKubeletConfig(key string) error {
 		if err != nil {
 			return ctrl.syncStatusOnly(cfg, err, "could not get kubelet config key: %v", err)
 		}
+		// Stop before writing. Two KubeletConfigs that resolve to the same generated
+		// MachineConfig would otherwise overwrite each other and stall the pool.
+		other, err := conflictingKubeletConfig(pool, ctrl.client, cfg, managedKey)
+		if err != nil {
+			return ctrl.syncStatusOnly(cfg, err, "could not check for a conflicting KubeletConfig: %v", err)
+		}
+		if other != "" {
+			msg := kubeletConfigConflictMessage(cfg.Name, other, pool.Name, managedKey)
+			return ctrl.syncStatusOnly(cfg, newForgetError(errors.New(msg)), "%s", msg)
+		}
 		mc, err := ctrl.client.MachineconfigurationV1().MachineConfigs().Get(context.TODO(), managedKey, metav1.GetOptions{})
 		if err != nil && !macherrors.IsNotFound(err) {
 			return ctrl.syncStatusOnly(cfg, err, "could not find MachineConfig: %v", managedKey)

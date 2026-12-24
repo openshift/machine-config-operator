@@ -3,6 +3,7 @@ package kubeletconfig
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -11,6 +12,7 @@ import (
 	kubeletypes "k8s.io/kubernetes/pkg/kubelet/types"
 
 	mcfgv1 "github.com/openshift/api/machineconfiguration/v1"
+	mcfgclientfake "github.com/openshift/client-go/machineconfiguration/clientset/versioned/fake"
 	ctrlcommon "github.com/openshift/machine-config-operator/pkg/controller/common"
 	corev1 "k8s.io/api/core/v1"
 )
@@ -488,4 +490,109 @@ func TestSystemGomaxprocsGenerateKubeletIgnFiles(t *testing.T) {
 	systemGomaxprocsContents, err := ctrlcommon.DecodeIgnitionFileContents(systemGomaxprocsIgn.Contents.Source, systemGomaxprocsIgn.Contents.Compression)
 	require.NoError(t, err)
 	require.Equal(t, "SYSTEM_GOMAXPROCS_BEHAVIOR=Autosize\n", string(systemGomaxprocsContents))
+}
+
+func TestConflictingKubeletConfig(t *testing.T) {
+	pool := &mcfgv1.MachineConfigPool{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "worker",
+			UID:  "worker-uid",
+			Labels: map[string]string{
+				"pools.operator.machineconfiguration.openshift.io/worker": "",
+			},
+		},
+	}
+	older := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	newer := older.Add(time.Hour)
+	empty := ""
+	one := "1"
+	baseKey := "99-worker-generated-kubelet"
+
+	owner := kubeletConfigForConflictTest("set-pids-limit", older, &empty, baseKey)
+	later := kubeletConfigForConflictTest("auto-sizing-reserved", newer, &empty)
+	client := mcfgclientfake.NewSimpleClientset(owner, later)
+
+	got, err := conflictingKubeletConfig(pool, client, later, baseKey)
+	require.NoError(t, err)
+	require.Equal(t, "set-pids-limit", got)
+
+	got, err = conflictingKubeletConfig(pool, client, owner, baseKey)
+	require.NoError(t, err)
+	require.Empty(t, got)
+
+	distinct := kubeletConfigForConflictTest("extra-max-pods", newer, &one)
+	client = mcfgclientfake.NewSimpleClientset(owner, distinct)
+	got, err = conflictingKubeletConfig(pool, client, distinct, "99-worker-generated-kubelet-1")
+	require.NoError(t, err)
+	require.Empty(t, got)
+
+	finalizerOwner := kubeletConfigForConflictTest("set-pids-limit", older, nil, baseKey)
+	client = mcfgclientfake.NewSimpleClientset(finalizerOwner, later)
+	got, err = conflictingKubeletConfig(pool, client, later, baseKey)
+	require.NoError(t, err)
+	require.Equal(t, "set-pids-limit", got)
+
+	otherPool := kubeletConfigForConflictTest("master-only", older, &empty, "99-master-generated-kubelet")
+	otherPool.Spec.MachineConfigPoolSelector = &metav1.LabelSelector{
+		MatchLabels: map[string]string{
+			"pools.operator.machineconfiguration.openshift.io/master": "",
+		},
+	}
+	client = mcfgclientfake.NewSimpleClientset(otherPool, later)
+	got, err = conflictingKubeletConfig(pool, client, later, baseKey)
+	require.NoError(t, err)
+	require.Empty(t, got)
+
+	sameTimeA := kubeletConfigForConflictTest("a-config", older, &empty, baseKey)
+	sameTimeB := kubeletConfigForConflictTest("b-config", older, &empty, baseKey)
+	client = mcfgclientfake.NewSimpleClientset(sameTimeA, sameTimeB)
+	got, err = conflictingKubeletConfig(pool, client, sameTimeB, baseKey)
+	require.NoError(t, err)
+	require.Equal(t, "a-config", got)
+	got, err = conflictingKubeletConfig(pool, client, sameTimeA, baseKey)
+	require.NoError(t, err)
+	require.Empty(t, got)
+
+	deprecatedKey := getManagedKubeletConfigKeyDeprecated(pool)
+	client = mcfgclientfake.NewSimpleClientset(owner, later)
+	got, err = conflictingKubeletConfig(pool, client, later, deprecatedKey)
+	require.NoError(t, err)
+	require.Equal(t, "set-pids-limit", got)
+
+	invalid := kubeletConfigForConflictTest("invalid-selector", newer, &empty)
+	invalid.Spec.MachineConfigPoolSelector = &metav1.LabelSelector{
+		MatchExpressions: []metav1.LabelSelectorRequirement{{
+			Key:      "pools.operator.machineconfiguration.openshift.io/worker",
+			Operator: "BadOperator",
+		}},
+	}
+	client = mcfgclientfake.NewSimpleClientset(owner, invalid)
+	_, err = conflictingKubeletConfig(pool, client, invalid, baseKey)
+	require.Error(t, err)
+
+	require.Equal(t,
+		`KubeletConfig "auto-sizing-reserved" conflicts with KubeletConfig "set-pids-limit" in pool "worker": both resolve to MachineConfig "99-worker-generated-kubelet". A KubeletConfig should target a single pool; narrow the selector or merge the settings into one KubeletConfig.`,
+		kubeletConfigConflictMessage("auto-sizing-reserved", "set-pids-limit", "worker", baseKey),
+	)
+}
+
+func kubeletConfigForConflictTest(name string, created time.Time, suffix *string, finalizers ...string) *mcfgv1.KubeletConfig {
+	kc := &mcfgv1.KubeletConfig{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              name,
+			CreationTimestamp: metav1.NewTime(created),
+			Finalizers:        finalizers,
+		},
+		Spec: mcfgv1.KubeletConfigSpec{
+			MachineConfigPoolSelector: &metav1.LabelSelector{
+				MatchLabels: map[string]string{
+					"pools.operator.machineconfiguration.openshift.io/worker": "",
+				},
+			},
+		},
+	}
+	if suffix != nil {
+		kc.Annotations = map[string]string{ctrlcommon.MCNameSuffixAnnotationKey: *suffix}
+	}
+	return kc
 }
