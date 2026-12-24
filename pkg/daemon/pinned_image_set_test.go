@@ -557,6 +557,101 @@ func TestCheckNodeAllocatableStorage(t *testing.T) {
 	}
 }
 
+func TestEnsurePullImageAlwaysPullsDigestRef(t *testing.T) {
+	require := require.New(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	digestRef := "quay.io/openshift-release-dev/ocp-v4.0-art-dev@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	tagOnlyRef := "quay.io/openshift-release-dev/ocp-v4.0-art-dev:latest"
+
+	// Simulate CRI-O resolving the digest ref to an existing tag-only image that
+	// is not pinned. ensurePullImage must still call PullImage so the digest
+	// alias is registered.
+	runtime := newFakeRuntime([]string{tagOnlyRef}, []string{digestRef})
+	runtime.localImages[0].Pinned = false
+	listener, err := newTestListener()
+	require.NoError(err)
+	require.NoError(runtime.Start(listener))
+	defer runtime.Stop()
+
+	criClient, err := cri.NewClient(ctx, listener.Addr().String())
+	require.NoError(err)
+
+	// Before pull, CRI-O resolves the digest ref to the existing tag-only image.
+	exists, err := criClient.ImageStatus(ctx, digestRef)
+	require.NoError(err)
+	require.True(exists, "digest ref should resolve to the existing tag-only image")
+	img, err := criClient.GetImageStatus(ctx, digestRef)
+	require.NoError(err)
+	require.NotNil(img)
+	require.False(img.GetPinned())
+
+	err = ensurePullImage(ctx, criClient, wait.Backoff{Steps: 1, Duration: time.Millisecond}, digestRef, nil)
+	require.NoError(err)
+	require.Equal(1, runtime.imagesPulled(), "must pull even when digest resolves to a local tag-only image")
+
+	// Pull registers the digest alias; pin activation happens later via the CRI-O
+	// drop-in + reload path, so the pulled alias itself stays unpinned here.
+	img, err = criClient.GetImageStatus(ctx, digestRef)
+	require.NoError(err)
+	require.NotNil(img)
+	require.Equal(digestRef, img.GetSpec().GetImage())
+	require.False(img.GetPinned())
+}
+
+func TestEnsurePullImageSkipsAlreadyPinned(t *testing.T) {
+	require := require.New(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	digestRef := "quay.io/openshift-release-dev/ocp-v4.0-art-dev@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	runtime := newFakeRuntime([]string{digestRef}, []string{digestRef})
+	runtime.localImages[0].Pinned = true
+	listener, err := newTestListener()
+	require.NoError(err)
+	require.NoError(runtime.Start(listener))
+	defer runtime.Stop()
+
+	criClient, err := cri.NewClient(ctx, listener.Addr().String())
+	require.NoError(err)
+
+	err = ensurePullImage(ctx, criClient, wait.Backoff{Steps: 1, Duration: time.Millisecond}, digestRef, nil)
+	require.NoError(err)
+	require.Equal(0, runtime.imagesPulled(), "already-pinned digest refs must not re-pull")
+}
+
+func TestVerifyImagesPinned(t *testing.T) {
+	require := require.New(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	pinnedStatusVerifyAttempts = 1
+	pinnedStatusVerifyDelay = 0
+	t.Cleanup(func() {
+		pinnedStatusVerifyAttempts = 5
+		pinnedStatusVerifyDelay = 500 * time.Millisecond
+	})
+
+	digestRef := "quay.io/openshift-release-dev/ocp-v4.0-art-dev@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	runtime := newFakeRuntime([]string{digestRef}, nil)
+	runtime.localImages[0].Pinned = false
+	listener, err := newTestListener()
+	require.NoError(err)
+	require.NoError(runtime.Start(listener))
+	defer runtime.Stop()
+
+	criClient, err := cri.NewClient(ctx, listener.Addr().String())
+	require.NoError(err)
+
+	err = verifyImagesPinned(ctx, criClient, []string{digestRef})
+	require.ErrorIs(err, errImageNotPinned)
+
+	runtime.localImages[0].Pinned = true
+	err = verifyImagesPinned(ctx, criClient, []string{digestRef})
+	require.NoError(err)
+}
+
 func TestEnsureCrioPinnedImagesConfigFile(t *testing.T) {
 	require := require.New(t)
 	tmpDir := t.TempDir()
@@ -718,7 +813,8 @@ func (r *FakeRuntime) ImageFsInfo(ctx context.Context, req *runtimeapi.ImageFsIn
 func (r *FakeRuntime) ImageStatus(_ context.Context, req *runtimeapi.ImageStatusRequest) (*runtimeapi.ImageStatusResponse, error) {
 	image := req.Image.Image
 
-	for _, img := range r.localImages {
+	for i := range r.localImages {
+		img := r.localImages[i]
 		if img.Spec.Image == image {
 			return &runtimeapi.ImageStatusResponse{
 				Image: &img,
@@ -726,7 +822,31 @@ func (r *FakeRuntime) ImageStatus(_ context.Context, req *runtimeapi.ImageStatus
 		}
 	}
 
+	// Simulate CRI-O resolving a digest-qualified ref to an existing tag-only
+	// image in the same repository when the digest alias is not yet stored.
+	if repo, ok := imageRepository(image); ok {
+		for i := range r.localImages {
+			img := r.localImages[i]
+			local := img.Spec.Image
+			if local == repo || strings.HasPrefix(local, repo+":") {
+				return &runtimeapi.ImageStatusResponse{
+					Image: &img,
+				}, nil
+			}
+		}
+	}
+
 	return &runtimeapi.ImageStatusResponse{}, nil
+}
+
+// imageRepository returns the repository portion of a digest-qualified image
+// reference (name@sha256:...).
+func imageRepository(image string) (string, bool) {
+	repo, digest, ok := strings.Cut(image, "@")
+	if !ok || repo == "" || !strings.HasPrefix(digest, "sha256:") {
+		return "", false
+	}
+	return repo, true
 }
 
 // ListImages implements v1.ImageServiceServer.
@@ -750,6 +870,15 @@ func (r *FakeRuntime) PullImage(ctx context.Context, req *runtimeapi.PullImageRe
 	for _, img := range r.availableImages {
 		if img.Spec.Image == resp {
 			r.pulledImages++
+			// Register the pulled digest alias locally. Pinning is controlled by the
+			// CRI-O drop-in/reload path, so a successful pull alone does not pin.
+			r.localImages = append(r.localImages, runtimeapi.Image{
+				Id: resp,
+				Spec: &runtimeapi.ImageSpec{
+					Image: resp,
+				},
+				Pinned: false,
+			})
 			return &runtimeapi.PullImageResponse{
 				ImageRef: resp,
 			}, nil

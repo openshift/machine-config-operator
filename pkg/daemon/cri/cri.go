@@ -69,18 +69,25 @@ func (c *Client) PullImage(ctx context.Context, image string, auth *runtimeapi.A
 
 // ImageStatus returns true if the image exists in the container runtime.
 func (c *Client) ImageStatus(ctx context.Context, image string) (bool, error) {
+	img, err := c.GetImageStatus(ctx, image)
+	if err != nil {
+		return false, err
+	}
+	return img != nil, nil
+}
+
+// GetImageStatus returns the CRI image status for the given image reference.
+// A non-nil image does not guarantee the digest-qualified name is stored locally
+// or that CRI-O considers the image pinned; callers that need pin status should
+// check Image.Pinned.
+func (c *Client) GetImageStatus(ctx context.Context, image string) (*runtimeapi.Image, error) {
 	resp, err := c.image.ImageStatus(ctx, &runtimeapi.ImageStatusRequest{
 		Image: &runtimeapi.ImageSpec{Image: image},
 	})
 	if err != nil {
-		return false, fmt.Errorf("failed to get image status for %q: %w", image, err)
+		return nil, fmt.Errorf("failed to get image status for %q: %w", image, err)
 	}
-
-	if resp.Image != nil {
-		return true, nil
-	}
-
-	return false, nil
+	return resp.Image, nil
 }
 
 // RemoveImage removes the image from the container runtime.
