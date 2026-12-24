@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	fakeclientimagev1 "github.com/openshift/client-go/image/clientset/versioned/fake"
@@ -11,12 +12,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	fakecorev1client "k8s.io/client-go/kubernetes/fake"
 )
-
-// noPollBudget is the wall-clock ceiling for an assertion that must return
-// without ever sleeping a poll interval. It sits far below the one second
-// default poll interval, so overshooting it still means a poll happened, yet
-// far above the scheduling jitter these parallel subtests are subject to.
-const noPollBudget = 200 * time.Millisecond
 
 type mockTesting struct {
 	failed          bool
@@ -46,162 +41,183 @@ func (m *mockTesting) failureMessage() string {
 	return fmt.Sprintf(m.errorfFormat, m.errorfArgs...)
 }
 
-// For now, this test will primarily concern itself with whether the various
-// objects on the Assertion struct are set correctly. This is because failed
-// assertions will cause the test suite to fail.
+// Each subtest runs in a synctest bubble: the clock is fake and time only
+// advances when every goroutine in the bubble is durably blocked, so polling
+// assertions complete in microseconds of real time and their virtual
+// durations are exact. t.Parallel stays outside the bubble; the clients and
+// contexts are created inside it.
 func TestAssertions(t *testing.T) {
 	t.Parallel()
 
 	t.Run("Reaches the desired state with Now", func(t *testing.T) {
 		t.Parallel()
 
-		a, mock := getAssertionsForTest()
-		start := time.Now()
+		synctest.Test(t, func(t *testing.T) {
+			a, mock := getAssertionsForTest()
+			start := time.Now()
 
-		a = a.Now()
-		assert.False(t, a.poll)
-		assert.Nil(t, a.ctx)
-		assert.Equal(t, a.timeout, time.Duration(0))
+			a = a.Now()
+			assert.False(t, a.poll)
+			assert.Nil(t, a.ctx)
+			assert.Equal(t, a.timeout, time.Duration(0))
 
-		a.PodDoesNotExist("nonexistent-pod")
-		assert.False(t, mock.isFailNowCalled)
-		assert.Less(t, time.Since(start), noPollBudget)
+			a.PodDoesNotExist("nonexistent-pod")
+			assert.False(t, mock.isFailNowCalled)
+			assert.Equal(t, time.Duration(0), time.Since(start))
+		})
 	})
 
 	t.Run("Reaches the desired state in a single attempt", func(t *testing.T) {
 		t.Parallel()
 
-		a, mock := getAssertionsForTest()
-		start := time.Now()
+		synctest.Test(t, func(t *testing.T) {
+			a, mock := getAssertionsForTest()
+			start := time.Now()
 
-		a = a.WithMaxAttempts(1)
-		assert.True(t, a.poll)
-		assert.Nil(t, a.ctx)
-		assert.Equal(t, a.timeout, time.Duration(0))
-		assert.Equal(t, a.maxAttempts, 1)
+			a = a.WithMaxAttempts(1)
+			assert.True(t, a.poll)
+			assert.Nil(t, a.ctx)
+			assert.Equal(t, a.timeout, time.Duration(0))
+			assert.Equal(t, a.maxAttempts, 1)
 
-		a.PodDoesNotExist("nonexistent-pod")
-		assert.False(t, mock.isFailNowCalled)
-		assert.Less(t, time.Since(start), noPollBudget)
-		assert.Equal(t, a.pollCount, 1)
+			a.PodDoesNotExist("nonexistent-pod")
+			assert.False(t, mock.isFailNowCalled)
+			assert.Equal(t, time.Duration(0), time.Since(start))
+			assert.Equal(t, a.pollCount, 1)
+		})
 	})
 
 	t.Run("Fails immediately with Now", func(t *testing.T) {
 		t.Parallel()
 
-		a, mock := getAssertionsForTest()
-		start := time.Now()
+		synctest.Test(t, func(t *testing.T) {
+			a, mock := getAssertionsForTest()
+			start := time.Now()
 
-		a = a.Now()
-		assert.False(t, a.poll)
-		assert.Nil(t, a.ctx)
-		assert.Equal(t, a.timeout, time.Duration(0))
+			a = a.Now()
+			assert.False(t, a.poll)
+			assert.Nil(t, a.ctx)
+			assert.Equal(t, a.timeout, time.Duration(0))
 
-		a.PodExists("nonexistent-pod")
-		assert.True(t, mock.isFailNowCalled)
-		assert.Less(t, time.Since(start), noPollBudget)
+			a.PodExists("nonexistent-pod")
+			assert.True(t, mock.isFailNowCalled)
+			assert.Equal(t, time.Duration(0), time.Since(start))
+		})
 	})
 
 	t.Run("Polls with timeout", func(t *testing.T) {
 		t.Parallel()
 
-		timeout := time.Millisecond * 5
-		a, mock := getAssertionsForTest()
-		start := time.Now()
-		a = a.WithTimeout(timeout)
-		assert.Equal(t, a.timeout, timeout)
-		assert.True(t, a.poll)
-		assert.Nil(t, a.ctx)
+		synctest.Test(t, func(t *testing.T) {
+			timeout := time.Millisecond * 5
+			a, mock := getAssertionsForTest()
+			start := time.Now()
+			a = a.WithTimeout(timeout)
+			assert.Equal(t, a.timeout, timeout)
+			assert.True(t, a.poll)
+			assert.Nil(t, a.ctx)
 
-		a.PodExists("nonexistent-pod")
-		assert.GreaterOrEqual(t, time.Since(start), timeout)
-		assert.True(t, mock.isFailNowCalled)
-		assert.Contains(t, mock.failureMessage(), "context deadline exceeded")
+			a.PodExists("nonexistent-pod")
+			assert.Equal(t, timeout, time.Since(start))
+			assert.True(t, mock.isFailNowCalled)
+			assert.Contains(t, mock.failureMessage(), "context deadline exceeded")
+		})
 	})
 
 	t.Run("Polls at interval with timeout", func(t *testing.T) {
 		t.Parallel()
 
-		interval := time.Millisecond
+		synctest.Test(t, func(t *testing.T) {
+			interval := time.Millisecond
 
-		a, mock := getAssertionsForTest()
+			a, mock := getAssertionsForTest()
+			start := time.Now()
 
-		a = a.WithPollInterval(interval)
-		assert.Equal(t, a.pollInterval, interval)
-		assert.True(t, a.poll)
+			a = a.WithPollInterval(interval)
+			assert.Equal(t, a.pollInterval, interval)
+			assert.True(t, a.poll)
 
-		a = a.WithTimeout(time.Millisecond * 5)
-		assert.Equal(t, a.pollInterval, interval)
-		assert.Equal(t, a.timeout, time.Millisecond*5)
+			a = a.WithTimeout(time.Millisecond * 5)
+			assert.Equal(t, a.pollInterval, interval)
+			assert.Equal(t, a.timeout, time.Millisecond*5)
 
-		a.PodExists("nonexistent-pod")
-		assert.True(t, mock.isFailNowCalled)
-		assert.Contains(t, mock.failureMessage(), "context deadline exceeded")
+			a.PodExists("nonexistent-pod")
+			assert.Equal(t, time.Millisecond*5, time.Since(start))
+			assert.True(t, mock.isFailNowCalled)
+			assert.Contains(t, mock.failureMessage(), "context deadline exceeded")
+		})
 	})
 
 	t.Run("Polls at interval with max attempts reached", func(t *testing.T) {
 		t.Parallel()
 
-		interval := time.Millisecond
+		synctest.Test(t, func(t *testing.T) {
+			interval := time.Millisecond
 
-		// The attempt counter has to be the only stop condition that can fire,
-		// so give the timeout orders of magnitude more room than the handful
-		// of one millisecond polls this needs. A timeout close to the polling
-		// budget races the counter and intermittently yields a short count.
-		timeout := 10 * time.Second
+			// The attempt counter has to be the only stop condition that can fire,
+			// so give the timeout far more room than the handful of one millisecond
+			// polls this needs. With the fake clock the timeout never races the
+			// counter, no matter how far apart the two are.
+			timeout := 10 * time.Second
 
-		a, mock := getAssertionsForTest()
+			a, mock := getAssertionsForTest()
+			start := time.Now()
 
-		a = a.WithPollInterval(interval)
-		assert.Equal(t, a.pollInterval, interval)
-		assert.True(t, a.poll)
+			a = a.WithPollInterval(interval)
+			assert.Equal(t, a.pollInterval, interval)
+			assert.True(t, a.poll)
 
-		a = a.WithTimeout(timeout)
-		assert.Equal(t, a.pollInterval, interval)
-		assert.Equal(t, a.timeout, timeout)
+			a = a.WithTimeout(timeout)
+			assert.Equal(t, a.pollInterval, interval)
+			assert.Equal(t, a.timeout, timeout)
 
-		a = a.WithMaxAttempts(2)
-		assert.Equal(t, a.maxAttempts, 2)
-		assert.True(t, a.keepCount)
-		assert.Equal(t, a.pollInterval, interval)
-		assert.True(t, a.poll)
+			a = a.WithMaxAttempts(2)
+			assert.Equal(t, a.maxAttempts, 2)
+			assert.True(t, a.keepCount)
+			assert.Equal(t, a.pollInterval, interval)
+			assert.True(t, a.poll)
 
-		a.PodExists("nonexistent-pod")
+			a.PodExists("nonexistent-pod")
 
-		assert.True(t, mock.isFailNowCalled)
-		assert.Equal(t, 2, a.pollCount)
-		assert.Contains(t, mock.failureMessage(), "max attempts 2 has been reached")
+			assert.True(t, mock.isFailNowCalled)
+			assert.Equal(t, 2, a.pollCount)
+			assert.Contains(t, mock.failureMessage(), "max attempts 2 has been reached")
+			// One immediate poll on entry plus one poll on each of the
+			// two interval ticks before the max attempt error is injected.
+			assert.Equal(t, 2*interval, time.Since(start))
+		})
 	})
 
 	t.Run("Runs and is canceled with a context", func(t *testing.T) {
 		t.Parallel()
 
-		// The parent deadline is the stop condition under test, so keep it well
-		// clear of the child timeout. Two durations a few milliseconds apart
-		// cannot tell which one fired, only how loaded the machine is.
-		parentDeadline := 50 * time.Millisecond
-		childTimeout := 10 * time.Second
+		synctest.Test(t, func(t *testing.T) {
+			// The parent deadline is the stop condition under test, so keep it well
+			// clear of the child timeout.
+			parentDeadline := 50 * time.Millisecond
+			childTimeout := 10 * time.Second
 
-		start := time.Now()
-		ctx, cancel := context.WithTimeout(context.Background(), parentDeadline)
-		defer cancel()
+			start := time.Now()
+			ctx, cancel := context.WithTimeout(context.Background(), parentDeadline)
+			defer cancel()
 
-		a, mock := getAssertionsForTest()
+			a, mock := getAssertionsForTest()
 
-		a = a.WithContext(ctx)
-		assert.Equal(t, a.ctx, ctx)
+			a = a.WithContext(ctx)
+			assert.Equal(t, a.ctx, ctx)
 
-		a = a.WithTimeout(childTimeout)
-		assert.Equal(t, a.timeout, childTimeout)
+			a = a.WithTimeout(childTimeout)
+			assert.Equal(t, a.timeout, childTimeout)
 
-		a.PodExists("nonexistent-pod")
-		elapsed := time.Since(start)
+			a.PodExists("nonexistent-pod")
+			elapsed := time.Since(start)
 
-		assert.True(t, mock.isFailNowCalled)
-		// Polled until the parent was done rather than failing outright, and
-		// stopped there instead of running out the much longer child timeout.
-		assert.GreaterOrEqual(t, elapsed, parentDeadline)
-		assert.Less(t, elapsed, childTimeout/2)
+			assert.True(t, mock.isFailNowCalled)
+			// Polled until the parent was done rather than failing outright, and
+			// stopped there instead of running out the much longer child timeout.
+			assert.Equal(t, parentDeadline, elapsed)
+			assert.Contains(t, mock.failureMessage(), "context deadline exceeded")
+		})
 	})
 }
 
