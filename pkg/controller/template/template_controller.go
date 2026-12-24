@@ -17,12 +17,12 @@ import (
 	"sync"
 	"time"
 
+	features "github.com/openshift/api/features"
 	mcfgv1 "github.com/openshift/api/machineconfiguration/v1"
 	mcfgclientset "github.com/openshift/client-go/machineconfiguration/clientset/versioned"
 	"github.com/openshift/client-go/machineconfiguration/clientset/versioned/scheme"
 	mcfginformersv1 "github.com/openshift/client-go/machineconfiguration/informers/externalversions/machineconfiguration/v1"
 	mcfglistersv1 "github.com/openshift/client-go/machineconfiguration/listers/machineconfiguration/v1"
-	features "github.com/openshift/api/features"
 	mcoResourceApply "github.com/openshift/machine-config-operator/lib/resourceapply"
 	ctrlcommon "github.com/openshift/machine-config-operator/pkg/controller/common"
 	"k8s.io/klog/v2"
@@ -178,24 +178,14 @@ func New(
 }
 
 func (ctrl *Controller) filterSecret(secret *corev1.Secret) {
-	if secret.Name == "pull-secret" {
+	if secret.Name == "pull-secret" || secret.Name == ctrlcommon.InternalReleaseImageAuthSecretName {
 		ctrl.enqueueController()
-		klog.Infof("Re-syncing ControllerConfig due to secret %s/%s change", secret.Namespace, secret.Name)
-		return
+		klog.Infof("Re-syncing ControllerConfig due to secret %s change", secret.Name)
 	}
 
-	// Check if this is the configured global pull secret
 	cfg, err := ctrl.ccLister.Get(ctrlcommon.ControllerConfigName)
 	if err != nil {
 		klog.V(4).Infof("Could not get ControllerConfig to check secret %s/%s: %v", secret.Namespace, secret.Name, err)
-		return
-	}
-
-	if cfg.Spec.PullSecret != nil &&
-		secret.Namespace == cfg.Spec.PullSecret.Namespace &&
-		secret.Name == cfg.Spec.PullSecret.Name {
-		ctrl.enqueueController()
-		klog.Infof("Re-syncing ControllerConfig due to secret %s/%s change", secret.Namespace, secret.Name)
 		return
 	}
 
@@ -276,6 +266,8 @@ func (ctrl *Controller) deleteSecret(obj interface{}) {
 			return
 		}
 		klog.V(4).Infof("Re-syncing ControllerConfig %s due to secret deletion", cfg.Name)
+		// TODO(runcom): should we resync w/o a secret which is going to just cause the controller to fail when trying to get the secret itself?
+		// ctrl.enqueueControllerConfig(cfg)
 		return
 	}
 
@@ -357,7 +349,7 @@ func (ctrl *Controller) Run(ctx context.Context, workers int) {
 
 	ctrl.tlsGroupPreferencesEnabled = ctrl.fgHandler.Enabled(features.FeatureGateTLSGroupPreferences)
 
-	if !cache.WaitForCacheSync(ctx.Done(), ctrl.ccListerSynced, ctrl.mcListerSynced, ctrl.secretsInformerSynced, ctrl.apiserverListerSynced) {
+	if !cache.WaitForCacheSync(ctx.Done(), ctrl.ccListerSynced, ctrl.mcListerSynced, ctrl.secretsInformerSynced, ctrl.iriSecretsInformerSynced, ctrl.iriInformerSynced) {
 		return
 	}
 
