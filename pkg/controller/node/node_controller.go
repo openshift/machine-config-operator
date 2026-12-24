@@ -84,6 +84,10 @@ const (
 
 	// schedulerCRName that we're interested in watching.
 	schedulerCRName = "cluster"
+
+	// kubeAPIServerServingCABundleFile is the ControllerConfig certificate bundle
+	// copied into MachineConfigPool status.certExpirys.
+	kubeAPIServerServingCABundleFile = "KubeAPIServerServingCAData"
 )
 
 // Controller defines the node controller.
@@ -283,6 +287,13 @@ func newController(
 		AddFunc:    ctrl.addMachineConfiguration,
 		UpdateFunc: ctrl.updateMachineConfiguration,
 		DeleteFunc: ctrl.deleteMachineConfiguration,
+	})
+	// Certificate expiry on every MachineConfigPool is copied from this
+	// ControllerConfig. Without a handler, status.certExpirys stays stale
+	// until an unrelated pool event happens to sync.
+	ccInformer.Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
+		AddFunc:    ctrl.addControllerConfig,
+		UpdateFunc: ctrl.updateControllerConfig,
 	})
 
 	ctrl.syncHandler = ctrl.syncMachineConfigPool
@@ -701,6 +712,44 @@ func (ctrl *Controller) deleteMachineConfigNode(obj interface{}) {
 		return
 	}
 	ctrl.enqueueMachineConfigPool(mcp)
+}
+
+func (ctrl *Controller) addControllerConfig(obj interface{}) {
+	cc, ok := obj.(*mcfgv1.ControllerConfig)
+	if !ok || cc.Name != ctrlcommon.ControllerConfigName {
+		return
+	}
+	klog.V(4).Infof("Adding ControllerConfig %s", cc.Name)
+	ctrl.enqueueMachineConfigPoolsForCertExpiry()
+}
+
+func (ctrl *Controller) updateControllerConfig(old, cur interface{}) {
+	oldCC, oldOK := old.(*mcfgv1.ControllerConfig)
+	curCC, curOK := cur.(*mcfgv1.ControllerConfig)
+	if !oldOK || !curOK || curCC.Name != ctrlcommon.ControllerConfigName {
+		return
+	}
+	// ControllerConfig status is rewritten for conditions and for certificate
+	// bundles that are not published on the pool. Reconcile pools only when
+	// the expiry data they copy has changed.
+	if equality.Semantic.DeepEqual(certExpirysFromControllerConfig(oldCC), certExpirysFromControllerConfig(curCC)) {
+		return
+	}
+	klog.V(4).Infof("ControllerConfig %s certificate expiry changed", curCC.Name)
+	ctrl.enqueueMachineConfigPoolsForCertExpiry()
+}
+
+// enqueueMachineConfigPoolsForCertExpiry queues every pool. The list is served
+// from the informer cache, and the workqueue collapses duplicate keys.
+func (ctrl *Controller) enqueueMachineConfigPoolsForCertExpiry() {
+	pools, err := ctrl.mcpLister.List(labels.Everything())
+	if err != nil {
+		utilruntime.HandleError(fmt.Errorf("listing MachineConfigPools to refresh certificate expiry: %w", err))
+		return
+	}
+	for _, pool := range pools {
+		ctrl.enqueueMachineConfigPool(pool)
+	}
 }
 
 func (ctrl *Controller) addMachineConfigPool(obj interface{}) {
