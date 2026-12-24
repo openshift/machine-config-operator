@@ -119,6 +119,9 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/disruptive
 		o.Expect(err).NotTo(o.HaveOccurred())
 
 		exutil.By("Step 2: Create duplicate machineset with custom disks")
+		if platform() == VspherePlatform && machineset.GetAPIGroup() == CAPIApiGroup {
+			g.Skip("vSphere CAPI machinesets do not support attaching data disks; cannot run the scale-up test")
+		}
 		newMS := duplicateIrreconcilableScaleUpMachineSet(machineset)
 		defer SafeCleanup(func() {
 			scaleDownAndDeleteTestMachineSet(newMS, mcp, initialNodeCount, bareMetalHost, bareMetalDisks, scaleAttempted, testNode)
@@ -131,8 +134,11 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/disruptive
 		o.Expect(err).NotTo(o.HaveOccurred())
 
 		// On AWS, NVMe device enumeration is non-deterministic. Scale up a probe
-		// node first to discover the stable /dev/disk/by-path/ entries, then use
+		// node first to discover the stable /dev/disk/by-path entries, then use
 		// those paths in the MachineConfig so Ignition can reliably find the disks.
+		// On vSphere, the stable by-path entries of a future clone are derived
+		// from an existing node of the source MachineSet instead, so no probe
+		// node is needed there.
 		disks := platformBasedDisksNames(platform())
 		if bareMetalHost != nil {
 			disks = bareMetalDisks
@@ -140,6 +146,10 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/disruptive
 		if platform() == AWSPlatform {
 			exutil.By("Step 2.5: Scale up probe node to discover disk paths")
 			probeNode, disks = scaleUpProbeNodeToDiscoverDiskPaths(newMS)
+		}
+		if platform() == VspherePlatform {
+			exutil.By("Step 2.5: Derive data disk paths from an existing worker")
+			disks = deriveVSphereDataDiskPathsOrFail(machineset)
 		}
 
 		exutil.By("Step 3: Apply extra-disks-with-files MachineConfig")
@@ -186,6 +196,11 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/disruptive
 
 		o.Expect(testNode.DebugNodeWithChroot("mdadm", "--detail", "--scan")).Should(o.ContainSubstring("/dev/md/data"))
 		logger.Infof("Storage configuration verified on test node\n")
+
+		if platform() == VspherePlatform {
+			exutil.By("Step 7.5: Verify test node data disks match the derived by-path entries")
+			verifyTestNodeDataDiskPaths(testNode, disks)
+		}
 
 		exutil.By("Step 8: Delete the irreconcilable MC")
 		mc.DeleteWithWait()
@@ -616,6 +631,25 @@ func applyExtraDisksMachineConfig(oc *exutil.CLI, mcName string, disks []string,
 	o.Expect(err).NotTo(o.HaveOccurred(), "MachineConfig %s creation failed; check its status if the API result is uncertain", mcName)
 	logger.Infof("MC %s created successfully", mcName)
 	return mc
+}
+
+// deriveVSphereDataDiskPathsOrFail derives the stable /dev/disk/by-path entries
+// that the data disks of VMs cloned from the source MachineSet's template will
+// get, using one of its nodes as reference (its VMs are clones of the same
+// template as the test ones). It skips the test when the template's boot disk
+// is not on a SCSI controller, where the data disk paths cannot be derived
+// this way.
+func deriveVSphereDataDiskPathsOrFail(machineset ManagedMachineResource) []string {
+	nodes := machineset.GetNodesOrFail()
+	o.Expect(nodes).NotTo(o.BeEmpty(), "Cannot derive the data disk paths: MachineSet %s has no nodes", machineset.GetName())
+
+	disks, err := deriveVSphereDataDiskPaths(nodes[0])
+	if errors.Is(err, ErrVSphereBootDiskNotSCSI) {
+		g.Skip(fmt.Sprintf("Cannot derive the vSphere data disk paths: %v", err))
+	}
+	o.ExpectWithOffset(1, err).NotTo(o.HaveOccurred(),
+		"Error deriving the data disk paths from node %s of MachineSet %s", nodes[0].GetName(), machineset.GetName())
+	return disks
 }
 
 // verifyNodesReportStorageIrreconcilableChanges checks that all given nodes
