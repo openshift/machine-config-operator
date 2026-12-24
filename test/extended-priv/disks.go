@@ -1,8 +1,11 @@
 package extended
 
 import (
+	"errors"
 	"fmt"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	o "github.com/onsi/gomega"
@@ -66,9 +69,12 @@ func platformBasedDisksNames(platform string) []string {
 			"/dev/disk/azure/scsi1/lun3",
 		}
 	case VspherePlatform:
-		// vSphere data disks are added sequentially to the SCSI controller starting
-		// at unit 1 (unit 0 is the boot disk), so /dev/sd[b-e] mapping is stable
-		// for simple configurations without extra SCSI controllers.
+		// vSphere data disks are attached to the boot disk's SCSI controller, so
+		// their raw /dev/sdX names depend on the template layout and on the guest
+		// device enumeration. These names are therefore only used by tests that
+		// never boot a node with the MachineConfig; the scale-up test
+		// ([PolarionID:84219]) derives stable /dev/disk/by-path entries instead
+		// (see deriveVSphereDataDiskPaths).
 		return []string{
 			"/dev/sdb",
 			"/dev/sdc",
@@ -103,6 +109,159 @@ func discoverNVMeByPathDisks(node *Node) []string {
 	}
 	logger.Infof("Discovered %d non-boot NVMe by-path disks on node %s: %v", len(paths), node.GetName(), paths)
 	return paths
+}
+
+// ErrVSphereBootDiskNotSCSI is returned by deriveVSphereDataDiskPaths when the
+// reference node's boot disk is not attached to a SCSI controller (for example
+// an NVMe controller). In that case the data disk by-path entries cannot be
+// derived from the boot disk entry and the caller should skip the test.
+var ErrVSphereBootDiskNotSCSI = errors.New("boot disk is not attached to a SCSI controller")
+
+// vsphereSCSIByPathRegexp parses udev SCSI by-path basenames like
+// "pci-0000:03:00.0-scsi-0:0:0:0" (whole disk) or
+// "pci-0000:03:00.0-scsi-0:0:0:0-part1" (partition). The captured groups are,
+// in order: the PCI address of the controller and the host, channel, target
+// and LUN of the device. The vSphere disk unit number maps to the SCSI target.
+var vsphereSCSIByPathRegexp = regexp.MustCompile(`^pci-([0-9a-f:.]+)-scsi-(\d+):(\d+):(\d+):(\d+)(?:-part\d+)?$`)
+
+// deriveVSphereDataDiskPaths computes the /dev/disk/by-path entries that the
+// data disks of a VM cloned from the same template as node will get.
+//
+// The vSphere machine provider attaches MachineSet dataDisks to the same
+// controller as the template's boot disk, assigning the lowest SCSI unit
+// numbers not used by the template devices (see createDataDisks in
+// machine-api-operator). Every VM cloned from a template inherits the
+// controller's PCI address, so the data disk by-path entries are fully
+// determined by the template: same PCI address, channel and LUN as the boot
+// disk, with the two lowest SCSI targets unused by the template devices.
+// Reading the boot disk's by-path entry on any existing clone of the template
+// (for example a node of the source MachineSet) is therefore enough to know
+// the entries of every future clone, without scaling up a probe node.
+//
+// The reference node may carry devices that are NOT part of the template,
+// most notably CSI volumes that the vsphere CSI driver hot-adds to the
+// controller's lowest free unit numbers. Those must be excluded: the provider
+// only accounts for template devices when assigning unit numbers, so a hot
+// added volume that occupies a target on the reference node does not shift
+// the data disks of a fresh clone (which has none). The vSphere provider
+// requires the template to hold exactly one VirtualDisk (see getDiskSpec),
+// so every disk other than the boot disk is hot added and can be ignored.
+// CD-ROMs are never hot added by the platform, so any CD-ROM visible on the
+// controller belongs to the template and keeps counting as used.
+//
+// It returns ErrVSphereBootDiskNotSCSI when the boot disk is not on a SCSI
+// controller, in which case the entries cannot be derived this way.
+func deriveVSphereDataDiskPaths(node *Node) ([]string, error) {
+	const script = `
+rootpart=$(findmnt -n -o SOURCE /sysroot) || exit 10
+rootpart=$(readlink -f "$rootpart") || exit 11
+boot=$(lsblk -no PKNAME "$rootpart") || exit 12
+[ -n "$boot" ] || exit 13
+echo "BOOTDISK /dev/$boot"
+for p in /dev/disk/by-path/*; do
+	d=$(readlink -f "$p") || continue
+	t=$(lsblk -dn -o TYPE "$d" 2>/dev/null) || continue
+	[ -n "$t" ] || continue
+	echo "BYPATH $(basename "$p") $d $t"
+done
+`
+	stdout, _, err := node.DebugNodeWithChrootStd("bash", "-c", script)
+	if err != nil {
+		return nil, fmt.Errorf("inspecting the disk topology of node %s: %w", node.GetName(), err)
+	}
+
+	var bootDisk string
+	type byPathEntry struct {
+		name, resolved, devType string
+	}
+	var entries []byPathEntry
+	for _, line := range strings.Split(stdout, "\n") {
+		fields := strings.Fields(line)
+		switch {
+		case len(fields) == 2 && fields[0] == "BOOTDISK":
+			bootDisk = fields[1]
+		case len(fields) == 4 && fields[0] == "BYPATH":
+			entries = append(entries, byPathEntry{name: fields[1], resolved: fields[2], devType: fields[3]})
+		}
+	}
+	if bootDisk == "" || len(entries) == 0 {
+		return nil, fmt.Errorf("could not find the boot disk or the /dev/disk/by-path entries of node %s: %q", node.GetName(), stdout)
+	}
+
+	var bootEntry byPathEntry
+	for _, entry := range entries {
+		if entry.resolved == bootDisk {
+			bootEntry = entry
+			break
+		}
+	}
+	if bootEntry.name == "" {
+		return nil, fmt.Errorf("no /dev/disk/by-path entry resolves to the boot disk %s of node %s", bootDisk, node.GetName())
+	}
+
+	match := vsphereSCSIByPathRegexp.FindStringSubmatch(bootEntry.name)
+	if match == nil {
+		return nil, fmt.Errorf("%w: boot disk by-path entry %q of node %s does not match the expected pci-*-scsi-* pattern",
+			ErrVSphereBootDiskNotSCSI, bootEntry.name, node.GetName())
+	}
+	pciAddr, host, channel, lun := match[1], match[2], match[3], match[5]
+	bootTarget, convErr := strconv.Atoi(match[4])
+	if convErr != nil {
+		return nil, fmt.Errorf("invalid SCSI target in by-path entry %q of node %s: %w", bootEntry.name, node.GetName(), convErr)
+	}
+
+	// Collect the SCSI targets used by the template devices on the boot
+	// controller, mirroring the provider's unit number assigner: the boot disk
+	// and every CD-ROM on the controller. The assigner also reserves the SCSI
+	// controller's own unit number, which defaults to 7 and is not visible as
+	// a block device in the guest. Any other disk is hot added (e.g. a CSI
+	// volume) and does not exist on a fresh clone, so it must not shift the
+	// unit numbers assigned to the data disks.
+	usedTargets := map[int]bool{bootTarget: true, 7: true}
+	for _, entry := range entries {
+		m := vsphereSCSIByPathRegexp.FindStringSubmatch(entry.name)
+		if len(m) != 6 || m[1] != pciAddr || entry.devType != "rom" {
+			continue
+		}
+		target, convErr := strconv.Atoi(m[4])
+		if convErr != nil {
+			return nil, fmt.Errorf("invalid SCSI target in by-path entry %q of node %s: %w", entry.name, node.GetName(), convErr)
+		}
+		usedTargets[target] = true
+	}
+
+	// The provider assigns the lowest available unit numbers, bounded by
+	// maxUnitNumber (30) in machine-api-operator.
+	var disks []string
+	for target := 0; target < 30 && len(disks) < 2; target++ {
+		if usedTargets[target] {
+			continue
+		}
+		disks = append(disks, fmt.Sprintf("/dev/disk/by-path/pci-%s-scsi-%s:%s:%d:%s", pciAddr, host, channel, target, lun))
+	}
+	if len(disks) != 2 {
+		return nil, fmt.Errorf("the SCSI controller %s of node %s does not have two free unit numbers for the test data disks", pciAddr, node.GetName())
+	}
+	logger.Infof("Derived the data disk paths of future vSphere clones from node %s (boot disk %s, by-path %s): %v",
+		node.GetName(), bootDisk, bootEntry.name, disks)
+	return disks, nil
+}
+
+// verifyTestNodeDataDiskPaths verifies on a freshly booted test node that each
+// device path referenced by the extra-disks MachineConfig resolves to a disk
+// holding the expected RAID partition. A wrong path makes first-boot Ignition
+// fail and the node time out instead of joining the cluster, so this check can
+// only run once the node is up: it keeps such a breakage diagnosable.
+func verifyTestNodeDataDiskPaths(node *Node, disks []string) {
+	for i, diskPath := range disks {
+		partLabel := fmt.Sprintf("raid.1.%d", i+1)
+		script := fmt.Sprintf(`d=$(readlink -f %q); [ -b "$d" ] && lsblk -rn -o PARTLABEL "$d" | grep -qx %q`, diskPath, partLabel)
+		stdout, stderr, err := node.DebugNodeWithChrootStd("bash", "-c", script)
+		o.ExpectWithOffset(1, err).NotTo(o.HaveOccurred(),
+			"Data disk %s does not resolve to a disk with partition %s on test node %s; stdout: %q, stderr: %q",
+			diskPath, partLabel, node.GetName(), stdout, stderr)
+		logger.Infof("Data disk %s holds partition %s on test node %s as expected", diskPath, partLabel, node.GetName())
+	}
 }
 
 type bareMetalCleanupDisk struct {
