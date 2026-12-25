@@ -451,9 +451,10 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 			"MCN spec.configImage.desiredImage, status.configImage.desiredImage, and status.configImage.currentImage should be the same")
 		logger.Infof("OK!\n")
 
-		exutil.By("Verify rpm-ostree status shows correct OCL image on node")
+		exutil.By("Verify boot manager status shows correct OCL image on node")
 		currentImagePullSpec := OrFail(mosc.GetStatusCurrentImagePullSpec())
-		o.Expect(node.GetCurrentBootOSImage()).To(o.Equal(currentImagePullSpec),
+		mgr := OrFail(node.BootManager())
+		o.Expect(mgr.GetCurrentBootOSImage()).To(o.Equal(currentImagePullSpec),
 			"Node is not using the expected OCL image")
 		logger.Infof("OK!\n")
 

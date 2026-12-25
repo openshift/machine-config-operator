@@ -143,6 +143,29 @@ func (ec NodeEventsChecker) checkEventsAreNotTriggered(checkedNodes ...*Node) {
 	logger.Infof("OK!\n")
 }
 
+type BootImageChecker struct {
+	Matcher  types.GomegaMatcher
+	ErrorMsg string
+	Desc     string
+}
+
+func (bic BootImageChecker) Check(checkedNodes ...*Node) {
+	msg := "Checking boot image"
+	if bic.Desc != "" {
+		msg = bic.Desc
+	}
+	exutil.By(msg)
+	o.Expect(checkedNodes).NotTo(o.BeEmpty(), "Refuse to check an empty list of nodes")
+
+	for _, node := range checkedNodes {
+		logger.Infof("In node %s. Checking current boot OS image", node.GetName())
+		mgr := OrFail(node.BootManager())
+		o.Expect(mgr.GetCurrentBootOSImage()).To(bic.Matcher,
+			"Boot image validation failed in node %s: %s", node.GetName(), bic.ErrorMsg)
+	}
+	logger.Infof("OK!\n")
+}
+
 type RemoteFileChecker struct {
 	FileFullPath string
 	Matcher      types.GomegaMatcher

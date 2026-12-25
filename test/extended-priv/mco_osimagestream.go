@@ -222,7 +222,8 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		logger.Infof("OK!\n")
 
 		exutil.By("Verify osImageURL is deployed on node")
-		o.Expect(node.GetCurrentBootOSImage()).To(o.Equal(digestedImage),
+		mgr := OrFail(node.BootManager())
+		o.Expect(mgr.GetCurrentBootOSImage()).To(o.Equal(digestedImage),
 			"Node %s should be running the custom osImageURL", node)
 		logger.Infof("Custom osImageURL is deployed on %s", node)
 		logger.Infof("OK!\n")
@@ -455,7 +456,8 @@ func validateOsImageStreamInPool(mcp *MachineConfigPool, osis *OSImageStream, st
 	firstNode := mcp.GetSortedNodesOrFail()[0]
 	logger.Infof("Checking osImage on node %s", firstNode.GetName())
 
-	o.Eventually(firstNode.GetCurrentBootOSImage, "2m", "20s").Should(o.Equal(expectedOsImage),
+	mgr := OrFail(firstNode.BootManager())
+	o.Eventually(mgr.GetCurrentBootOSImage, "2m", "20s").Should(o.Equal(expectedOsImage),
 		"%s should be using osImage %s from stream '%s'",
 		firstNode, expectedOsImage, streamName)
 

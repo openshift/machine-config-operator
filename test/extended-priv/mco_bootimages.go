@@ -309,7 +309,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 			"Error scaling up MachineSet %s", clonedMS.GetName())
 		logger.Infof("Waiting %s machineset for being ready", clonedMS)
 		o.Eventually(clonedMS.GetIsReady, "20m", "2m").Should(o.BeTrue(), "MachineSet %s is not ready", clonedMS.GetName())
-		// When the node is created it is still executing rpm-ostree commands before joining
+		// When the node is created it is still executing boot manager commands before joining
 		// If we delete the node (scale to 0) before MCO has fully finished its job, it can degrade the MCP
 		// Hence, we wait for nodes to be updated before reverting to the initial state
 		o.Expect(wMcp.WaitForPoolToBeSettled(initialNodeCount+1)).To(o.Succeed(),
@@ -473,7 +473,7 @@ func testManagedBootImagesRestoreAll(oc *exutil.CLI, apiType MachineAPIType) {
 		"Error scaling up MachineSet %s", clonedMS.GetName())
 	logger.Infof("Waiting %s machineset for being ready", clonedMS)
 	o.Eventually(clonedMS.GetIsReady, "20m", "2m").Should(o.BeTrue(), "MachineSet %s is not ready", clonedMS.GetName())
-	// When the node is created it is still executing rpm-ostree commands before joining
+	// When the node is created it is still executing boot manager commands before joining
 	// If we delete the node (scale to 0) before MCO has fully finished its job, it can degrade the MCP
 	// Hence, we wait for nodes to be updated before reverting to the initial state
 	o.Expect(wMcp.WaitForPoolToBeSettled(initialNodeCount+1)).To(o.Succeed(),
@@ -575,7 +575,7 @@ func testManagedBootImagesRestorePartial(oc *exutil.CLI, apiType MachineAPIType)
 		"Error scaling up MachineSet %s", clonedMSLabel.GetName())
 	logger.Infof("Waiting %s machineset for being ready", clonedMSLabel)
 	o.Eventually(clonedMSLabel.GetIsReady, "20m", "2m").Should(o.BeTrue(), "MachineSet %s is not ready", clonedMSLabel.GetName())
-	// When the node is created it is still executing rpm-ostree commands before joining
+	// When the node is created it is still executing boot manager commands before joining
 	// If we delete the node (scale to 0) before MCO has fully finished its job, it can degrade the MCP
 	// Hence, we wait for nodes to be updated before reverting to the initial state
 	o.Expect(wMcp.WaitForPoolToBeSettled(initialNodeCount+1)).To(o.Succeed(),

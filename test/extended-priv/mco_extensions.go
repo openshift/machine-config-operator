@@ -159,9 +159,9 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		logger.Infof("MCP: %s, node: %s", mcp.GetName(), node.GetName())
 		logger.Infof("OK!\n")
 
-		exutil.By("Replace rpm-ostree with fake script that silently succeeds on install/override")
-		o.Expect(ReplaceRpmOstree(node, generateTemplateAbsolutePath("rpm-ostree-fake-install-noop.sh"))).To(o.Succeed(),
-			"Failed to replace rpm-ostree on node %s", node.GetName())
+		exutil.By("Replace boot manager with fake script that silently succeeds on install/override")
+		o.Expect(BreakInstallsInNode(node)).To(o.Succeed(),
+			"Failed to replace boot manager on node %s", node.GetName())
 		logger.Infof("OK!\n")
 
 		exutil.By("Apply MachineConfig with usbguard extension")
@@ -169,19 +169,19 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 			SetMCOTemplate("change-worker-extension-usbguard.yaml")
 		mc.skipWaitForMcp = true
 		defer func() {
-			exutil.By("Restore rpm-ostree, delete MC, and recover MCP")
-			o.Expect(RestoreRpmOstree(node)).To(o.Succeed(), "Failed to restore rpm-ostree on node %s", node.GetName())
+			exutil.By("Restore boot manager, delete MC, and recover MCP")
+			o.Expect(FixBootManagerInNode(node)).To(o.Succeed(), "Failed to restore boot manager on node %s", node.GetName())
 			o.Eventually(mc.Delete).Should(o.Succeed(), "Could not delete the extension MC")
 			o.Expect(mcp.RecoverFromDegraded()).To(o.Succeed(), "The MCP could not be recovered from Degraded status")
 		}()
 		mc.create()
 		logger.Infof("OK!\n")
 
-		exutil.By("Restart MCD pod on the node to pick up fake rpm-ostree")
+		exutil.By("Restart MCD pod on the node to pick up fake boot manager")
 		mcdPod := node.GetMachineConfigDaemon()
 		err = NewNamespacedResource(oc.AsAdmin(), "pod", MachineConfigNamespace, mcdPod).Delete()
 		o.Expect(err).NotTo(o.HaveOccurred(), "Failed to delete MCD pod %s", mcdPod)
-		logger.Infof("Deleted MCD pod %s to trigger re-sync with fake rpm-ostree", mcdPod)
+		logger.Infof("Deleted MCD pod %s to trigger re-sync with fake boot manager", mcdPod)
 		logger.Infof("OK!\n")
 
 		exutil.By("Wait for MCP to degrade with missing staged deployment error")

@@ -139,11 +139,11 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		defer func() {
 			defer coMcp.WaitForUpdatedStatus()
 			if OrFail(coMcp.GetDegradedStatus()) == TrueString {
-				o.Expect(FixRebaseInNode(node)).To(o.Succeed())
+				o.Expect(FixBootManagerInNode(node)).To(o.Succeed())
 			}
 		}()
 		o.Expect(BreakRebaseInNode(node)).To(o.Succeed(),
-			"Error breaking the rpm-ostree rebase process in node %s", node.GetName())
+			"Error breaking the boot manager rebase process in node %s", node.GetName())
 		logger.Infof("OK!\n")
 
 		// Build a new osImage that we will use to force a rebase in the broken node
@@ -188,9 +188,9 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		}
 		checkFiredAlert(oc, coMcp, params)
 
-		exutil.By("Fix the rpm-ostree rebase process in the node")
-		o.Expect(FixRebaseInNode(node)).To(o.Succeed(),
-			"Error fixing the rpm-ostree rebase process in node %s", node.GetName())
+		exutil.By("Fix the boot manager rebase process in the node")
+		o.Expect(FixBootManagerInNode(node)).To(o.Succeed(),
+			"Error fixing the boot manager rebase process in node %s", node.GetName())
 		logger.Infof("OK!\n")
 
 		checkFixedAlert(oc, coMcp, expectedAlertName)
@@ -378,9 +378,14 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 
 		exutil.By("Get the RHCOS version from a worker node for later use")
 		node := mcp.GetSortedNodesOrFail()[0]
-		rhcosVersion, err := node.GetRHCOSVersion()
+		mgr, err := node.BootManager()
+		o.Expect(err).NotTo(o.HaveOccurred(),
+			"Error detecting boot manager on node %s", node.GetName())
+		rhcosVersion, err := mgr.GetRHCOSVersion()
 		o.Expect(err).NotTo(o.HaveOccurred(),
 			"Error getting the RHCOS version from node %s", node.GetName())
+		o.Expect(rhcosVersion).NotTo(o.BeEmpty(),
+			"RHCOS version is empty for node %s", node.GetName())
 		logger.Infof("RHCOS version from node %s: %s\n", node.GetName(), rhcosVersion)
 
 		exutil.By("Set the bootImageSkewEnforcement to None")
