@@ -533,6 +533,23 @@ func IsCompactOrSNOCluster(oc *exutil.CLI) bool {
 	return wMcp.IsEmpty() && len(mcpList.GetAllOrFail()) == 2
 }
 
+// IsAROCluster returns whether the current cluster is ARO.
+// Returns (false, nil) only when the ARO resource is genuinely absent.
+func IsAROCluster(oc *exutil.CLI) (bool, error) {
+	r := NewResource(oc.AsAdmin(), "clusters.aro.openshift.io", "cluster")
+	output, err := r.Get("{.}")
+	if err != nil {
+		// The CLI error only exposes the exit status; its diagnostic is in output.
+		// Treat a missing object or resource type as non-ARO, but propagate other errors.
+		if strings.Contains(output, "not found") ||
+			strings.Contains(output, "the server doesn't have a resource type") {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
 // SkipIfCompactOrSNO skips the test if the cluster is SNO/Compact
 func SkipIfCompactOrSNO(oc *exutil.CLI) {
 	if IsCompactOrSNOCluster(oc) {
