@@ -1556,6 +1556,27 @@ func TestSortNodeList(t *testing.T) {
 	}
 }
 
+func TestSortNodeListNameTieBreaker(t *testing.T) {
+	t.Parallel()
+	ts := metav1.NewTime(time.Unix(100, 0))
+
+	nodeB := newNode("node-b", machineConfigV1, machineConfigV1)
+	nodeB.CreationTimestamp = ts
+	nodeA := newNode("node-a", machineConfigV1, machineConfigV1)
+	nodeA.CreationTimestamp = ts
+
+	zoneNodeB := newNodeWithLabel("zone-b", machineConfigV1, machineConfigV1, map[string]string{"topology.kubernetes.io/zone": "AAA"})
+	zoneNodeB.CreationTimestamp = ts
+	zoneNodeA := newNodeWithLabel("zone-a", machineConfigV1, machineConfigV1, map[string]string{"topology.kubernetes.io/zone": "AAA"})
+	zoneNodeA.CreationTimestamp = ts
+
+	output := sortNodeList([]*corev1.Node{nodeB, nodeA, zoneNodeB, zoneNodeA})
+	expected := []*corev1.Node{zoneNodeA, zoneNodeB, nodeA, nodeB}
+	if !reflect.DeepEqual(expected, output) {
+		t.Fatalf("name tie-breaker sorting failed. expected: %v got: %v", expected, output)
+	}
+}
+
 func TestControlPlaneTopology(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)

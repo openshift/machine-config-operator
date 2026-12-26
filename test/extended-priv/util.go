@@ -247,7 +247,11 @@ func sortNodeList(nodes []*Node) []*Node {
 		if err != nil {
 			e2e.Failf("Cannot parse creationTimestamp %s in node %s", rMetadata.Get("creationTimestamp").ToString(), nodes[r].GetName())
 		}
-		return lDate.Before(rDate)
+		if !lDate.Equal(rDate) {
+			return lDate.Before(rDate)
+		}
+		// Stable tie-breaker when zone and creationTimestamp match (sort.Slice is unstable).
+		return nodes[l].GetName() < nodes[r].GetName()
 	})
 	return nodes
 }
