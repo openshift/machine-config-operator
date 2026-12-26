@@ -554,12 +554,21 @@ func (l ResourceList) GetAll() ([]*Resource, error) {
 	l.oc.NotShowInfo()
 	defer l.oc.SetShowInfo()
 
-	allItemsNames, err := l.Get("{.items["+l.itemsFilter+"].metadata.name}", l.extraParams...)
+	// Parse stdout only. Output()/CombinedOutput can merge klog stderr lines
+	// (e.g. "E1202 ...") into the name list and invent fake resource names.
+	params := l.getCommonParams()
+	params = append(params, l.extraParams...)
+	params = append(params, []string{"-o", fmt.Sprintf("jsonpath={.items[%s].metadata.name}", l.itemsFilter)}...)
+
+	stdout, stderr, err := l.oc.WithoutNamespace().Run("get").Args(params...).Outputs()
 	if err != nil {
 		return nil, err
 	}
+	if stderr != "" {
+		logger.Infof("Ignoring stderr while listing %s: %s", l.kind, stderr)
+	}
 
-	allNames := strings.Split(strings.Trim(allItemsNames, " "), " ")
+	allNames := strings.Split(strings.Trim(stdout, " "), " ")
 
 	allResources := []*Resource{}
 	for _, name := range allNames {
