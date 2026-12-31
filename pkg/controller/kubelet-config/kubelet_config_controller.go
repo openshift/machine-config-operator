@@ -501,7 +501,9 @@ func (ctrl *Controller) syncStatusOnly(cfg *mcfgv1.KubeletConfig, err error, arg
 		return lerr
 	})
 	if statusUpdateError != nil {
-		klog.Warningf("error updating kubeletconfig status: %v", statusUpdateError)
+		klog.Warningf("error updating status for kubeletconfig %q: %v", cfg.Name, statusUpdateError)
+		// Requeue even if applying the kubeletconfig succeeded.
+		return errors.Join(err, statusUpdateError)
 	}
 	return err
 }
