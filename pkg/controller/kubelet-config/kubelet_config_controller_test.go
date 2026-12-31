@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -24,6 +25,7 @@ import (
 	core "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/record"
+	"k8s.io/client-go/util/workqueue"
 	"k8s.io/klog/v2"
 	kubeletconfigv1beta1 "k8s.io/kubelet/config/v1beta1"
 	"k8s.io/utils/pointer"
@@ -1415,6 +1417,57 @@ func getKeyFromConfigNode(node *osev1.Node, t *testing.T) string {
 		return ""
 	}
 	return key
+}
+
+func TestSyncStatusOnlyRetriesFailedStatusUpdate(t *testing.T) {
+	cfg := &mcfgv1.KubeletConfig{
+		ObjectMeta: metav1.ObjectMeta{Name: "test", Generation: 1},
+		Status: mcfgv1.KubeletConfigStatus{
+			Conditions: []mcfgv1.KubeletConfigCondition{{
+				Type:    mcfgv1.KubeletConfigAccepted,
+				Status:  corev1.ConditionFalse,
+				Message: "error listing kubelet configs",
+			}},
+		},
+	}
+	indexer := cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{})
+	require.NoError(t, indexer.Add(cfg.DeepCopy()))
+	client := fake.NewSimpleClientset(cfg.DeepCopy())
+	ctrl := &Controller{
+		client:    client,
+		mckLister: mcfglistersv1.NewKubeletConfigLister(indexer),
+		queue:     workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]()),
+	}
+	defer ctrl.queue.ShutDown()
+
+	// The config applied, but the first attempt to record success failed.
+	outage := apierrors.NewServiceUnavailable("temporary API outage")
+	writes := 0
+	client.PrependReactor("update", "kubeletconfigs", func(action core.Action) (bool, runtime.Object, error) {
+		require.Equal(t, "status", action.GetSubresource())
+		writes++
+		if writes == 1 {
+			return true, nil, outage
+		}
+		return false, nil, nil
+	})
+
+	err := ctrl.syncStatusOnly(cfg, nil)
+	assert.ErrorIs(t, err, outage)
+	ctrl.handleErr(err, cfg.Name)
+	assert.Equal(t, 1, ctrl.queue.NumRequeues(cfg.Name))
+
+	// Drive the retry without waiting for the queue's rate limiter.
+	require.NoError(t, ctrl.syncStatusOnly(cfg, nil))
+	require.Equal(t, 2, writes)
+	saved, err := client.MachineconfigurationV1().KubeletConfigs().Get(t.Context(), cfg.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, cfg.Generation, saved.Status.ObservedGeneration)
+	removeLegacyConditions(&saved.Status.Conditions)
+	require.NotEmpty(t, saved.Status.Conditions)
+	latest := saved.Status.Conditions[len(saved.Status.Conditions)-1]
+	assert.Equal(t, mcfgv1.KubeletConfigAccepted, latest.Type)
+	assert.Equal(t, corev1.ConditionTrue, latest.Status)
 }
 
 func TestCleanUpStatusConditions(t *testing.T) {
