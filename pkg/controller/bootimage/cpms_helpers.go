@@ -10,7 +10,6 @@ import (
 	archtranslater "github.com/coreos/stream-metadata-go/arch"
 	"github.com/coreos/stream-metadata-go/stream"
 	osconfigv1 "github.com/openshift/api/config/v1"
-	features "github.com/openshift/api/features"
 	machinev1 "github.com/openshift/api/machine/v1"
 	opv1 "github.com/openshift/api/operator/v1"
 	ctrlcommon "github.com/openshift/machine-config-operator/pkg/controller/common"
@@ -32,12 +31,6 @@ import (
 // nolint:dupl // I separated these from syncMAPIMachineSets for readability
 func (ctrl *Controller) syncControlPlaneMachineSets(reason string) {
 	ctrl.cpmsStats = MachineResourceStats{}
-
-	// Check if CPMS feature gate is enabled
-	if !ctrl.fgHandler.Enabled(features.FeatureGateManagedBootImagesCPMS) {
-		klog.V(4).Infof("ManagedBootImagesCPMS feature gate is not enabled, skipping CPMS sync")
-		return
-	}
 
 	// Get MachineConfiguration to determine which resources are enrolled
 	mcop, err := ctrl.mcopLister.Get(ctrlcommon.MCOOperatorKnobsObjectName)

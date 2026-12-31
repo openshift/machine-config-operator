@@ -240,14 +240,11 @@ func New(
 		DeleteFunc: ctrl.deleteMAPIMachineSet,
 	})
 
-	if fgHandler.Enabled(features.FeatureGateManagedBootImagesCPMS) {
-		klog.V(4).Infof("ManagedBootImagesCPMS feature gate is enabled, adding CPMS event handlers")
-		cpmsInformer.Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
-			AddFunc:    ctrl.addControlPlaneMachineSet,
-			UpdateFunc: ctrl.updateControlPlaneMachineSet,
-			DeleteFunc: ctrl.deleteControlPlaneMachineSet,
-		})
-	}
+	cpmsInformer.Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
+		AddFunc:    ctrl.addControlPlaneMachineSet,
+		UpdateFunc: ctrl.updateControlPlaneMachineSet,
+		DeleteFunc: ctrl.deleteControlPlaneMachineSet,
+	})
 
 	mcoCmInfomer.Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
 		AddFunc:    ctrl.addConfigMap,

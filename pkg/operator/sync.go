@@ -1530,10 +1530,8 @@ func (optr *Operator) syncMachineConfigController(config *renderConfig, _ *confi
 			mccOSImageStreamDowngradeGuardValidatingAdmissionPolicyBindingPath,
 		)
 	}
-	if optr.fgHandler.Enabled(features.FeatureGateManagedBootImagesCPMS) {
-		paths.validatingAdmissionPolicies = append(paths.validatingAdmissionPolicies, mccUpdateBootImagesCPMSValidatingAdmissionPolicyPath)
-		paths.validatingAdmissionPolicyBindings = append(paths.validatingAdmissionPolicyBindings, mccUpdateBootImagesCPMSValidatingAdmissionPolicyBindingPath)
-	}
+	paths.validatingAdmissionPolicies = append(paths.validatingAdmissionPolicies, mccUpdateBootImagesCPMSValidatingAdmissionPolicyPath)
+	paths.validatingAdmissionPolicyBindings = append(paths.validatingAdmissionPolicyBindings, mccUpdateBootImagesCPMSValidatingAdmissionPolicyBindingPath)
 
 	// Only deploy the IRI deletion guard policy if the IRI resource actually exists
 	if _, err := optr.iriLister.Get(ctrlcommon.InternalReleaseImageInstanceName); err == nil {
@@ -2766,8 +2764,8 @@ func (optr *Operator) syncManagedBootImagesStatus(mcop *opv1.MachineConfiguratio
 	// Merge the determined MAPI MachineSet Manager mode to status
 	apihelpers.MergeMachineManager(status, mapiMachineSetManager)
 
-	// Populate/Reflect opinion for ControlPlaneMachineSets, if CPMS feature gate is enabled
-	if optr.fgHandler.Enabled(features.FeatureGateManagedBootImagesCPMS) && supportCPMSBootImageUpdates {
+	// Populate/Reflect opinion for ControlPlaneMachineSets on platforms that support CPMS boot image updates
+	if supportCPMSBootImageUpdates {
 		// Default to None unless overridden via admin opinion.
 		cpmsManager := opv1.MachineManager{Resource: opv1.ControlPlaneMachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.None}}
 		if mcop.Spec.ManagedBootImages.MachineManagers != nil && apihelpers.HasMAPIMachineSetManager(mcop.Spec.ManagedBootImages.MachineManagers, opv1.ControlPlaneMachineSets) {
