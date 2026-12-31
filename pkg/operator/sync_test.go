@@ -794,7 +794,6 @@ func TestSyncMachineConfiguration(t *testing.T) {
 		expectedManagedBootImagesStatus opv1.ManagedBootImages
 		expectedSkewEnforcementStatus   opv1.BootImageSkewEnforcementStatus
 		annotationExpected              bool
-		enableCPMSFeatureGate           bool
 		enableCAPIFeatureGate           bool
 		provisioningCRPresent           bool
 		provisioningOSDownloadURL       string
@@ -808,6 +807,7 @@ func TestSyncMachineConfiguration(t *testing.T) {
 			expectedManagedBootImagesStatus: opv1.ManagedBootImages{
 				MachineManagers: []opv1.MachineManager{
 					{Resource: opv1.MachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
+					{Resource: opv1.ControlPlaneMachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.None}},
 				},
 			},
 			expectedSkewEnforcementStatus: apihelpers.GetSkewEnforcementStatusAutomaticWithOCPVersion("4.18.0"),
@@ -821,6 +821,7 @@ func TestSyncMachineConfiguration(t *testing.T) {
 			expectedManagedBootImagesStatus: opv1.ManagedBootImages{
 				MachineManagers: []opv1.MachineManager{
 					{Resource: opv1.MachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
+					{Resource: opv1.ControlPlaneMachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.None}},
 				},
 			},
 			expectedSkewEnforcementStatus: apihelpers.GetSkewEnforcementStatusAutomaticWithOCPVersion("4.18.0"),
@@ -834,6 +835,7 @@ func TestSyncMachineConfiguration(t *testing.T) {
 			expectedManagedBootImagesStatus: opv1.ManagedBootImages{
 				MachineManagers: []opv1.MachineManager{
 					{Resource: opv1.MachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.None}},
+					{Resource: opv1.ControlPlaneMachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.None}},
 				},
 			},
 			expectedSkewEnforcementStatus: apihelpers.GetSkewEnforcementStatusManualWithOCPVersion("4.18.0"),
@@ -847,6 +849,7 @@ func TestSyncMachineConfiguration(t *testing.T) {
 			expectedManagedBootImagesStatus: opv1.ManagedBootImages{
 				MachineManagers: []opv1.MachineManager{
 					{Resource: opv1.MachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
+					{Resource: opv1.ControlPlaneMachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.None}},
 				},
 			},
 			expectedSkewEnforcementStatus: apihelpers.GetSkewEnforcementStatusAutomaticWithOCPVersion("4.18.0"),
@@ -860,6 +863,7 @@ func TestSyncMachineConfiguration(t *testing.T) {
 			expectedManagedBootImagesStatus: opv1.ManagedBootImages{
 				MachineManagers: []opv1.MachineManager{
 					{Resource: opv1.MachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
+					{Resource: opv1.ControlPlaneMachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.None}},
 				},
 			},
 			expectedSkewEnforcementStatus: apihelpers.GetSkewEnforcementStatusAutomaticWithOCPVersion("4.18.0"),
@@ -878,6 +882,7 @@ func TestSyncMachineConfiguration(t *testing.T) {
 							MatchLabels: map[string]string{"test": "boot"},
 						},
 					}}},
+					{Resource: opv1.ControlPlaneMachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.None}},
 				},
 			},
 			expectedSkewEnforcementStatus: apihelpers.GetSkewEnforcementStatusManualWithOCPVersion("4.18.0"),
@@ -891,6 +896,7 @@ func TestSyncMachineConfiguration(t *testing.T) {
 			expectedManagedBootImagesStatus: opv1.ManagedBootImages{
 				MachineManagers: []opv1.MachineManager{
 					{Resource: opv1.MachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.None}},
+					{Resource: opv1.ControlPlaneMachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.None}},
 				},
 			},
 			expectedSkewEnforcementStatus: apihelpers.GetSkewEnforcementStatusManualWithOCPVersion("4.18.0"),
@@ -904,6 +910,7 @@ func TestSyncMachineConfiguration(t *testing.T) {
 			expectedManagedBootImagesStatus: opv1.ManagedBootImages{
 				MachineManagers: []opv1.MachineManager{
 					{Resource: opv1.MachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
+					{Resource: opv1.ControlPlaneMachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.None}},
 				},
 			},
 			expectedSkewEnforcementStatus: apihelpers.GetSkewEnforcementStatusAutomaticWithOCPVersion("4.18.0"),
@@ -941,59 +948,13 @@ func TestSyncMachineConfiguration(t *testing.T) {
 			},
 			expectedSkewEnforcementStatus: apihelpers.GetSkewEnforcementStatusManualWithOCPVersion("4.18.0"),
 		},
-		// CPMS test cases - feature gate enabled
+		// CPMS test cases
 		{
-			name:                  "AWS platform, no existing config, default CPMS disabled",
-			infra:                 buildInfra(withPlatformType(configv1.AWSPlatformType)),
-			mcop:                  buildMachineConfigurationWithNoBootImageConfiguration(),
-			clusterVersion:        buildClusterVersion("4.18.0"),
-			annotationExpected:    true,
-			enableCPMSFeatureGate: true,
-			expectedManagedBootImagesStatus: opv1.ManagedBootImages{
-				MachineManagers: []opv1.MachineManager{
-					{Resource: opv1.MachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
-					{Resource: opv1.ControlPlaneMachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.None}},
-				},
-			},
-			expectedSkewEnforcementStatus: apihelpers.GetSkewEnforcementStatusAutomaticWithOCPVersion("4.18.0"),
-		},
-		{
-			name:                  "GCP platform, no existing config, default CPMS disabled",
-			infra:                 buildInfra(withPlatformType(configv1.GCPPlatformType)),
-			mcop:                  buildMachineConfigurationWithNoBootImageConfiguration(),
-			clusterVersion:        buildClusterVersion("4.18.0"),
-			annotationExpected:    true,
-			enableCPMSFeatureGate: true,
-			expectedManagedBootImagesStatus: opv1.ManagedBootImages{
-				MachineManagers: []opv1.MachineManager{
-					{Resource: opv1.MachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
-					{Resource: opv1.ControlPlaneMachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.None}},
-				},
-			},
-			expectedSkewEnforcementStatus: apihelpers.GetSkewEnforcementStatusAutomaticWithOCPVersion("4.18.0"),
-		},
-		{
-			name:                  "Azure platform, no existing config, default CPMS disabled",
-			infra:                 buildInfra(withPlatformType(configv1.AzurePlatformType)),
-			mcop:                  buildMachineConfigurationWithNoBootImageConfiguration(),
-			clusterVersion:        buildClusterVersion("4.18.0"),
-			annotationExpected:    true,
-			enableCPMSFeatureGate: true,
-			expectedManagedBootImagesStatus: opv1.ManagedBootImages{
-				MachineManagers: []opv1.MachineManager{
-					{Resource: opv1.MachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
-					{Resource: opv1.ControlPlaneMachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.None}},
-				},
-			},
-			expectedSkewEnforcementStatus: apihelpers.GetSkewEnforcementStatusAutomaticWithOCPVersion("4.18.0"),
-		},
-		{
-			name:                  "AWS platform, CPMS enabled in spec, MachineSets should still follow platform default (All)",
-			infra:                 buildInfra(withPlatformType(configv1.AWSPlatformType)),
-			mcop:                  buildMachineConfigurationWithCPMSEnabled(),
-			clusterVersion:        buildClusterVersion("4.18.0"),
-			annotationExpected:    true, // MachineSets get auto opted-in since no opinion exists
-			enableCPMSFeatureGate: true,
+			name:               "AWS platform, CPMS enabled in spec, MachineSets should still follow platform default (All)",
+			infra:              buildInfra(withPlatformType(configv1.AWSPlatformType)),
+			mcop:               buildMachineConfigurationWithCPMSEnabled(),
+			clusterVersion:     buildClusterVersion("4.18.0"),
+			annotationExpected: true, // MachineSets get auto opted-in since no opinion exists
 			expectedManagedBootImagesStatus: opv1.ManagedBootImages{
 				MachineManagers: []opv1.MachineManager{
 					{Resource: opv1.MachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
@@ -1003,12 +964,11 @@ func TestSyncMachineConfiguration(t *testing.T) {
 			expectedSkewEnforcementStatus: apihelpers.GetSkewEnforcementStatusAutomaticWithOCPVersion("4.18.0"),
 		},
 		{
-			name:                  "Azure platform, CPMS enabled in spec, MachineSets should still follow platform default (All)",
-			infra:                 buildInfra(withPlatformType(configv1.AzurePlatformType)),
-			mcop:                  buildMachineConfigurationWithCPMSEnabled(),
-			clusterVersion:        buildClusterVersion("4.18.0"),
-			annotationExpected:    true,
-			enableCPMSFeatureGate: true,
+			name:               "Azure platform, CPMS enabled in spec, MachineSets should still follow platform default (All)",
+			infra:              buildInfra(withPlatformType(configv1.AzurePlatformType)),
+			mcop:               buildMachineConfigurationWithCPMSEnabled(),
+			clusterVersion:     buildClusterVersion("4.18.0"),
+			annotationExpected: true,
 			expectedManagedBootImagesStatus: opv1.ManagedBootImages{
 				MachineManagers: []opv1.MachineManager{
 					{Resource: opv1.MachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
@@ -1018,27 +978,11 @@ func TestSyncMachineConfiguration(t *testing.T) {
 			expectedSkewEnforcementStatus: apihelpers.GetSkewEnforcementStatusAutomaticWithOCPVersion("4.18.0"),
 		},
 		{
-			name:                  "AWS platform, MachineSets enabled in spec, CPMS should remain disabled (no opinion)",
-			infra:                 buildInfra(withPlatformType(configv1.AWSPlatformType)),
-			mcop:                  buildMachineConfigurationWithMachineSetsEnabled(),
-			clusterVersion:        buildClusterVersion("4.18.0"),
-			annotationExpected:    false,
-			enableCPMSFeatureGate: true,
-			expectedManagedBootImagesStatus: opv1.ManagedBootImages{
-				MachineManagers: []opv1.MachineManager{
-					{Resource: opv1.MachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
-					{Resource: opv1.ControlPlaneMachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.None}},
-				},
-			},
-			expectedSkewEnforcementStatus: apihelpers.GetSkewEnforcementStatusAutomaticWithOCPVersion("4.18.0"),
-		},
-		{
-			name:                  "AWS platform, both MachineSets and CPMS enabled in spec",
-			infra:                 buildInfra(withPlatformType(configv1.AWSPlatformType)),
-			mcop:                  buildMachineConfigurationWithMachineSetsEnabledCPMSEnabled(),
-			clusterVersion:        buildClusterVersion("4.18.0"),
-			annotationExpected:    false,
-			enableCPMSFeatureGate: true,
+			name:               "AWS platform, both MachineSets and CPMS enabled in spec",
+			infra:              buildInfra(withPlatformType(configv1.AWSPlatformType)),
+			mcop:               buildMachineConfigurationWithMachineSetsEnabledCPMSEnabled(),
+			clusterVersion:     buildClusterVersion("4.18.0"),
+			annotationExpected: false,
 			expectedManagedBootImagesStatus: opv1.ManagedBootImages{
 				MachineManagers: []opv1.MachineManager{
 					{Resource: opv1.MachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
@@ -1048,12 +992,11 @@ func TestSyncMachineConfiguration(t *testing.T) {
 			expectedSkewEnforcementStatus: apihelpers.GetSkewEnforcementStatusAutomaticWithOCPVersion("4.18.0"),
 		},
 		{
-			name:                  "AWS platform, MachineSets disabled but CPMS enabled in spec, CPMS opinion reflected",
-			infra:                 buildInfra(withPlatformType(configv1.AWSPlatformType)),
-			mcop:                  buildMachineConfigurationWithMachineSetsDisabledCPMSEnabled(),
-			clusterVersion:        buildClusterVersion("4.18.0"),
-			annotationExpected:    false,
-			enableCPMSFeatureGate: true,
+			name:               "AWS platform, MachineSets disabled but CPMS enabled in spec, CPMS opinion reflected",
+			infra:              buildInfra(withPlatformType(configv1.AWSPlatformType)),
+			mcop:               buildMachineConfigurationWithMachineSetsDisabledCPMSEnabled(),
+			clusterVersion:     buildClusterVersion("4.18.0"),
+			annotationExpected: false,
 			expectedManagedBootImagesStatus: opv1.ManagedBootImages{
 				MachineManagers: []opv1.MachineManager{
 					{Resource: opv1.MachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.None}},
@@ -1063,12 +1006,11 @@ func TestSyncMachineConfiguration(t *testing.T) {
 			expectedSkewEnforcementStatus: apihelpers.GetSkewEnforcementStatusManualWithOCPVersion("4.18.0"),
 		},
 		{
-			name:                  "AWS platform, MachineSets partially enabled and CPMS enabled in spec, both opinions reflected",
-			infra:                 buildInfra(withPlatformType(configv1.AWSPlatformType)),
-			mcop:                  buildMachineConfigurationWithMachineSetsPartiallyEnabledCPMSEnabled(map[string]string{"test": "boot"}),
-			clusterVersion:        buildClusterVersion("4.18.0"),
-			annotationExpected:    false,
-			enableCPMSFeatureGate: true,
+			name:               "AWS platform, MachineSets partially enabled and CPMS enabled in spec, both opinions reflected",
+			infra:              buildInfra(withPlatformType(configv1.AWSPlatformType)),
+			mcop:               buildMachineConfigurationWithMachineSetsPartiallyEnabledCPMSEnabled(map[string]string{"test": "boot"}),
+			clusterVersion:     buildClusterVersion("4.18.0"),
+			annotationExpected: false,
 			expectedManagedBootImagesStatus: opv1.ManagedBootImages{
 				MachineManagers: []opv1.MachineManager{
 					{Resource: opv1.MachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.Partial, Partial: &opv1.PartialSelector{
@@ -1082,12 +1024,11 @@ func TestSyncMachineConfiguration(t *testing.T) {
 			expectedSkewEnforcementStatus: apihelpers.GetSkewEnforcementStatusManualWithOCPVersion("4.18.0"),
 		},
 		{
-			name:                  "AWS platform, empty list config, no opt-in expected",
-			infra:                 buildInfra(withPlatformType(configv1.AWSPlatformType)),
-			mcop:                  buildMachineConfigurationWithEmptyListBootImageConfiguration(),
-			clusterVersion:        buildClusterVersion("4.18.0"),
-			annotationExpected:    false,
-			enableCPMSFeatureGate: true,
+			name:               "AWS platform, empty list config, no opt-in expected",
+			infra:              buildInfra(withPlatformType(configv1.AWSPlatformType)),
+			mcop:               buildMachineConfigurationWithEmptyListBootImageConfiguration(),
+			clusterVersion:     buildClusterVersion("4.18.0"),
+			annotationExpected: false,
 			expectedManagedBootImagesStatus: opv1.ManagedBootImages{
 				MachineManagers: []opv1.MachineManager{},
 			},
@@ -1103,12 +1044,11 @@ func TestSyncMachineConfiguration(t *testing.T) {
 			expectedSkewEnforcementStatus:   apihelpers.GetSkewEnforcementStatusNone(),
 		},
 		{
-			name:                  "vsphere platform, CPMS updates unsupported, MachineSet configuration expected, no CPMS configuration expected",
-			infra:                 buildInfra(withPlatformType(configv1.VSpherePlatformType)),
-			mcop:                  buildMachineConfigurationWithNoBootImageConfiguration(),
-			clusterVersion:        buildClusterVersion("4.19.0"),
-			annotationExpected:    true,
-			enableCPMSFeatureGate: true,
+			name:               "vsphere platform, CPMS updates unsupported, MachineSet configuration expected, no CPMS configuration expected",
+			infra:              buildInfra(withPlatformType(configv1.VSpherePlatformType)),
+			mcop:               buildMachineConfigurationWithNoBootImageConfiguration(),
+			clusterVersion:     buildClusterVersion("4.19.0"),
+			annotationExpected: true,
 			expectedManagedBootImagesStatus: opv1.ManagedBootImages{
 				MachineManagers: []opv1.MachineManager{
 					{Resource: opv1.MachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
@@ -1126,6 +1066,7 @@ func TestSyncMachineConfiguration(t *testing.T) {
 			expectedManagedBootImagesStatus: opv1.ManagedBootImages{
 				MachineManagers: []opv1.MachineManager{
 					{Resource: opv1.MachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
+					{Resource: opv1.ControlPlaneMachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.None}},
 				},
 			},
 			expectedSkewEnforcementStatus: apihelpers.GetSkewEnforcementStatusAutomaticWithOCPVersion("4.18.0"),
@@ -1139,6 +1080,7 @@ func TestSyncMachineConfiguration(t *testing.T) {
 			expectedManagedBootImagesStatus: opv1.ManagedBootImages{
 				MachineManagers: []opv1.MachineManager{
 					{Resource: opv1.MachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.None}},
+					{Resource: opv1.ControlPlaneMachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.None}},
 				},
 			},
 			expectedSkewEnforcementStatus: apihelpers.GetSkewEnforcementStatusManualWithOCPVersion("4.17.0"),
@@ -1152,6 +1094,7 @@ func TestSyncMachineConfiguration(t *testing.T) {
 			expectedManagedBootImagesStatus: opv1.ManagedBootImages{
 				MachineManagers: []opv1.MachineManager{
 					{Resource: opv1.MachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
+					{Resource: opv1.ControlPlaneMachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.None}},
 				},
 			},
 			expectedSkewEnforcementStatus: apihelpers.GetSkewEnforcementStatusManualWithOCPVersion("4.16.0"),
@@ -1165,6 +1108,7 @@ func TestSyncMachineConfiguration(t *testing.T) {
 			expectedManagedBootImagesStatus: opv1.ManagedBootImages{
 				MachineManagers: []opv1.MachineManager{
 					{Resource: opv1.MachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
+					{Resource: opv1.ControlPlaneMachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.None}},
 				},
 			},
 			expectedSkewEnforcementStatus: apihelpers.GetSkewEnforcementStatusNone(),
@@ -1178,6 +1122,7 @@ func TestSyncMachineConfiguration(t *testing.T) {
 			expectedManagedBootImagesStatus: opv1.ManagedBootImages{
 				MachineManagers: []opv1.MachineManager{
 					{Resource: opv1.MachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
+					{Resource: opv1.ControlPlaneMachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.None}},
 				},
 			},
 			expectedSkewEnforcementStatus: apihelpers.GetSkewEnforcementStatusAutomaticWithOCPVersion("4.19.1"),
@@ -1222,6 +1167,7 @@ func TestSyncMachineConfiguration(t *testing.T) {
 			expectedManagedBootImagesStatus: opv1.ManagedBootImages{
 				MachineManagers: []opv1.MachineManager{
 					{Resource: opv1.MachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
+					{Resource: opv1.ControlPlaneMachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.None}},
 				},
 			},
 			expectedSkewEnforcementStatus: apihelpers.GetSkewEnforcementStatusAutomaticWithOCPVersion("4.17.0"),
@@ -1235,6 +1181,7 @@ func TestSyncMachineConfiguration(t *testing.T) {
 			expectedManagedBootImagesStatus: opv1.ManagedBootImages{
 				MachineManagers: []opv1.MachineManager{
 					{Resource: opv1.MachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
+					{Resource: opv1.ControlPlaneMachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.None}},
 				},
 			},
 			expectedSkewEnforcementStatus: apihelpers.GetSkewEnforcementStatusAutomaticWithOCPVersion("4.18.0"),
@@ -1250,6 +1197,7 @@ func TestSyncMachineConfiguration(t *testing.T) {
 			expectedManagedBootImagesStatus: opv1.ManagedBootImages{
 				MachineManagers: []opv1.MachineManager{
 					{Resource: opv1.MachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
+					{Resource: opv1.ControlPlaneMachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.None}},
 					{Resource: opv1.MachineSets, APIGroup: opv1.ClusterAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
 					{Resource: opv1.MachineDeployments, APIGroup: opv1.ClusterAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
 				},
@@ -1266,6 +1214,7 @@ func TestSyncMachineConfiguration(t *testing.T) {
 			expectedManagedBootImagesStatus: opv1.ManagedBootImages{
 				MachineManagers: []opv1.MachineManager{
 					{Resource: opv1.MachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
+					{Resource: opv1.ControlPlaneMachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.None}},
 					{Resource: opv1.MachineSets, APIGroup: opv1.ClusterAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
 					{Resource: opv1.MachineDeployments, APIGroup: opv1.ClusterAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
 				},
@@ -1282,6 +1231,7 @@ func TestSyncMachineConfiguration(t *testing.T) {
 			expectedManagedBootImagesStatus: opv1.ManagedBootImages{
 				MachineManagers: []opv1.MachineManager{
 					{Resource: opv1.MachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
+					{Resource: opv1.ControlPlaneMachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.None}},
 					{Resource: opv1.MachineSets, APIGroup: opv1.ClusterAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
 					{Resource: opv1.MachineDeployments, APIGroup: opv1.ClusterAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
 				},
@@ -1315,6 +1265,7 @@ func TestSyncMachineConfiguration(t *testing.T) {
 			expectedManagedBootImagesStatus: opv1.ManagedBootImages{
 				MachineManagers: []opv1.MachineManager{
 					{Resource: opv1.MachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
+					{Resource: opv1.ControlPlaneMachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.None}},
 					{Resource: opv1.MachineSets, APIGroup: opv1.ClusterAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
 					{Resource: opv1.MachineDeployments, APIGroup: opv1.ClusterAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
 				},
@@ -1332,6 +1283,7 @@ func TestSyncMachineConfiguration(t *testing.T) {
 			expectedManagedBootImagesStatus: opv1.ManagedBootImages{
 				MachineManagers: []opv1.MachineManager{
 					{Resource: opv1.MachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
+					{Resource: opv1.ControlPlaneMachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.None}},
 					{Resource: opv1.MachineSets, APIGroup: opv1.ClusterAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.None}},
 					{Resource: opv1.MachineDeployments, APIGroup: opv1.ClusterAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
 				},
@@ -1348,6 +1300,7 @@ func TestSyncMachineConfiguration(t *testing.T) {
 			expectedManagedBootImagesStatus: opv1.ManagedBootImages{
 				MachineManagers: []opv1.MachineManager{
 					{Resource: opv1.MachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
+					{Resource: opv1.ControlPlaneMachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.None}},
 					{Resource: opv1.MachineSets, APIGroup: opv1.ClusterAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
 					{Resource: opv1.MachineDeployments, APIGroup: opv1.ClusterAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.None}},
 				},
@@ -1364,6 +1317,7 @@ func TestSyncMachineConfiguration(t *testing.T) {
 			expectedManagedBootImagesStatus: opv1.ManagedBootImages{
 				MachineManagers: []opv1.MachineManager{
 					{Resource: opv1.MachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
+					{Resource: opv1.ControlPlaneMachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.None}},
 				},
 			},
 			expectedSkewEnforcementStatus: apihelpers.GetSkewEnforcementStatusAutomaticWithOCPVersion("4.18.0"),
@@ -1377,6 +1331,7 @@ func TestSyncMachineConfiguration(t *testing.T) {
 			expectedManagedBootImagesStatus: opv1.ManagedBootImages{
 				MachineManagers: []opv1.MachineManager{
 					{Resource: opv1.MachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
+					{Resource: opv1.ControlPlaneMachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.None}},
 				},
 			},
 			expectedSkewEnforcementStatus: apihelpers.GetSkewEnforcementStatusNone(),
@@ -1390,6 +1345,7 @@ func TestSyncMachineConfiguration(t *testing.T) {
 			expectedManagedBootImagesStatus: opv1.ManagedBootImages{
 				MachineManagers: []opv1.MachineManager{
 					{Resource: opv1.MachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.All}},
+					{Resource: opv1.ControlPlaneMachineSets, APIGroup: opv1.MachineAPI, Selection: opv1.MachineManagerSelector{Mode: opv1.None}},
 				},
 			},
 			expectedSkewEnforcementStatus: apihelpers.GetSkewEnforcementStatusManualWithOCPVersion("4.17.0"),
@@ -1409,9 +1365,6 @@ func TestSyncMachineConfiguration(t *testing.T) {
 			}
 
 			enabledFeatureGates := []configv1.FeatureGateName{}
-			if tc.enableCPMSFeatureGate {
-				enabledFeatureGates = append(enabledFeatureGates, features.FeatureGateManagedBootImagesCPMS)
-			}
 			if tc.enableCAPIFeatureGate {
 				enabledFeatureGates = append(enabledFeatureGates, features.FeatureGateManagedBootImagesAWSCAPI)
 			}
