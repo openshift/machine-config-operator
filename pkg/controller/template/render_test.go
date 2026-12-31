@@ -204,6 +204,7 @@ const templateDir = "../../../templates"
 
 var configs = map[string]string{
 	"aws":               "./test_data/controller_config_aws.yaml",
+	"azure":             "./test_data/controller_config_azure.yaml",
 	"baremetal":         "./test_data/controller_config_baremetal.yaml",
 	"baremetal-arbiter": "./test_data/controller_config_baremetal_arbiter.yaml",
 	"gcp":               "./test_data/controller_config_gcp.yaml",
