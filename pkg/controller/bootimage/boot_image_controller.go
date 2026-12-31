@@ -627,9 +627,15 @@ func (ctrl *Controller) updateControlPlaneMachineSet(oldCPMS, newCPMS interface{
 
 // deleteControlPlaneMachineSet handles the deletion of a ControlPlaneMachineSet by triggering
 // a reconciliation of all enrolled ControlPlaneMachineSets.
-func (ctrl *Controller) deleteControlPlaneMachineSet(deletedCPMS interface{}) {
-
-	deletedMachineSet := deletedCPMS.(*machinev1.ControlPlaneMachineSet)
+func (ctrl *Controller) deleteControlPlaneMachineSet(obj interface{}) {
+	if d, ok := obj.(cache.DeletedFinalStateUnknown); ok {
+		obj = d.Obj
+	}
+	deletedMachineSet, ok := obj.(*machinev1.ControlPlaneMachineSet)
+	if !ok {
+		klog.Errorf("deleteControlPlaneMachineSet: unexpected object type %T", obj)
+		return
+	}
 
 	klog.Infof("ControlPlaneMachineSet %s deleted, reconciling enrolled machineset resources", deletedMachineSet.Name)
 
