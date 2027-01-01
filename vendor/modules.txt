@@ -950,12 +950,13 @@ github.com/kisielk/errcheck/errcheck
 # github.com/kkHAIKE/contextcheck v1.1.5
 ## explicit; go 1.20
 github.com/kkHAIKE/contextcheck
-# github.com/klauspost/compress v1.17.11
-## explicit; go 1.21
+# github.com/klauspost/compress v1.17.11 => github.com/openshift-sustaining/compress v1.18.4-sec.1
+## explicit; go 1.23
 github.com/klauspost/compress
 github.com/klauspost/compress/fse
 github.com/klauspost/compress/huff0
 github.com/klauspost/compress/internal/cpuinfo
+github.com/klauspost/compress/internal/le
 github.com/klauspost/compress/internal/snapref
 github.com/klauspost/compress/zstd
 github.com/klauspost/compress/zstd/internal/xxhash
@@ -3814,3 +3815,4 @@ sigs.k8s.io/yaml/goyaml.v3
 # k8s.io/sample-controller => github.com/openshift/kubernetes/staging/src/k8s.io/sample-controller v0.0.0-20250131233843-55625722a4b8
 # github.com/containerd/errdefs => github.com/containerd/errdefs v0.1.0
 # golang.org/x/net => github.com/openshift-sustaining/net v0.43.0-sec.3
+# github.com/klauspost/compress => github.com/openshift-sustaining/compress v1.18.4-sec.1
