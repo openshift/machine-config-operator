@@ -44,7 +44,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		testContainerFile([]ContainerFile{}, tmpNamespaceName, mcp, checkers, false)
 	})
 
-	g.It("[PolarionID:79137][OTP][Skipped:Disconnected] OCB Opting into on-cluster builds must respect maxUnavailable setting. Workers.[Disruptive]", func() {
+	g.It("[PolarionID:79137][OTP][Skipped:Disconnected] OCB Opting into on-cluster builds must respect maxUnavailable setting. Workers.[Disruptive]", g.Label("known-issue-no-skip: OCPBUGS-152355"), func() {
 		SkipIfCompactOrSNO(oc.AsAdmin()) // This test makes no sense in SNO or Compact
 
 		var (
@@ -60,7 +60,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 			wMcp.SetMaxUnavailable(2)
 		}
 
-		maxUnavailable := OrFail[int](wMcp.GetMaxUnavailableInt())
+		maxUnavailable := OrFail(wMcp.GetMaxUnavailableInt())
 		logger.Infof("Current maxUnavailable value %d", maxUnavailable)
 		logger.Infof("OK!\n")
 
@@ -178,7 +178,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		logger.Infof("MOSC is applied!\n")
 
 		exutil.By("Get the image that is currently applied on nodes")
-		initialImage := OrFail[string](node.GetRpmOstreeStatus(false))
+		initialImage := OrFail(node.GetRpmOstreeStatus(false))
 		logger.Infof("Initial image: %s", initialImage)
 		logger.Infof("Got the initial image!\n")
 
@@ -203,12 +203,12 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		logger.Infof("OK!\n")
 
 		exutil.By("Check that the image is not updated")
-		o.Expect(OrFail[string](node.GetRpmOstreeStatus(false))).To(o.Equal(initialImage), "Image was updated")
+		o.Expect(OrFail(node.GetRpmOstreeStatus(false))).To(o.Equal(initialImage), "Image was updated")
 		logger.Infof("Image is not updated!\n")
 
 		exutil.By("Check that all expected keys are present and with the right permissions and owners")
-		currentMc := OrFail[*MachineConfig](mcp.GetConfiguredMachineConfig())
-		initialKeys := OrFail[[]string](currentMc.GetAuthorizedKeysByUserAsList("core"))
+		currentMc := OrFail(mcp.GetConfiguredMachineConfig())
+		initialKeys := OrFail(currentMc.GetAuthorizedKeysByUserAsList("core"))
 		checkAuthorizedKeyInNode(node, append(initialKeys, key))
 		logger.Infof("MC is configured with the expected keys!\n")
 
@@ -400,8 +400,8 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		ValidateSuccessfulMOSC(mosc, nil)
 
 		exutil.By("Set a new rendered image pull spec")
-		initialMOSB := OrFail[*MachineOSBuild](mosc.GetCurrentMachineOSBuild())
-		initialRIPS := OrFail[string](mosc.GetRenderedImagePushspec())
+		initialMOSB := OrFail(mosc.GetCurrentMachineOSBuild())
+		initialRIPS := OrFail(mosc.GetRenderedImagePushspec())
 		o.Expect(
 			mosc.SetRenderedImagePushspec(strings.ReplaceAll(initialRIPS, "ocb-", "ocb77498-")),
 		).NotTo(o.HaveOccurred(), "Error patching %s to set the new renderedImagePullSpec", mosc)
@@ -463,7 +463,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		ValidateSuccessfulMOSC(mosc, nil)
 
 		exutil.By("Add new container file")
-		initialMOSB := OrFail[*MachineOSBuild](mosc.GetCurrentMachineOSBuild())
+		initialMOSB := OrFail(mosc.GetCurrentMachineOSBuild())
 
 		o.Expect(
 			mosc.SetContainerfiles([]ContainerFile{containerFile}),
@@ -475,7 +475,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		logger.Infof("OK!\n")
 
 		exutil.By("Modify the container file")
-		currentMOSB := OrFail[*MachineOSBuild](mosc.GetCurrentMachineOSBuild())
+		currentMOSB := OrFail(mosc.GetCurrentMachineOSBuild())
 
 		o.Expect(
 			mosc.SetContainerfiles([]ContainerFile{containerFileMod}),
@@ -789,7 +789,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		logger.Infof("OK!\n")
 
 		exutil.By("Verify image is applied to node")
-		currentImagePullSpec := OrFail[string](mosc.GetStatusCurrentImagePullSpec())
+		currentImagePullSpec := OrFail(mosc.GetStatusCurrentImagePullSpec())
 		o.Expect(node.GetCurrentBootOSImage()).To(o.Equal(currentImagePullSpec),
 			"Node should be using the correct OCL image after recovery")
 		logger.Infof("Node is using image: %s\n", currentImagePullSpec)
@@ -803,7 +803,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		logger.Infof("OK!\n")
 	})
 
-	g.It("[PolarionID:87176][OTP][Skipped:Disconnected] External Registry In OCB to check when a image is removed the old build is triggered again and the MC should start updating directly. [Disruptive]", func() {
+	g.It("[PolarionID:87176][OTP][Skipped:Disconnected] External Registry In OCB to check when a image is removed the old build is triggered again and the MC should start updating directly. [Disruptive]", g.Label("known-issue: OCPBUGS-147956"), func() {
 		SkipIfCompactOrSNO(oc.AsAdmin())
 
 		var (
@@ -934,14 +934,14 @@ func ValidateNewNodesBootDirectlyWithOCLImage(oc *exutil.CLI, mosc *MachineOSCon
 	ValidateSuccessfulMOSC(mosc, nil)
 
 	exutil.By("Get the OCL image")
-	oclImage := OrFail[string](mosc.GetStatusCurrentImagePullSpec())
+	oclImage := OrFail(mosc.GetStatusCurrentImagePullSpec())
 	logger.Infof("OCL image: %s\n", oclImage)
 
-	isInternalRegistry := OrFail[bool](mosc.IsUsingInternalRegistry())
+	isInternalRegistry := OrFail(mosc.IsUsingInternalRegistry())
 	initialNodeCount := len(mcp.GetNodesOrFail())
 
 	exutil.By("Check able to scale the node from existing ManagedMachineResource")
-	existingMS := OrFail[ManagedMachineResource](GetValidManagedMachineResource(oc.AsAdmin()))
+	existingMS := OrFail(GetValidManagedMachineResource(oc.AsAdmin()))
 
 	o.Expect(existingMS.AddToScale(1)).NotTo(o.HaveOccurred())
 

@@ -396,7 +396,7 @@ func TestFilterSecretBGPVIPPasswordSecret(t *testing.T) {
 		{name: "BGP VIP management not active", transport: fullPeersTransport, bgp: false, event: func(c *Controller) { c.addSecret(referenced) }, expected: 0},
 		{name: "malformed transport", transport: `{"localASN":`, bgp: true, event: func(c *Controller) { c.addSecret(referenced) }, expected: 0},
 		{name: "pull secret change still re-syncs", transport: fullPeersTransport, bgp: true, event: func(c *Controller) {
-			c.addSecret(newPullSecret("coreos-pull-secret", []byte(`{"dummy": "dummy"}`)))
+			c.addSecret(newPullSecret("pull-secret", []byte(`{"dummy": "dummy"}`)))
 		}, expected: 1},
 		// Regression guard only: deleting the pull secret has always just
 		// been logged; this change must not alter that, whatever the merits.

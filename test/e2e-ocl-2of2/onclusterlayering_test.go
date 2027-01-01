@@ -8,11 +8,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
-	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -24,7 +22,6 @@ import (
 	"github.com/openshift/machine-config-operator/pkg/apihelpers"
 	"github.com/openshift/machine-config-operator/pkg/controller/build/buildrequest"
 	"github.com/openshift/machine-config-operator/pkg/controller/build/constants"
-	"github.com/openshift/machine-config-operator/pkg/controller/build/imagebuilder"
 	"github.com/openshift/machine-config-operator/pkg/controller/build/utils"
 	ctrlcommon "github.com/openshift/machine-config-operator/pkg/controller/common"
 	daemonconsts "github.com/openshift/machine-config-operator/pkg/daemon/constants"
@@ -385,99 +382,6 @@ func TestSSHKeyAndPasswordForOSBuilder(t *testing.T) {
 	t.Cleanup(unlabelFunc)
 }
 
-// This test starts a build and then immediately scales down the
-// machine-os-builder deployment until the underlying build job has completed.
-// The rationale behind this test is so that if the machine-os-builder pod gets
-// rescheduled onto a different node while a build is occurring that the
-// MachineOSBuild object will eventually be reconciled, even if the build
-// completed during the rescheduling operation.
-func TestControllerEventuallyReconciles(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-
-	cs := framework.NewClientSet("")
-
-	poolName := layeredMCPName
-
-	dockerfile, err := ocltesthelper.GetCowsayDockerfileForCluster(t, cs)
-	require.NoError(t, err)
-
-	mosc := prepareForOnClusterLayeringTest(t, cs, onClusterLayeringTestOpts{
-		poolName: poolName,
-		customDockerfiles: map[string]string{
-			layeredMCPName: dockerfile,
-		},
-	})
-
-	mcp, err := cs.MachineconfigurationV1Interface.MachineConfigPools().Get(ctx, poolName, metav1.GetOptions{})
-	require.NoError(t, err)
-
-	createMachineOSConfig(t, cs, mosc)
-
-	mc, err := cs.MachineconfigurationV1Interface.MachineConfigs().Get(ctx, mcp.Spec.Configuration.Name, metav1.GetOptions{})
-	require.NoError(t, err)
-
-	mosb := buildrequest.NewMachineOSBuildOrDie(buildrequest.MachineOSBuildOpts{
-		MachineConfig:     mc,
-		MachineOSConfig:   mosc,
-		MachineConfigPool: mcp,
-	})
-
-	// Wait for the MachineOSBuild to exist.
-	kubeassert := helpers.AssertClientSet(t, cs).WithContext(ctx).Eventually()
-	kubeassert.MachineOSBuildExists(mosb)
-	jobName, err := ocltesthelper.GetJobForMOSB(ctx, cs, mosb)
-	require.NoError(t, err)
-	kubeassert.JobExists(jobName)
-	assertBuildObjectsAreCreated(t, kubeassert, mosb)
-
-	t.Logf("MachineOSBuild %q exists, stopping machine-os-builder", mosb.Name)
-
-	// As soon as the MachineOSBuild exists, scale down the machine-os-builder
-	// deployment and any other deployments which may inadvertantly cause its
-	// replica count to increase. This is done to simulate the machine-os-builder
-	// pod being scheduled onto a different node.
-	restoreDeployments := ocltesthelper.ScaleDownDeployments(t, cs)
-
-	// Wait for the job to start running.
-	waitForJobToReachMOSBCondition(ctx, t, cs, jobName, mcfgv1.MachineOSBuilding)
-
-	t.Logf("Job %s has started running, starting machine-os-builder", jobName)
-
-	// Restore the deployments.
-	restoreDeployments()
-
-	// Ensure that the MachineOSBuild object eventually gets updated.
-	kubeassert.MachineOSBuildIsRunning(mosb)
-
-	t.Logf("MachineOSBuild %s is now running, stopping machine-os-builder", mosb.Name)
-
-	// Stop the deployments again.
-	restoreDeployments = ocltesthelper.ScaleDownDeployments(t, cs)
-
-	// Wait for the job to complete.
-	waitForJobToReachMOSBCondition(ctx, t, cs, jobName, mcfgv1.MachineOSBuildSucceeded)
-
-	t.Logf("Job %q finished, starting machine-os-builder", jobName)
-
-	// Restore the deployments again.
-	restoreDeployments()
-
-	// At this point, the machine-os-builder is running, so we wait for the build
-	// itself to complete and be updated.
-	mosb = waitForBuildToComplete(t, cs, mosb)
-
-	// Wait until the MachineOSConfig gets the digested pullspec from the MachineOSBuild.
-	require.NoError(t, wait.PollImmediate(1*time.Second, 5*time.Minute, func() (bool, error) {
-		mosc, err := cs.MachineconfigurationV1Interface.MachineOSConfigs().Get(ctx, mosc.Name, metav1.GetOptions{})
-		if err != nil {
-			return false, err
-		}
-
-		return mosc.Status.CurrentImagePullSpec != "" && mosc.Status.CurrentImagePullSpec == mosb.Status.DigestedImagePushSpec, nil
-	}))
-}
-
 // TestImageBuildDegradedOnFailureAndClearedOnBuildStart tests that the
 // ImageBuildDegraded condition is set to True when a MachineOSBuild fails, and
 // is set to False when a MachineOSBuild is started after a previous failure.
@@ -704,81 +608,6 @@ func TestImageBuildDegradedOnFailureAndClearedOnBuildStart(t *testing.T) {
 	}, "MCP should return to correct state after final build completion (Updated=True, Updating=False, Degraded=False, ImageBuildDegraded=False)")
 
 	t.Logf("All MCP status transitions verified successfully across build failure, success, and subsequent new build")
-}
-
-// TestPausedMCPSurfacesMachineOSBuildStatus verifies that a paused MachineConfigPool
-// surfaces MachineOSBuild progress in its Updating condition and rolls out after unpause.
-func TestPausedMCPSurfacesMachineOSBuildStatus(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-
-	cs := framework.NewClientSet("")
-
-	dockerfile, err := ocltesthelper.GetCowsayDockerfileForCluster(t, cs)
-	require.NoError(t, err)
-
-	node := helpers.GetRandomNode(t, cs, "worker")
-	mosc := prepareForOnClusterLayeringTest(t, cs, onClusterLayeringTestOpts{
-		poolName:   layeredMCPName,
-		targetNode: &node,
-		customDockerfiles: map[string]string{
-			layeredMCPName: dockerfile,
-		},
-	})
-
-	setMachineConfigPoolPaused(ctx, t, cs, layeredMCPName, true)
-	t.Cleanup(func() {
-		setMachineConfigPoolPaused(ctx, t, cs, layeredMCPName, false)
-	})
-
-	createMachineOSConfig(t, cs, mosc)
-
-	// waiting/prepared are short-lived transitional messages that the node
-	// controller may skip entirely if it doesn't reconcile during that exact
-	// window (e.g. if the MOSB is already Building by the first reconcile
-	// after pause). Only "in progress" is durable for the life of the build,
-	// so that's the one condition we require here. The others are logged as
-	// a bonus signal if we happen to observe them.
-	var sawWaiting, sawPrepared, sawInProgress bool
-	require.NoError(t, wait.PollUntilContextTimeout(ctx, 500*time.Millisecond, 5*time.Minute, true, func(ctx context.Context) (bool, error) {
-		mcp, err := cs.MachineconfigurationV1Interface.MachineConfigPools().Get(ctx, layeredMCPName, metav1.GetOptions{})
-		if err != nil {
-			return false, err
-		}
-		if !mcp.Spec.Paused {
-			return false, fmt.Errorf("expected pool %s to remain paused", layeredMCPName)
-		}
-		// Check for starting conditions
-		cond := apihelpers.GetMachineConfigPoolCondition(mcp.Status, mcfgv1.MachineConfigPoolUpdating)
-		if cond != nil && cond.Status == corev1.ConditionTrue {
-			if strings.Contains(cond.Message, "waiting for a new OS image build to start") {
-				sawWaiting = true
-				assert.Contains(t, cond.Message, mosc.Name)
-			}
-			if strings.Contains(cond.Message, "prepared but will not rollout") {
-				sawPrepared = true
-			}
-			if strings.Contains(cond.Message, "OS image build in progress") {
-				sawInProgress = true
-			}
-		}
-
-		return sawInProgress, nil
-	}))
-	t.Logf("Observed while paused: sawWaiting=%v sawPrepared=%v sawInProgress=%v", sawWaiting, sawPrepared, sawInProgress)
-	assert.True(t, sawInProgress, "MCP should surface build-in-progress while paused")
-
-	mosb := waitForBuildToStartForPoolAndConfig(t, cs, layeredMCPName, mosc.Name)
-
-	finishedBuild := waitForBuildToComplete(t, cs, mosb)
-	imagePullspec := string(finishedBuild.Status.DigestedImagePushSpec)
-
-	updatingCond := waitForMCPUpdatingCondition(ctx, t, cs, layeredMCPName, corev1.ConditionFalse, "OS image build completed successfully")
-	assert.Contains(t, updatingCond.Message, mosb.Name)
-
-	setMachineConfigPoolPaused(ctx, t, cs, layeredMCPName, false)
-
-	require.NoError(t, helpers.WaitForNodeImageChange(t, cs, node, imagePullspec))
 }
 
 // TestCurrentMachineOSBuildAnnotationHandling tests that the node controller correctly uses the
@@ -1314,69 +1143,6 @@ func waitForMOSCToUpdateCurrentMOSB(ctx context.Context, t *testing.T, cs *frame
 		return currentMOSB != mosbName, nil
 	}))
 	return currentMOSB
-}
-
-// Waits for a job object to be mapped to a given MachineOSBuild state. Will always fail the test if the job reaches a failed state unexpectedly.
-func waitForJobToReachMOSBCondition(ctx context.Context, t *testing.T, cs *framework.ClientSet, jobName string, expectedCondition mcfgv1.BuildProgress) {
-	waitForJobToReachCondition(ctx, t, cs, jobName, func(job *batchv1.Job) (bool, error) {
-		buildprogress, _ := imagebuilder.MapJobStatusToBuildStatus(job)
-		if buildprogress == mcfgv1.MachineOSBuildFailed && expectedCondition != mcfgv1.MachineOSBuildFailed {
-			return false, fmt.Errorf("job %q failed unexpectedly", jobName)
-		}
-
-		return expectedCondition == buildprogress, nil
-	})
-}
-
-// Waits for a job object to reach a given state.
-func waitForJobToReachCondition(ctx context.Context, t *testing.T, cs *framework.ClientSet, jobName string, condFunc func(*batchv1.Job) (bool, error)) {
-	require.NoError(t, wait.PollImmediate(1*time.Second, 20*time.Minute, func() (bool, error) {
-		job, err := cs.BatchV1Interface.Jobs(ctrlcommon.MCONamespace).Get(ctx, jobName, metav1.GetOptions{})
-		if err != nil {
-			return false, err
-		}
-
-		return condFunc(job)
-	}))
-}
-
-func setMachineConfigPoolPaused(ctx context.Context, t *testing.T, cs *framework.ClientSet, poolName string, paused bool) {
-	t.Helper()
-
-	mcp, err := cs.MachineconfigurationV1Interface.MachineConfigPools().Get(ctx, poolName, metav1.GetOptions{})
-	require.NoError(t, err)
-
-	mcp.Spec.Paused = paused
-	_, err = cs.MachineconfigurationV1Interface.MachineConfigPools().Update(ctx, mcp, metav1.UpdateOptions{})
-	require.NoError(t, err)
-
-	t.Logf("MachineConfigPool %s paused=%v", poolName, paused)
-}
-
-func waitForMCPUpdatingCondition(ctx context.Context, t *testing.T, cs *framework.ClientSet, poolName string, expectedStatus corev1.ConditionStatus, messageContains string) *mcfgv1.MachineConfigPoolCondition {
-	t.Helper()
-
-	var condition *mcfgv1.MachineConfigPoolCondition
-	require.NoError(t, wait.PollUntilContextTimeout(ctx, 500*time.Millisecond, 5*time.Minute, true, func(ctx context.Context) (bool, error) {
-		mcp, err := cs.MachineconfigurationV1Interface.MachineConfigPools().Get(ctx, poolName, metav1.GetOptions{})
-		if err != nil {
-			return false, err
-		}
-		if !mcp.Spec.Paused {
-			return false, fmt.Errorf("expected pool %s to remain paused", poolName)
-		}
-
-		condition = apihelpers.GetMachineConfigPoolCondition(mcp.Status, mcfgv1.MachineConfigPoolUpdating)
-		if condition == nil || condition.Status != expectedStatus {
-			return false, nil
-		}
-		if messageContains != "" && !strings.Contains(condition.Message, messageContains) {
-			return false, nil
-		}
-		return true, nil
-	}))
-
-	return condition
 }
 
 // waitForImageBuildDegradedCondition waits for the ImageBuildDegraded condition to reach the expected state

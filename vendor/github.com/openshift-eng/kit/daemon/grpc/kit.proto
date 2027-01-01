@@ -1,0 +1,79 @@
+syntax = "proto3";
+
+package kit;
+
+option go_package = "github.com/openshift-eng/kit/daemon/grpc";
+
+service Daemon {
+  rpc CreateCluster(CreateClusterRequest) returns (CreateClusterResponse);
+  rpc DestroyCluster(DestroyClusterRequest) returns (DestroyClusterResponse);
+  rpc ListClusters(ListClustersRequest) returns (ListClustersResponse);
+  rpc GetClusterKubeConfig(GetClusterKubeConfigRequest) returns (GetClusterKubeConfigResponse);
+  rpc Shutdown(ShutdownRequest) returns (ShutdownResponse);
+}
+
+// ClusterSpec is the cluster the client asks for. The daemon
+// materializes the KitCluster CR from it; clients do not author CRs.
+message ClusterSpec {
+  string name = 1;
+  string provider = 2;
+  string image = 3;
+  string kube_version = 4;
+  string feature_set = 5;
+  int32 workers = 6;
+  map<string, string> labels = 7;
+}
+
+message CreateClusterRequest {
+  // 1 was the KitCluster manifest, serialized by the client.
+  reserved 1;
+  string pull_secret = 2;
+  // resources are ordered single-document manifests (JSON or YAML)
+  // applied to the cluster after bootstrap. They are parsed and validated
+  // before the cluster is created.
+  repeated bytes resources = 3;
+  // wait_resources blocks until the applied resources report Ready.
+  bool wait_resources = 4;
+  // timeout_seconds bounds the resource apply and wait phase. Zero
+  // selects the daemon default.
+  int32 timeout_seconds = 5;
+  ClusterSpec cluster = 6;
+}
+
+message CreateClusterResponse {
+  string kubeconfig = 1;
+}
+
+message DestroyClusterRequest {
+  string name = 1;
+}
+
+message DestroyClusterResponse {}
+
+message ListClustersRequest {
+  // selector filters by label, kubectl-style, e.g. "env=ci,team".
+  string selector = 1;
+}
+
+message ListClustersResponse {
+  repeated ClusterInfo clusters = 1;
+}
+
+message ClusterInfo {
+  string name = 1;
+  map<string, string> labels = 2;
+}
+
+message GetClusterKubeConfigRequest {
+  string name = 1;
+  bool content = 2;
+}
+
+message GetClusterKubeConfigResponse {
+  string path = 1;
+  string content = 2;
+}
+
+message ShutdownRequest {}
+
+message ShutdownResponse {}

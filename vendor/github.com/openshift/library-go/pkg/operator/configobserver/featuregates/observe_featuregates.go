@@ -80,6 +80,20 @@ func (f *featureFlags) getWhitelistedFeatureNames(featureGates FeatureGate) []st
 		return fmt.Sprintf("%v=false", fs)
 	}
 
+	knownFeatures := sets.New[configv1.FeatureGateName](featureGates.KnownFeatures()...)
+	for _, featureName := range f.featureBlacklist.UnsortedList() {
+		if !knownFeatures.Has(featureName) {
+			panic(fmt.Errorf("feature %q is not registered in FeatureGates %v", featureName, featureGates.KnownFeatures()))
+		}
+	}
+	if !f.allowAll {
+		for _, featureName := range f.featureWhitelist.UnsortedList() {
+			if !knownFeatures.Has(featureName) {
+				panic(fmt.Errorf("feature %q is not registered in FeatureGates %v", featureName, featureGates.KnownFeatures()))
+			}
+		}
+	}
+
 	for _, knownFeatureGate := range featureGates.KnownFeatures() {
 		if f.featureBlacklist.Has(knownFeatureGate) {
 			continue

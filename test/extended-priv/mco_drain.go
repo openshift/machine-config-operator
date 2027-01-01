@@ -184,7 +184,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		// In OCL nodes are scaled up using the original osImage, and then MCO applies an update on them
 		// To avoid problems we do not scale up new nodes if OCL is enabled
 		// Once OCL is able to boot the nodes directly with the right image we can scale up nodes if the pool is OCL
-		if exutil.OrFail[bool](WorkersCanBeScaled(oc.AsAdmin())) && !exutil.OrFail[bool](mcp.IsOCL()) {
+		if OrFail(WorkersCanBeScaled(oc.AsAdmin())) && !OrFail(mcp.IsOCL()) {
 			exutil.By("Scale machinesets and 1 more replica to make sure we have at least 2 nodes per machineset")
 			platform := exutil.CheckPlatform(oc)
 			logger.Infof("Platform is %s", platform)
@@ -251,7 +251,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		// In OCL nodes are scaled up using the original osImage, and then MCO applies an update on them
 		// To avoid problems we do not scale up new nodes if OCL is enabled
 		// Once OCL is able to boot the nodes directly with the right image we can scale up nodes if the pool is OCL
-		if exutil.OrFail[bool](WorkersCanBeScaled(oc.AsAdmin())) && !exutil.OrFail[bool](mcp.IsOCL()) {
+		if OrFail(WorkersCanBeScaled(oc.AsAdmin())) && !OrFail(mcp.IsOCL()) {
 			exutil.By("Scale machinesets and 1 more replica to make sure we have at least 2 nodes per machineset")
 			platform := exutil.CheckPlatform(oc)
 			logger.Infof("Platform is %s", platform)

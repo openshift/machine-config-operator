@@ -91,4 +91,3 @@ func (osis *OSImageStream) LogStreamInfo() {
 		logger.Infof("  osExtensionsImage: %s", osExtImage)
 	}
 }
-

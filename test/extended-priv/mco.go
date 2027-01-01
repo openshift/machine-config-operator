@@ -262,7 +262,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 
 	g.It("[PolarionID:75258][OTP] No ordering cycle issues should exist [Disruptive]", func() {
 		exutil.By("Check that there are no ordering cycle problems in the nodes")
-		for _, node := range OrFail[[]*Node](NewNodeList(oc.AsAdmin()).GetAllLinux()) {
+		for _, node := range OrFail(NewNodeList(oc.AsAdmin()).GetAllLinux()) {
 			if node.HasTaintEffectOrFail("NoExecute") {
 				logger.Infof("Skipping node %s since it is tainted with NoExecute and no debug pod can be run in it", node.GetName())
 				continue

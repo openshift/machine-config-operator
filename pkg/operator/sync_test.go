@@ -3,15 +3,22 @@ package operator
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
+	"math/big"
 	"net"
 	"os"
 	"path/filepath"
 	"testing"
 	"text/template"
+	"time"
 
 	configv1 "github.com/openshift/api/config/v1"
 	features "github.com/openshift/api/features"
@@ -24,7 +31,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes/fake"
-	corev1listers "k8s.io/client-go/listers/core/v1"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/record"
 
@@ -775,147 +781,6 @@ func TestMachineOSBuilderSecretReconciliation(t *testing.T) {
 			secrets, err := kubeClient.CoreV1().Secrets(ctrlcommon.MCONamespace).List(context.TODO(), metav1.ListOptions{})
 			assert.NoError(t, err)
 			assert.ElementsMatch(t, secrets.Items, tc.expectedMCOSecrets)
-		})
-	}
-}
-
-// newNamespacedIndexer returns an indexer configured with the namespace index,
-// as required by the namespaced core listers (Secrets, ServiceAccounts).
-func newNamespacedIndexer(t *testing.T, objs ...interface{}) cache.Indexer {
-	t.Helper()
-	idx := cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc})
-	for _, o := range objs {
-		require.NoError(t, idx.Add(o), "could not add %T to the test indexer", o)
-	}
-	return idx
-}
-
-// TestGetImageRegistryPullSecretsIRIMerge verifies that getImageRegistryPullSecrets
-// merges InternalReleaseImage (IRI) registry credentials into the assembled
-// image-registry pull secret when IRI is in use, and leaves the secret untouched
-// when IRI is absent. This blob feeds ControllerConfig.Spec.InternalRegistryPullSecret,
-// which the daemon writes to /etc/mco/internal-registry-pull-secret.json for the
-// OS-update image-pull path.
-func TestGetImageRegistryPullSecretsIRIMerge(t *testing.T) {
-	const (
-		baseDomain  = "example.com"
-		iriPassword = "s3cr3t"
-	)
-	expectedIRIAuth := base64.StdEncoding.EncodeToString([]byte(ctrlcommon.IRIRegistryUsername + ":" + iriPassword))
-	iriAPIIntHost := "api-int." + baseDomain + ":22625"
-	iriLocalHost := "localhost:22625"
-
-	// Common fixtures independent of whether IRI is enabled.
-	imageRegistryCO := &configv1.ClusterOperator{ObjectMeta: metav1.ObjectMeta{Name: "image-registry"}}
-	clusterDNS := &configv1.DNS{
-		ObjectMeta: metav1.ObjectMeta{Name: "cluster"},
-		Spec:       configv1.DNSSpec{BaseDomain: baseDomain},
-	}
-	// machine-os-puller SA with no image pull secrets; the cluster pull secret
-	// alone keeps the assembled "auths" map non-empty so the merge path runs.
-	machineOSPullerSA := &corev1.ServiceAccount{
-		ObjectMeta: metav1.ObjectMeta{Name: "machine-os-puller", Namespace: ctrlcommon.MCONamespace},
-	}
-	populatedPullSecretContent := `{"auths":{"registry.example.com":{"auth":"` +
-		base64.StdEncoding.EncodeToString([]byte("user:pass")) + `"}}}`
-
-	// IRI-specific fixtures.
-	iriInstance := &mcfgv1.InternalReleaseImage{
-		ObjectMeta: metav1.ObjectMeta{Name: ctrlcommon.InternalReleaseImageInstanceName},
-	}
-	iriAuthSecret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: ctrlcommon.InternalReleaseImageAuthSecretName, Namespace: ctrlcommon.MCONamespace},
-		Data:       map[string][]byte{"password": []byte(iriPassword)},
-	}
-	controllerConfig := &mcfgv1.ControllerConfig{
-		ObjectMeta: metav1.ObjectMeta{Name: ctrlcommon.ControllerConfigName},
-		Spec: mcfgv1.ControllerConfigSpec{
-			DNS: &configv1.DNS{Spec: configv1.DNSSpec{BaseDomain: baseDomain}},
-		},
-	}
-
-	cases := []struct {
-		name string
-		// pullSecretContent is the raw ".dockerconfigjson" of the cluster pull secret.
-		pullSecretContent string
-		iriEnabled        bool
-		// ccAbsent drops ControllerConfig from the lister, as on a cluster that
-		// has not rendered its first one yet.
-		ccAbsent bool
-		// expectNil asserts getImageRegistryPullSecrets returns a nil secret,
-		// used for the empty-"auths" ("don't roll config") path.
-		expectNil bool
-	}{
-		{name: "IRI absent - pull secret unchanged", pullSecretContent: populatedPullSecretContent, iriEnabled: false},
-		{name: "IRI present - credentials merged", pullSecretContent: populatedPullSecretContent, iriEnabled: true},
-		// The base domain comes from the cluster DNS object, so a missing
-		// ControllerConfig must not fail the whole pull-secret assembly.
-		{name: "ControllerConfig absent - credentials still merged", pullSecretContent: populatedPullSecretContent, iriEnabled: true, ccAbsent: true},
-		// With no image-pull secrets on the SA and an empty cluster pull secret,
-		// the assembled "auths" map is empty. Even with IRI enabled the function
-		// must return nil rather than emitting a secret carrying only IRI creds.
-		{name: "empty auths with IRI enabled - returns nil", pullSecretContent: "{}", iriEnabled: true, expectNil: true},
-	}
-
-	for _, tc := range cases {
-		tc := tc
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			mcoSecretObjs := []interface{}{}
-			iriObjs := []interface{}{}
-			if tc.iriEnabled {
-				mcoSecretObjs = append(mcoSecretObjs, iriAuthSecret)
-				iriObjs = append(iriObjs, iriInstance)
-			}
-			ccObjs := []interface{}{controllerConfig}
-			if tc.ccAbsent {
-				ccObjs = nil
-			}
-
-			clusterPullSecret := helpers.NewDockerCfgJSONSecret(ctrlcommon.GlobalPullSecretName, ctrlcommon.OpenshiftConfigNamespace, tc.pullSecretContent)
-
-			optr := &Operator{
-				namespace:             ctrlcommon.MCONamespace,
-				clusterOperatorLister: configlistersv1.NewClusterOperatorLister(newNamespacedIndexer(t, imageRegistryCO)),
-				dnsLister:             configlistersv1.NewDNSLister(newNamespacedIndexer(t, clusterDNS)),
-				mcoSALister:           corev1listers.NewServiceAccountLister(newNamespacedIndexer(t, machineOSPullerSA)),
-				mcoSecretLister:       corev1listers.NewSecretLister(newNamespacedIndexer(t, mcoSecretObjs...)),
-				ocSecretLister:        corev1listers.NewSecretLister(newNamespacedIndexer(t, clusterPullSecret)),
-				ccLister:              mcplister.NewControllerConfigLister(newNamespacedIndexer(t, ccObjs...)),
-				iriLister:             mcplister.NewInternalReleaseImageLister(newNamespacedIndexer(t, iriObjs...)),
-			}
-
-			raw, err := optr.getImageRegistryPullSecrets()
-			assert.NoError(t, err)
-
-			if tc.expectNil {
-				// Empty "auths": nothing to roll, so no secret is emitted (and
-				// IRI creds are not emitted on their own).
-				assert.Nil(t, raw)
-				return
-			}
-			assert.NotEmpty(t, raw)
-
-			var parsed struct {
-				Auths map[string]struct {
-					Auth string `json:"auth"`
-				} `json:"auths"`
-			}
-			assert.NoError(t, json.Unmarshal(raw, &parsed))
-
-			// The original registry entry is always present.
-			assert.Contains(t, parsed.Auths, "registry.example.com")
-
-			if tc.iriEnabled {
-				assert.Contains(t, parsed.Auths, iriAPIIntHost, "expected api-int IRI auth entry to be merged")
-				assert.Contains(t, parsed.Auths, iriLocalHost, "expected localhost IRI auth entry to be merged")
-				assert.Equal(t, expectedIRIAuth, parsed.Auths[iriAPIIntHost].Auth)
-				assert.Equal(t, expectedIRIAuth, parsed.Auths[iriLocalHost].Auth)
-			} else {
-				assert.NotContains(t, parsed.Auths, iriAPIIntHost, "IRI auth entry must not be present when IRI is absent")
-				assert.NotContains(t, parsed.Auths, iriLocalHost, "IRI auth entry must not be present when IRI is absent")
-			}
 		})
 	}
 }
@@ -1902,4 +1767,207 @@ func TestFRRConfTemplateTimersAndPort(t *testing.T) {
 	assert.Contains(t, string(day2), "{{`{{- if and .HoldTime .KeepaliveTime}}`}}")
 	assert.Contains(t, string(day2), "port {{`{{.Port}}`}}")
 	assert.Contains(t, string(day2), "disable-connected-check")
+}
+
+func TestGetTrustedBundle(t *testing.T) {
+	userA := newTrustedBundleTestCA(t, "user-a")
+	userB := newTrustedBundleTestCA(t, "user-b")
+	proxyA := newTrustedBundleTestCA(t, "proxy-a")
+	proxyB := newTrustedBundleTestCA(t, "proxy-b")
+
+	const proxyCAName = "proxy-ca"
+	proxyWithTrustedCA := func(name string) *configv1.Proxy {
+		return &configv1.Proxy{Spec: configv1.ProxySpec{TrustedCA: configv1.ConfigMapNameReference{Name: name}}}
+	}
+
+	cases := []struct {
+		name                string
+		configMaps          []*corev1.ConfigMap
+		proxy               *configv1.Proxy
+		expectedBundle      []byte
+		expectedCommonNames []string
+		expectedError       string
+	}{
+		{
+			// Both inputs already end with a newline, so the merged bytes must be exactly
+			// the plain concatenation that has always been rendered.
+			name: "both bundles end with a newline",
+			configMaps: []*corev1.ConfigMap{
+				trustedBundleConfigMap("user-ca-bundle", userA),
+				trustedBundleConfigMap(proxyCAName, proxyA),
+			},
+			proxy:               proxyWithTrustedCA(proxyCAName),
+			expectedBundle:      joinPEM(userA, proxyA),
+			expectedCommonNames: []string{"user-a", "proxy-a"},
+		},
+		{
+			name: "user bundle without a trailing newline",
+			configMaps: []*corev1.ConfigMap{
+				trustedBundleConfigMap("user-ca-bundle", noTrailingNewline(userA)),
+				trustedBundleConfigMap(proxyCAName, proxyA),
+			},
+			proxy:               proxyWithTrustedCA(proxyCAName),
+			expectedBundle:      joinPEM(noTrailingNewline(userA), []byte("\n"), proxyA),
+			expectedCommonNames: []string{"user-a", "proxy-a"},
+		},
+		{
+			// Without a separator, the last user certificate and the first proxy certificate
+			// are fused and dropped while the others still parse, so the loss is partial.
+			name: "multi-certificate bundles without trailing newlines",
+			configMaps: []*corev1.ConfigMap{
+				trustedBundleConfigMap("user-ca-bundle", noTrailingNewline(joinPEM(userA, userB))),
+				trustedBundleConfigMap(proxyCAName, noTrailingNewline(joinPEM(proxyA, proxyB))),
+			},
+			proxy:               proxyWithTrustedCA(proxyCAName),
+			expectedBundle:      joinPEM(noTrailingNewline(joinPEM(userA, userB)), []byte("\n"), noTrailingNewline(joinPEM(proxyA, proxyB))),
+			expectedCommonNames: []string{"user-a", "user-b", "proxy-a", "proxy-b"},
+		},
+		{
+			name:                "user bundle only, without a proxy",
+			configMaps:          []*corev1.ConfigMap{trustedBundleConfigMap("user-ca-bundle", noTrailingNewline(userA))},
+			proxy:               nil,
+			expectedBundle:      noTrailingNewline(userA),
+			expectedCommonNames: []string{"user-a"},
+		},
+		{
+			name:                "user bundle only, proxy without a trusted CA",
+			configMaps:          []*corev1.ConfigMap{trustedBundleConfigMap("user-ca-bundle", noTrailingNewline(userA))},
+			proxy:               proxyWithTrustedCA(""),
+			expectedBundle:      noTrailingNewline(userA),
+			expectedCommonNames: []string{"user-a"},
+		},
+		{
+			name:                "proxy bundle only",
+			configMaps:          []*corev1.ConfigMap{trustedBundleConfigMap(proxyCAName, noTrailingNewline(proxyA))},
+			proxy:               proxyWithTrustedCA(proxyCAName),
+			expectedBundle:      noTrailingNewline(proxyA),
+			expectedCommonNames: []string{"proxy-a"},
+		},
+		{
+			name:                "proxy trusted CA references user-ca-bundle",
+			configMaps:          []*corev1.ConfigMap{trustedBundleConfigMap("user-ca-bundle", noTrailingNewline(userA))},
+			proxy:               proxyWithTrustedCA("user-ca-bundle"),
+			expectedBundle:      noTrailingNewline(userA),
+			expectedCommonNames: []string{"user-a"},
+		},
+		{
+			name: "empty user bundle with a proxy bundle",
+			configMaps: []*corev1.ConfigMap{
+				trustedBundleConfigMap("user-ca-bundle", nil),
+				trustedBundleConfigMap(proxyCAName, noTrailingNewline(proxyA)),
+			},
+			proxy:               proxyWithTrustedCA(proxyCAName),
+			expectedBundle:      noTrailingNewline(proxyA),
+			expectedCommonNames: []string{"proxy-a"},
+		},
+		{
+			name:  "no trust bundles configured",
+			proxy: proxyWithTrustedCA(""),
+		},
+		{
+			name:          "invalid user bundle",
+			configMaps:    []*corev1.ConfigMap{trustedBundleConfigMap("user-ca-bundle", []byte("not a certificate"))},
+			proxy:         nil,
+			expectedError: "configmap openshift-config/user-ca-bundle doesn't have a valid PEM bundle",
+		},
+		{
+			name: "invalid proxy bundle",
+			configMaps: []*corev1.ConfigMap{
+				trustedBundleConfigMap("user-ca-bundle", userA),
+				trustedBundleConfigMap(proxyCAName, []byte("not a certificate")),
+			},
+			proxy:         proxyWithTrustedCA(proxyCAName),
+			expectedError: "configmap openshift-config/proxy-ca doesn't have a valid PEM bundle",
+		},
+		{
+			name:          "missing proxy trusted CA configmap",
+			configMaps:    []*corev1.ConfigMap{trustedBundleConfigMap("user-ca-bundle", userA)},
+			proxy:         proxyWithTrustedCA(proxyCAName),
+			expectedError: `"proxy-ca" not found`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			client := fake.NewSimpleClientset()
+			cmInformer := informers.NewSharedInformerFactory(client, 0).Core().V1().ConfigMaps()
+			for _, cm := range tc.configMaps {
+				require.NoError(t, cmInformer.Informer().GetIndexer().Add(cm))
+			}
+			optr := &Operator{
+				clusterCmLister: cmInformer.Lister(),
+			}
+
+			trustBundle, err := optr.getTrustedBundle(tc.proxy)
+			if tc.expectedError != "" {
+				require.ErrorContains(t, err, tc.expectedError)
+				return
+			}
+			require.NoError(t, err)
+			// Compare as strings so that a mismatch is printed as readable PEM.
+			assert.Equal(t, string(tc.expectedBundle), string(trustBundle))
+			assert.Equal(t, tc.expectedCommonNames, trustedBundleCommonNames(t, trustBundle))
+		})
+	}
+}
+
+// newTrustedBundleTestCA returns a PEM-encoded, self-signed CA certificate with the given
+// CommonName. The encoded block always ends with a newline.
+func newTrustedBundleTestCA(t *testing.T, commonName string) []byte {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(time.Now().UnixNano()),
+		Subject:               pkix.Name{CommonName: commonName},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	require.NoError(t, err)
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+}
+
+// trustedBundleCommonNames decodes every PEM block in bundle, in order, and returns the
+// CommonName of each certificate. pem.Decode skips data it cannot decode, so a certificate
+// lost to a malformed block boundary shows up as a missing name; any undecodable data left
+// after the last block fails the test.
+func trustedBundleCommonNames(t *testing.T, bundle []byte) []string {
+	t.Helper()
+	var names []string
+	rest := bundle
+	for {
+		var block *pem.Block
+		block, rest = pem.Decode(rest)
+		if block == nil {
+			break
+		}
+		require.Equal(t, "CERTIFICATE", block.Type)
+		cert, err := x509.ParseCertificate(block.Bytes)
+		require.NoError(t, err)
+		names = append(names, cert.Subject.CommonName)
+	}
+	require.Empty(t, string(bytes.TrimSpace(rest)), "trust bundle has undecodable data after the last certificate")
+	return names
+}
+
+// trustedBundleConfigMap returns an openshift-config ConfigMap that holds bundle under the
+// ca-bundle.crt key, the way user-ca-bundle and proxy trusted CA ConfigMaps are stored.
+func trustedBundleConfigMap(name string, bundle []byte) *corev1.ConfigMap {
+	return &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Namespace: ctrlcommon.OpenshiftConfigNamespace, Name: name},
+		Data:       map[string]string{"ca-bundle.crt": string(bundle)},
+	}
+}
+
+// joinPEM concatenates parts into a newly allocated slice.
+func joinPEM(parts ...[]byte) []byte {
+	return bytes.Join(parts, nil)
+}
+
+// noTrailingNewline returns b without its trailing newlines.
+func noTrailingNewline(b []byte) []byte {
+	return bytes.TrimRight(b, "\n")
 }

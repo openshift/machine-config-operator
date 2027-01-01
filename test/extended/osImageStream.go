@@ -48,9 +48,10 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		validateOSImageStreamDefaultStreamDowngradeBlocked(oc)
 	})
 
-	g.It("VAP blocks rhel-9 custom MCP creation on rhel-10 cluster [apigroup:machineconfiguration.openshift.io]", func() {
+	g.It("VAP allows rhel-9 custom MCP creation on rhel-10 cluster [apigroup:machineconfiguration.openshift.io]", func() {
 		extpriv.SkipIfDefaultOSImageStream(oc, extpriv.OSImageStreamRHEL9)
-		validateCustomMCPRHEL9CreationBlocked(oc)
+		exutil.SkipOnSingleNodeTopology(oc)
+		validateCustomMCPRHEL9CreationAllowed(oc)
 	})
 })
 
@@ -208,21 +209,23 @@ func validateMCPOSStreamDowngradeBlocked(oc *exutil.CLI) {
 
 }
 
-// validateCustomMCPRHEL9CreationBlocked verifies that creating a custom MCP with rhel-9
-// is rejected at admission on a rhel-10 default cluster.
-func validateCustomMCPRHEL9CreationBlocked(oc *exutil.CLI) {
+// validateCustomMCPRHEL9CreationAllowed verifies that creating a custom MCP with rhel-9
+// is allowed on a rhel-10 default cluster.
+func validateCustomMCPRHEL9CreationAllowed(oc *exutil.CLI) {
 	defer func() {
-		_ = oc.Run("delete").Args("mcp", "test-rhel9-downgrade", "--ignore-not-found").Execute()
+		_ = oc.Run("delete").Args("mcp", "test-rhel9-isolated", "--ignore-not-found").Execute()
 		_ = extpriv.NewMachineConfigPool(oc, "worker").WaitForUpdatedStatus()
 	}()
 
-	exutil.By("Create custom MCP with rhel-9 stream — expect VAP rejection")
-	_, err := extpriv.CreateCustomMCPWithStream(oc, "test-rhel9-downgrade", extpriv.OSImageStreamRHEL9, 0)
-	o.Expect(err).To(o.HaveOccurred(), "Expected VAP to reject creating a rhel-9 MCP when DefaultStream is rhel-10")
-	exitErr, ok := err.(*exutil.ExitError)
-	o.Expect(ok).To(o.BeTrue(), "expected *exutil.ExitError from admission rejection, got %T: %v", err, err)
-	o.Expect(exitErr.StdErr).To(o.ContainSubstring("rhel-9 is not supported when the cluster default stream is rhel-10"),
-		"Expected VAP rejection message")
+	exutil.By("Create custom MCP with rhel-9 stream — expect acceptance")
+	mcp, err := extpriv.CreateCustomMCPWithStream(oc, "test-rhel9-isolated", extpriv.OSImageStreamRHEL9, 0)
+	o.Expect(err).ToNot(o.HaveOccurred(), "Expected creating a rhel-9 MCP to be allowed when DefaultStream is rhel-10")
+	o.Expect(mcp).ToNot(o.BeNil(), "Expected a valid MachineConfigPool to be returned")
+	logger.Infof("OK!\n")
+
+	exutil.By("Wait for the isolated rhel-9 pool to render its configuration and report updated status")
+	o.Expect(mcp.WaitForUpdatedStatus()).To(o.Succeed(),
+		"Expected the isolated rhel-9 pool to render and settle on a rhel-9 configuration")
 	logger.Infof("OK!\n")
 }
 

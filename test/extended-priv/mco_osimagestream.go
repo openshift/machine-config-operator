@@ -38,7 +38,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 			emptyStreamName      = ""
 			expectedInvalidError = "The specified osImageStream name must reference a valid stream from the cluster OSImageStream resource"
 			expectedEmptyError   = "spec.osImageStream.name in body should be at least 1 chars long"
-			defaultStream        = exutil.OrFail[string](GetDefaultOSImageStream(oc.AsAdmin()))
+			defaultStream        = OrFail(GetDefaultOSImageStream(oc.AsAdmin()))
 		)
 
 		defer mcp.SetSpec(mcp.GetSpecOrFail())
@@ -285,7 +285,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		SkipOrPrepareForMachineSetScaleUp(oc.AsAdmin(), 1)
 		logger.Infof("OK!\n")
 
-		defaultStream := exutil.OrFail[string](GetDefaultOSImageStream(oc.AsAdmin()))
+		defaultStream := OrFail(GetDefaultOSImageStream(oc.AsAdmin()))
 		nonDefaultStream := OSImageStreamRHEL9
 		if defaultStream == OSImageStreamRHEL9 {
 			nonDefaultStream = OSImageStreamRHEL10
@@ -480,7 +480,6 @@ func validateOsImageStreamInPool(mcp *MachineConfigPool, osis *OSImageStream, st
 	}
 }
 
-
 // testKernelTypeAcrossOSImageStreams tests kernel type configuration across OS image streams
 func testKernelTypeAcrossOSImageStreams(oc *exutil.CLI, osis *OSImageStream, mcp *MachineConfigPool, testID string, kernelType KernelType, mcTemplate, initialStream, targetStream string) {
 	mcName := fmt.Sprintf("tc-%s-%s-kernel", testID, kernelType)
@@ -634,7 +633,7 @@ func testExtensionsAcrossOSImageStreams(oc *exutil.CLI, osis *OSImageStream, ini
 func testCustomMCPInheritsStreamFromWorkerPool(oc *exutil.CLI, osis *OSImageStream, nonDefaultStream string) {
 	var (
 		testID        = GetCurrentTestPolarionIDNumber()
-		defaultStream = exutil.OrFail[string](GetDefaultOSImageStream(oc))
+		defaultStream = OrFail(GetDefaultOSImageStream(oc))
 	)
 
 	exutil.By(fmt.Sprintf("Verify %s and %s streams are available", defaultStream, nonDefaultStream))

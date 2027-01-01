@@ -14,6 +14,8 @@ import (
 	ctrlcommon "github.com/openshift/machine-config-operator/pkg/controller/common"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/apimachinery/pkg/util/yaml"
 )
@@ -308,6 +310,48 @@ func TestRenderAsset(t *testing.T) {
 			},
 		},
 		{
+			// Test that the Machine OS Builder deployment is rendered correctly with proxy config
+			Path: "manifests/machineosbuilder/deployment.yaml",
+			RenderConfig: &renderConfig{
+				TargetNamespace: "testing-namespace",
+				Images: &ctrlcommon.RenderConfigImages{
+					MachineConfigOperator: "mco-operator-image",
+				},
+				ControllerConfig: mcfgv1.ControllerConfigSpec{
+					Proxy: &configv1.ProxyStatus{
+						HTTPProxy:  "http://i.am.a.proxy.server",
+						HTTPSProxy: "https://i.am.a.proxy.server",
+						NoProxy:    "*", // See: https://bugzilla.redhat.com/show_bug.cgi?id=1947066
+					},
+				},
+			},
+			FindExpected: []string{
+				"image: \"mco-operator-image\"",
+				"- name: HTTP_PROXY\n          value: http://i.am.a.proxy.server",
+				"- name: HTTPS_PROXY\n          value: https://i.am.a.proxy.server",
+				"- name: NO_PROXY\n          value: \"*\"", // Ensure the * is quoted: "*": https://bugzilla.redhat.com/show_bug.cgi?id=1947066
+			},
+		},
+		{
+			// Test that the Machine OS Builder deployment has no proxy env vars without proxy config
+			Path: "manifests/machineosbuilder/deployment.yaml",
+			RenderConfig: &renderConfig{
+				TargetNamespace: "testing-namespace",
+				Images: &ctrlcommon.RenderConfigImages{
+					MachineConfigOperator: "mco-operator-image",
+				},
+			},
+			FindExpected: []string{
+				"image: \"mco-operator-image\"",
+			},
+			NotFindExpected: []string{
+				"env:",
+				"HTTP_PROXY",
+				"HTTPS_PROXY",
+				"NO_PROXY",
+			},
+		},
+		{
 			// Bad path, will cause asset error
 			Path:  "BAD PATH",
 			Error: true,
@@ -388,6 +432,85 @@ func TestRenderAsset(t *testing.T) {
 			// Verify that the rendered template can be read.
 			// This aims to prevent bugs similar to https://bugzilla.redhat.com/show_bug.cgi?id=1947066
 			assertRenderedCanBeRead(t, buf)
+		})
+	}
+}
+
+// The Machine OS Builder relies on the HTTP_PROXY, HTTPS_PROXY and NO_PROXY
+// environment variables to reach external registries on proxy-only clusters
+// (see pkg/imageutils/sys_context.go). This renders the deployment and reads it
+// back the same way syncMachineOSBuilder does, then checks the container env.
+func TestRenderMachineOSBuilderDeploymentProxyEnv(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name        string
+		proxy       *configv1.ProxyStatus
+		expectedEnv []corev1.EnvVar
+	}{
+		{
+			name:        "No proxy configured",
+			proxy:       nil,
+			expectedEnv: nil,
+		},
+		{
+			name: "Full proxy configured",
+			proxy: &configv1.ProxyStatus{
+				HTTPProxy:  "http://i.am.a.proxy.server:3128",
+				HTTPSProxy: "https://i.am.a.proxy.server:3129",
+				NoProxy:    "*", // See: https://bugzilla.redhat.com/show_bug.cgi?id=1947066
+			},
+			expectedEnv: []corev1.EnvVar{
+				{Name: "HTTP_PROXY", Value: "http://i.am.a.proxy.server:3128"},
+				{Name: "HTTPS_PROXY", Value: "https://i.am.a.proxy.server:3129"},
+				{Name: "NO_PROXY", Value: "*"},
+			},
+		},
+		{
+			name: "Partial proxy configured",
+			proxy: &configv1.ProxyStatus{
+				HTTPSProxy: "https://i.am.a.proxy.server",
+				NoProxy:    ".cluster.local,.svc,127.0.0.1,localhost",
+			},
+			expectedEnv: []corev1.EnvVar{
+				{Name: "HTTPS_PROXY", Value: "https://i.am.a.proxy.server"},
+				{Name: "NO_PROXY", Value: ".cluster.local,.svc,127.0.0.1,localhost"},
+			},
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			rc := &renderConfig{
+				TargetNamespace: "testing-namespace",
+				Images: &ctrlcommon.RenderConfigImages{
+					MachineConfigOperator: "mco-operator-image",
+				},
+				ControllerConfig: mcfgv1.ControllerConfigSpec{
+					Proxy: testCase.proxy,
+				},
+			}
+
+			buf, err := renderAsset(rc, "manifests/machineosbuilder/deployment.yaml")
+			require.NoError(t, err)
+
+			var mob *appsv1.Deployment
+			require.NotPanics(t, func() {
+				mob = resourceread.ReadDeploymentV1OrDie(buf)
+			})
+
+			var mobContainer *corev1.Container
+			for i := range mob.Spec.Template.Spec.Containers {
+				if mob.Spec.Template.Spec.Containers[i].Name == "machine-os-builder" {
+					mobContainer = &mob.Spec.Template.Spec.Containers[i]
+					break
+				}
+			}
+			require.NotNil(t, mobContainer, "machine-os-builder container not found in rendered deployment")
+
+			assert.Equal(t, testCase.expectedEnv, mobContainer.Env)
 		})
 	}
 }

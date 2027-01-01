@@ -3,6 +3,7 @@ package extended
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -41,11 +42,111 @@ func (ms CAPIMachineSet) String() string {
 	return ms.GetName()
 }
 
-// DeleteCAPIManagedTemplates deletes all CAPI infrastructure templates labeled with CAPIManagedTemplateLabel.
-func DeleteCAPIManagedTemplates(oc *exutil.CLI) {
-	for _, kind := range []string{"awsmachinetemplates", "gcpmachinetemplates", "azuremachinetemplates", "vspheremachinetemplates"} {
-		oc.AsAdmin().WithoutNamespace().Run("delete").Args(kind, "-n", ClusterAPINamespace, "-l", CAPIManagedTemplateLabel, "--ignore-not-found").Output()
+func capiAPIAvailable(oc *exutil.CLI) bool {
+	for _, crd := range []string{
+		CAPIMachineSetsFullName,
+		CAPIMachineDeploymentFullName,
+	} {
+		if !NewResource(oc.AsAdmin(), "customresourcedefinition", crd).Exists() {
+			return false
+		}
 	}
+	return true
+}
+
+// DeleteCAPIManagedTemplates deletes the CAPI infrastructure templates labeled with
+// CAPIManagedTemplateLabel, except those still referenced by a MachineSet or a
+// MachineDeployment: deleting a referenced template would leave a dangling
+// infrastructureRef that MCO does not repair.
+func DeleteCAPIManagedTemplates(oc *exutil.CLI) error {
+	if !capiAPIAvailable(oc) {
+		logger.Infof("CAPI API is not available, skipping CAPI template cleanup")
+		return nil
+	}
+
+	platform := exutil.CheckPlatform(oc)
+	kind := capiTemplateKindForPlatform(platform)
+	if kind == "" {
+		logger.Infof("No CAPI template kind for platform %s, skipping template cleanup", platform)
+		return nil
+	}
+
+	// A reference-collection failure must abort the sweep: an incomplete reference map
+	// could lead to deleting templates that are still in use
+	referenced, err := referencedCAPITemplateNames(oc)
+	if err != nil {
+		return fmt.Errorf("not deleting leftover CAPI templates, could not collect the referenced ones: %w", err)
+	}
+
+	var cleanupErrs []error
+	templateList := NewNamespacedResourceList(oc.AsAdmin(), kind, ClusterAPINamespace)
+	templateList.ByLabel(CAPIManagedTemplateLabel)
+	templates, err := templateList.GetAll()
+	if err != nil {
+		cleanupErrs = append(cleanupErrs, fmt.Errorf("error listing %s labeled with %s: %w", kind, CAPIManagedTemplateLabel, err))
+	}
+	for _, tmpl := range templates {
+		if referenced[tmpl.GetName()] {
+			continue
+		}
+		logger.Infof("Deleting leftover %s/%s", kind, tmpl.GetName())
+		if err := tmpl.Delete("--ignore-not-found"); err != nil {
+			cleanupErrs = append(cleanupErrs, fmt.Errorf("error deleting %s/%s: %w", kind, tmpl.GetName(), err))
+		}
+	}
+	return errors.Join(cleanupErrs...)
+}
+
+func capiTemplateKindForPlatform(platform string) string {
+	switch platform {
+	case AWSPlatform:
+		return "awsmachinetemplates"
+	case GCPPlatform:
+		return "gcpmachinetemplates"
+	case AzurePlatform:
+		return "azuremachinetemplates"
+	case VspherePlatform:
+		return "vspheremachinetemplates"
+	default:
+		return ""
+	}
+}
+
+// referencedCAPITemplateNames returns the names of the infrastructure templates referenced
+// by the CAPI MachineSets and MachineDeployments in the cluster. It fails if any inventory
+// or reference read fails, so that callers never get an incomplete reference map.
+func referencedCAPITemplateNames(oc *exutil.CLI) (map[string]bool, error) {
+	referenced := map[string]bool{}
+
+	machineSets, err := NewCAPIMachineSetList(oc.AsAdmin(), ClusterAPINamespace).GetAll()
+	if err != nil {
+		return nil, fmt.Errorf("error listing CAPI MachineSets: %w", err)
+	}
+	for _, ms := range machineSets {
+		name, err := ms.getInfrastructureTemplateName()
+		if err != nil {
+			return nil, fmt.Errorf("error getting the infrastructure template referenced by MachineSet %s: %w", ms.GetName(), err)
+		}
+		if name != "" {
+			referenced[name] = true
+		}
+	}
+
+	machineDeployments, err := NewNamespacedResourceList(oc.AsAdmin(), CAPIMachineDeploymentFullName, ClusterAPINamespace).GetAll()
+	if err != nil {
+		return nil, fmt.Errorf("error listing CAPI MachineDeployments: %w", err)
+	}
+	for _, md := range machineDeployments {
+		name, err := md.Get(`{.spec.template.spec.infrastructureRef.name}`)
+		if err != nil {
+			return nil, fmt.Errorf("error getting the infrastructure template referenced by MachineDeployment %s: %w", md.GetName(), err)
+		}
+		if name != "" {
+			referenced[name] = true
+		}
+	}
+
+	return referenced, nil
 }
 
 // DeleteManagedTemplates deletes all infrastructure templates labeled as managed by this machineset.
@@ -214,20 +315,32 @@ func (ms CAPIMachineSet) GetMachines() ([]*CAPIMachine, error) {
 	return ml.GetAll()
 }
 
-// GetMachinesByPhase gets CAPI machines by phase (e.g. Running, Provisioning, Deleting)
+// GetMachinesByPhase gets CAPI machines by phase (e.g. Running, Provisioning, Deleting).
+// A new CAPI machine starts in phase "Pending" and can reach "Provisioned" without a long
+// observable "Provisioning" window, so asking for "Provisioning" matches any of the three phases.
 func (ms CAPIMachineSet) GetMachinesByPhase(phase string) ([]ManagedMachine, error) {
+	phases := []string{phase}
+	timeout := 20 * time.Second
+	if phase == MachinePhaseProvisioning {
+		phases = []string{MachinePhasePending, MachinePhaseProvisioning, MachinePhaseProvisioned}
+		timeout = 5 * time.Minute
+	}
 	var machines []ManagedMachine
-	pollerr := wait.PollUntilContextTimeout(context.TODO(), 1*time.Second, 20*time.Second, true, func(_ context.Context) (bool, error) {
-		ml := NewCAPIMachineList(ms.oc, ms.GetNamespace())
-		ml.ByLabel("cluster.x-k8s.io/set-name=" + ms.GetName())
-		ml.SetItemsFilter(fmt.Sprintf(`?(@.status.phase=="%s")`, phase))
-		allMachines, err := ml.GetAll()
-		if err != nil {
-			return false, err
-		}
-		machines = make([]ManagedMachine, len(allMachines))
-		for i, m := range allMachines {
-			machines[i] = m
+	pollerr := wait.PollUntilContextTimeout(context.TODO(), 1*time.Second, timeout, true, func(_ context.Context) (bool, error) {
+		// jsonpath filters only support a single comparison, so query each phase separately.
+		// A machine has only one phase, so there are no duplicates.
+		machines = nil
+		for _, p := range phases {
+			ml := NewCAPIMachineList(ms.oc, ms.GetNamespace())
+			ml.ByLabel("cluster.x-k8s.io/set-name=" + ms.GetName())
+			ml.SetItemsFilter(fmt.Sprintf(`?(@.status.phase=="%s")`, p))
+			phaseMachines, err := ml.GetAll()
+			if err != nil {
+				return false, err
+			}
+			for _, m := range phaseMachines {
+				machines = append(machines, m)
+			}
 		}
 		return len(machines) > 0, nil
 	})

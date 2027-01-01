@@ -1293,7 +1293,7 @@ func TestValidateNoOSStreamDowngrade(t *testing.T) {
 			wantErr: false,
 		},
 		{
-			name: "custom pool uses worker status when own status is empty",
+			name: "custom pool with explicit rhel-9 spec and empty status is allowed (fresh pool booting into rhel-9)",
 			pool: func() *mcfgv1.MachineConfigPool {
 				p := helpers.NewMachineConfigPool("infra", helpers.InfraSelector, nil, "")
 				p.Spec.OSImageStream.Name = "rhel-9"
@@ -1304,11 +1304,10 @@ func TestValidateNoOSStreamDowngrade(t *testing.T) {
 				p.Status.OSImageStream.Name = "rhel-10"
 				return p
 			}(),
-			wantErr:         true,
-			wantErrContains: "cannot be downgraded",
+			wantErr: false,
 		},
 		{
-			name: "custom pool uses worker spec when worker status is empty (mid-update)",
+			name: "custom pool with explicit rhel-9 spec is allowed while worker is mid-update",
 			pool: func() *mcfgv1.MachineConfigPool {
 				p := helpers.NewMachineConfigPool("infra", helpers.InfraSelector, nil, "")
 				p.Spec.OSImageStream.Name = "rhel-9"
@@ -1320,11 +1319,10 @@ func TestValidateNoOSStreamDowngrade(t *testing.T) {
 				// status is empty — simulates worker mid-update where status is cleared
 				return p
 			}(),
-			wantErr:         true,
-			wantErrContains: "cannot be downgraded",
+			wantErr: false,
 		},
 		{
-			name: "custom pool uses cluster defaultStream when worker has no spec and no status (mid-update)",
+			name: "custom pool with explicit rhel-9 spec is allowed when worker inherits rhel-10 default",
 			pool: func() *mcfgv1.MachineConfigPool {
 				p := helpers.NewMachineConfigPool("infra", helpers.InfraSelector, nil, "")
 				p.Spec.OSImageStream.Name = "rhel-9"
@@ -1336,6 +1334,39 @@ func TestValidateNoOSStreamDowngrade(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{Name: ctrlcommon.ClusterInstanceNameOSImageStream},
 				Status: mcfgv1.OSImageStreamStatus{
 					DefaultStream: "rhel-10",
+				},
+			},
+			wantErr: false,
+		},
+		{
+			name: "custom pool inheriting worker stream is blocked from downgrade",
+			pool: func() *mcfgv1.MachineConfigPool {
+				// no explicit stream: the pool inherits the worker pool's spec
+				return helpers.NewMachineConfigPool("infra", helpers.InfraSelector, nil, "")
+			}(),
+			workerPool: func() *mcfgv1.MachineConfigPool {
+				p := helpers.NewMachineConfigPool("worker", helpers.WorkerSelector, nil, "")
+				p.Spec.OSImageStream.Name = "rhel-9"
+				p.Status.OSImageStream.Name = "rhel-10"
+				return p
+			}(),
+			wantErr:         true,
+			wantErrContains: "cannot be downgraded",
+		},
+		{
+			name: "custom pool without spec is blocked when the cluster default reverts to rhel-9 while the worker runs rhel-10",
+			pool: func() *mcfgv1.MachineConfigPool {
+				return helpers.NewMachineConfigPool("infra", helpers.InfraSelector, nil, "")
+			}(),
+			workerPool: func() *mcfgv1.MachineConfigPool {
+				p := helpers.NewMachineConfigPool("worker", helpers.WorkerSelector, nil, "")
+				p.Status.OSImageStream.Name = "rhel-10"
+				return p
+			}(),
+			osImageStream: &mcfgv1.OSImageStream{
+				ObjectMeta: metav1.ObjectMeta{Name: ctrlcommon.ClusterInstanceNameOSImageStream},
+				Status: mcfgv1.OSImageStreamStatus{
+					DefaultStream: "rhel-9",
 				},
 			},
 			wantErr:         true,

@@ -90,6 +90,11 @@ func (mc *MachineConfig) create() {
 	}
 }
 
+// PatchFiles replaces the files in the storage section of the MachineConfig's ignition config. It does not wait for the MCP
+func (mc *MachineConfig) PatchFiles(files ...ign32File) error {
+	return mc.Patch("merge", fmt.Sprintf(`{"spec":{"config":{"storage":{"files":%s}}}}`, MarshalOrFail(files)))
+}
+
 // DeleteWithWait deletes the MachineConfig and waits for the MCP to be updated
 func (mc *MachineConfig) DeleteWithWait() {
 	// This method waits a minimum of 1 minute for the MCP to be updated after the MC has been deleted.

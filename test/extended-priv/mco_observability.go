@@ -272,7 +272,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 
 	})
 
-	g.It("[PolarionID:54974][OTP] silence audit log events for container infra", func() {
+	g.It("[PolarionID:54974][OTP] silence audit log events for container infra", g.Label("known-issue: OCPBUGS-129120"), func() {
 
 		auditRuleFile := "/etc/audit/rules.d/mco-audit-quiet-containers.rules"
 		auditLogFile := "/var/log/audit/audit.log"
@@ -359,7 +359,7 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 
 		exutil.By("Wait until node is cordoned")
 		o.Eventually(workerNode.Get, "20m", "1m").WithArguments(`{.spec.taints[?(@.effect=="NoSchedule")].effect}`).
-				Should(o.Equal("NoSchedule"), fmt.Sprintf("Node %s was not cordoned", workerNode.name))
+			Should(o.Equal("NoSchedule"), fmt.Sprintf("Node %s was not cordoned", workerNode.name))
 		logger.Infof("OK!\n")
 
 		exutil.By("Verify that node is not degraded until the alarm timeout")

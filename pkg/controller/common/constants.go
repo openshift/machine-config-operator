@@ -14,6 +14,9 @@ const (
 	// MachineAPINamespace is the namespace that should be used for all API objects owned by the machine api operator
 	MachineAPINamespace = "openshift-machine-api"
 
+	// ClusterAPINamespace is the namespace for Cluster API resources.
+	ClusterAPINamespace = "openshift-cluster-api"
+
 	// GlobalPullSecretName is the name of the global pull secret
 	GlobalPullSecretName = "pull-secret"
 

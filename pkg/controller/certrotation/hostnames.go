@@ -3,6 +3,7 @@ package certrotationcontroller
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/url"
 
 	configv1 "github.com/openshift/api/config/v1"
@@ -39,10 +40,22 @@ func (c *CertRotationController) syncHostnames() error {
 		}
 	}
 
-	hostnames := append([]string{apiserverIntURL.Hostname()}, serverIPs...)
+	hostnames := canonicalizeHostnames(append([]string{apiserverIntURL.Hostname()}, serverIPs...))
 	klog.Infof("syncing hostnames: %v", hostnames)
 	c.hostnamesRotation.setHostnames(hostnames)
 	return nil
+}
+
+// canonicalizeHostnames rewrites IP addresses to net.IP.String() form so they match the IPs library-go records for the certificate.
+func canonicalizeHostnames(hostnames []string) []string {
+	canonical := make([]string, 0, len(hostnames))
+	for _, hostname := range hostnames {
+		if ip := net.ParseIP(hostname); ip != nil {
+			hostname = ip.String()
+		}
+		canonical = append(canonical, hostname)
+	}
+	return canonical
 }
 
 func (c *CertRotationController) runHostnames() {

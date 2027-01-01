@@ -188,14 +188,16 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		exutil.By("Verify that the proxy configuration was applied to the MCD daemonset and the MCC deployment")
 		// it should never take longer than 5 minutes to apply the proxy config under any circumstance,
 		// it should be considered a bug.
+		// URL credentials in gomega failure messages are sanitized automatically
+		// by the custom formatter registered in AddBeforeAll (see main.go)
 		o.Eventually(mcoMCD.GetSpec, "5m", "30s").Should(o.ContainSubstring(proxyValue),
-			"machine-config-daemon is not using the new proxy configuration: %s", proxyValue)
+			"machine-config-daemon is not using the new proxy configuration")
 		o.Eventually(mcoMCD.GetSpec, "5m", "30s").Should(o.ContainSubstring(noProxyValue),
-			"machine-config-daemon is not using the new no-proxy value: %s", noProxyValue)
+			"machine-config-daemon is not using the new no-proxy value")
 		o.Eventually(mcoMCC.GetSpec, "5m", "30s").Should(o.ContainSubstring(proxyValue),
-			"machine-config-controller is not using the new proxy configuration: %s", proxyValue)
+			"machine-config-controller is not using the new proxy configuration")
 		o.Eventually(mcoMCC.GetSpec, "5m", "30s").Should(o.ContainSubstring(noProxyValue),
-			"machine-config-controller is not using the new no-proxy value: %s", noProxyValue)
+			"machine-config-controller is not using the new no-proxy value")
 		logger.Infof("OK!\n")
 
 		exutil.By("Check that the operator has been marked as degraded")
@@ -330,19 +332,19 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 			mcp          = NewMachineConfigPool(oc.AsAdmin(), MachineConfigPoolWorker)
 			mcName       = "mco-test-75149"
 			password     = exutil.GetRandomString()
-			passwordHash = OrFail[string](getHashPasswd(password))
+			passwordHash = OrFail(getHashPasswd(password))
 			nodeList     = NewNodeList(oc.AsAdmin())
 			initNumNodes = len(mcp.GetNodesOrFail())
 
 			checkDuration = "3m"
 		)
 		if initNumNodes < 3 {
-			if !exutil.OrFail[bool](WorkersCanBeScaled(oc.AsAdmin())) {
+			if !OrFail(WorkersCanBeScaled(oc.AsAdmin())) {
 				g.Skip("A minimum of 3 worker nodes are needed to execute this test. The worker pool has less than 3 nodes and cannot be scaled up to create new nodes")
 			}
 			// TODO add only the necessary machines to reach 3 nodes
 			numAdd := 3 - initNumNodes
-			machineset := OrFail[ManagedMachineResource](GetValidManagedMachineResource(oc.AsAdmin()))
+			machineset := OrFail(GetValidManagedMachineResource(oc.AsAdmin()))
 			o.Expect(machineset.AddToScale(numAdd)).To(o.Succeed(),
 				"Error addind new nodes to the cluster")
 			o.Expect(machineset.WaitUntilReady("15m")).To(o.Succeed(),

@@ -1071,7 +1071,8 @@ func validateNoRuncOnRHEL10FromOSImageURL(ctx context.Context, pool *mcfgv1.Mach
 // triggered by a change to OSImageStream.spec.defaultStream (the primary gate being the
 // osimagestream VAP).
 //
-// The current stream is resolved via this fallback chain:
+// The current stream is resolved via this fallback chain (steps 2-4 only apply to custom
+// pools without an explicit osImageStream):
 //  1. pool.Status.OSImageStream.Name — set by the node status controller when the pool
 //     is fully settled on a named stream.
 //  2. workerPool.Status.OSImageStream.Name — for custom pools whose own status is empty
@@ -1082,8 +1083,7 @@ func validateNoRuncOnRHEL10FromOSImageURL(ctx context.Context, pool *mcfgv1.Mach
 //  4. imageStream.Status.DefaultStream — when the worker also has no explicit spec and
 //     inherits the cluster default; mirrors how requestedStream is resolved.
 //
-// If the current stream still cannot be determined the check is skipped; new-pool
-// creation with a downgrade stream is blocked at admission by the VAP.
+// If the current stream still cannot be determined the check is skipped.
 func (ctrl *Controller) validateNoOSStreamDowngrade(pool *mcfgv1.MachineConfigPool) error {
 	if !osimagestream.IsFeatureEnabled(ctrl.fgHandler) || ctrl.osImageStreamLister == nil {
 		return nil
@@ -1101,7 +1101,7 @@ func (ctrl *Controller) validateNoOSStreamDowngrade(pool *mcfgv1.MachineConfigPo
 
 	currentStream := pool.Status.OSImageStream.Name
 
-	if currentStream == "" && ctrlcommon.IsCustomPool(pool) {
+	if currentStream == "" && pool.Spec.OSImageStream.Name == "" && ctrlcommon.IsCustomPool(pool) {
 		if workerPool, err := ctrl.mcpLister.Get(ctrlcommon.MachineConfigPoolWorker); err == nil {
 			currentStream = workerPool.Status.OSImageStream.Name
 			if currentStream == "" {

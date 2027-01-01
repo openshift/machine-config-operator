@@ -1255,7 +1255,7 @@ RUN printf '[baseos]\nname=CentOS-$releasever - Base\nbaseurl=http://mirror.stre
 	})
 
 	// AI-assisted test case creation
-	g.It("[PolarionID:85529][OTP][Skipped:Disconnected] Use temporary policy.json when using osImage from local", func() {
+	g.It("[PolarionID:85529][OTP][Skipped:Disconnected] Use temporary policy.json when using osImage from local", g.Label("known-issue: OCPBUGS-130967"), func() {
 		var (
 			testID             = GetCurrentTestPolarionIDNumber()
 			pinnedImageSetName = fmt.Sprintf("tc-%s-pinned-os-image", testID)
@@ -1310,10 +1310,10 @@ RUN echo '%s' > %s && chmod 0644 %s && ostree container commit
 		o.Expect(err).NotTo(o.HaveOccurred(),
 			"Error getting current boot OS image from node %s", node.GetName())
 
-		originalRegistry := OrFail[string](GetRegistryFromImageName(osImage))
+		originalRegistry := OrFail(GetRegistryFromImageName(osImage))
 		logger.Infof("Registry extracted from node OS image: %s", originalRegistry)
 
-		newRegistry := OrFail[string](GetRegistryFromImageName(digestedImage))
+		newRegistry := OrFail(GetRegistryFromImageName(digestedImage))
 		logger.Infof("Registry extracted from node OS image: %s", newRegistry)
 
 		allowedRegistriesPatch := fmt.Sprintf(`{

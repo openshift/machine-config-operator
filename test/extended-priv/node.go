@@ -2,6 +2,7 @@ package extended
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path"
@@ -35,6 +36,22 @@ type NodeList struct {
 type SpaceUsage struct {
 	Used  int64
 	Avail int64
+}
+
+// NodeBlockDevice describes a block device and its dependent devices.
+type NodeBlockDevice struct {
+	Name       string            `json:"name"`
+	Type       string            `json:"type"`
+	PartLabel  string            `json:"partlabel"`
+	MajorMinor string            `json:"maj:min"`
+	Children   []NodeBlockDevice `json:"children"`
+}
+
+// NodeMount describes a mounted filesystem in the node's mount namespace.
+type NodeMount struct {
+	Target     string `json:"target"`
+	Source     string `json:"source"`
+	MajorMinor string `json:"maj:min"`
 }
 
 // NewNode construct a new node struct
@@ -131,6 +148,151 @@ func (n *Node) DebugNodeWithChrootStd(cmd ...string) (string, string, error) {
 	}
 
 	return stdout, stderr, err
+}
+
+// RunHostCommand executes a command in the node's mount namespace and returns its stdout.
+func (n *Node) RunHostCommand(cmd ...string) (string, error) {
+	hostCommand := append([]string{"nsenter", "--target", "1", "--mount", "--root", "--"}, cmd...)
+	stdout, stderr, err := n.DebugNodeWithChrootStd(hostCommand...)
+	if err != nil {
+		return "", fmt.Errorf("running %q on node %s: %w; stderr: %s", cmd, n, err, stderr)
+	}
+	return strings.TrimSpace(stdout), nil
+}
+
+// ResolveHostPath resolves an existing path in the node's filesystem.
+func (n *Node) ResolveHostPath(hostPath string) (string, error) {
+	resolved, err := n.RunHostCommand("readlink", "-e", hostPath)
+	if err != nil {
+		return "", err
+	}
+	if resolved == "" || !filepath.IsAbs(resolved) {
+		return "", fmt.Errorf("cannot resolve %s on node %s", hostPath, n)
+	}
+	return resolved, nil
+}
+
+// unmetGRUBPasswordPrecondition checks on the node the pre-conditions required by the GRUB
+// password workaround (Red Hat solution 7034104): grub.cfg must source user.cfg, no user.cfg
+// may pre-exist, and the ostree repo config must carry bls-append-except-default=grub_users="".
+// The grub.cfg template changed with bootupd v0.2.28 (first shipped in RHCOS 9.6 / OCP 4.19):
+// user.cfg is now sourced as 'source ${prefix}/user.cfg' inside the 01_users block instead of
+// the unbraced pre-v0.2.28 spelling, so the check below matches both spellings and applies
+// from OCP 4.11 through OCP 5.x on both the RHEL 9 and RHEL 10 bases. It returns a
+// human-readable reason when a pre-condition is not met, or an empty string when the node
+// meets all of them; the caller decides whether that reason warrants a skip or a failure.
+func (n *Node) unmetGRUBPasswordPrecondition() (string, error) {
+	grubCheck, err := n.RunHostCommand("bash", "-c",
+		`if [[ $(grep -Ec 'source \$\{?prefix\}?/user\.cfg' '/boot/grub2/grub.cfg') < 1 ]]; then echo "NOT OK"; else echo "OK"; fi
+		 if [[ -f /boot/grub2/user.cfg ]]; then echo "EXISTS"; fi`)
+	if err != nil {
+		return "", err
+	}
+	if strings.Contains(grubCheck, "NOT OK") {
+		return "grub.cfg does not source user.cfg; the GRUB configuration does not match a supported template generation", nil
+	}
+	// A pre-existing user.cfg means a GRUB password (or other superuser config) is already set
+	if strings.Contains(grubCheck, "EXISTS") {
+		return "a GRUB password is already configured (/boot/grub2/user.cfg exists)", nil
+	}
+	ostreeCheck, err := n.RunHostCommand("bash", "-c",
+		`if [[ $(grep -c 'bls-append-except-default=grub_users=""' '/sysroot/ostree/repo/config') != 1 ]]; then echo "NOT OK"; else echo "OK"; fi`)
+	if err != nil {
+		return "", err
+	}
+	if strings.Contains(ostreeCheck, "NOT OK") {
+		return "ostree config is missing bls-append-except-default", nil
+	}
+	return "", nil
+}
+
+// GetBlockDevices returns the node's block-device dependency tree.
+func (n *Node) GetBlockDevices() ([]NodeBlockDevice, error) {
+	output, err := n.RunHostCommand("lsblk", "--json", "--paths", "--output", "NAME,TYPE,PARTLABEL,MAJ:MIN")
+	if err != nil {
+		return nil, err
+	}
+	var result struct {
+		BlockDevices []NodeBlockDevice `json:"blockdevices"`
+	}
+	if !gjson.Valid(output) || !gjson.Get(output, "blockdevices").IsArray() {
+		return nil, fmt.Errorf("invalid block-device output on node %s: %s", n, output)
+	}
+	if err := json.Unmarshal([]byte(output), &result); err != nil {
+		return nil, fmt.Errorf("decoding block devices on node %s: %w", n, err)
+	}
+	return result.BlockDevices, nil
+}
+
+// GetMounts returns the node's mounted filesystems and their device numbers.
+func (n *Node) GetMounts() ([]NodeMount, error) {
+	output, err := n.RunHostCommand("findmnt", "--json", "--list", "--output", "TARGET,SOURCE,MAJ:MIN")
+	if err != nil {
+		return nil, err
+	}
+	var result struct {
+		Filesystems []NodeMount `json:"filesystems"`
+	}
+	if !gjson.Valid(output) || !gjson.Get(output, "filesystems").IsArray() {
+		return nil, fmt.Errorf("invalid mount output on node %s: %s", n, output)
+	}
+	if err := json.Unmarshal([]byte(output), &result); err != nil {
+		return nil, fmt.Errorf("decoding mounts on node %s: %w", n, err)
+	}
+	return result.Filesystems, nil
+}
+
+// MountForPath finds the most specific mount containing a path.
+func MountForPath(mounts []NodeMount, target string) (NodeMount, error) {
+	var selected NodeMount
+	ambiguous := false
+	for _, mount := range mounts {
+		mountPath := path.Clean(mount.Target)
+		if mountPath != "/" && target != mountPath && !strings.HasPrefix(target, mountPath+"/") {
+			continue
+		}
+		if len(mountPath) > len(selected.Target) {
+			selected = mount
+			selected.Target = mountPath
+			ambiguous = false
+		} else if mountPath == selected.Target && mount.MajorMinor != selected.MajorMinor {
+			ambiguous = true
+		}
+	}
+	if ambiguous {
+		return NodeMount{}, fmt.Errorf("multiple mounts cover %s", target)
+	}
+	if selected.Target == "" || selected.MajorMinor == "" {
+		return NodeMount{}, fmt.Errorf("cannot determine the block device backing %s", target)
+	}
+	return selected, nil
+}
+
+// GetDeviceSignatures reports the filesystem or partition signatures on a device.
+func (n *Node) GetDeviceSignatures(device string) ([]string, error) {
+	output, err := n.RunHostCommand("wipefs", "--json", "--output", "TYPE", device)
+	if err != nil {
+		return nil, err
+	}
+	var result struct {
+		Signatures []struct {
+			Type string `json:"type"`
+		} `json:"signatures"`
+	}
+	if !gjson.Valid(output) || !gjson.Get(output, "signatures").IsArray() {
+		return nil, fmt.Errorf("invalid signatures for %s on node %s: %s", device, n, output)
+	}
+	if err := json.Unmarshal([]byte(output), &result); err != nil {
+		return nil, fmt.Errorf("decoding signatures for %s on node %s: %w", device, n, err)
+	}
+	var signatures []string
+	for _, signature := range result.Signatures {
+		if signature.Type == "" {
+			return nil, fmt.Errorf("unknown signature on %s on node %s", device, n)
+		}
+		signatures = append(signatures, signature.Type)
+	}
+	return signatures, nil
 }
 
 // DebugNodeWithOptions launch debug container with options e.g. --image
@@ -1184,26 +1346,44 @@ func (n *Node) ExecIP6Tables(rules []string) error {
 	return n.execIPTables(true, rules)
 }
 
-// FlushNftablesMCSBlockingRules saves and then flushes the mcs-blocking chain in the inet ovn-kubernetes nftables table.
+// mcsBlockingNFTTables lists the nftables tables that may hold the mcs-blocking chain, in
+// lookup order. CORENET-7495 (openshift/ovn-kubernetes#3429) moved the MCS-blocking rules
+// from the shared "ovn-kubernetes" table to a dedicated "openshift-ovn-kubernetes" table
+// and deletes the legacy chains from the shared one, so try the new location first and
+// fall back to the old one for older payloads.
+var mcsBlockingNFTTables = []string{"openshift-ovn-kubernetes", "ovn-kubernetes"}
+
+// FlushNftablesMCSBlockingRules saves and then flushes the mcs-blocking chain in whichever
+// of the mcsBlockingNFTTables tables currently holds it.
 // Returns the original rules so they can be restored later with RestoreNftablesMCSBlockingRules.
 func (n *Node) FlushNftablesMCSBlockingRules() (string, error) {
-	savedRules, stderr, err := n.DebugNodeWithChrootStd("nft", "list", "chain", "inet", "ovn-kubernetes", "mcs-blocking")
-	if err != nil {
-		logger.Warnf("nft mcs-blocking chain not found (nftables may not be in use). Stderr: %s", stderr)
-		return "", nil
+	for _, table := range mcsBlockingNFTTables {
+		savedRules, _, err := n.DebugNodeWithChrootStd("nft", "list", "chain", "inet", table, "mcs-blocking")
+		if err != nil {
+			continue
+		}
+
+		logger.Infof("%s. Flushing nftables mcs-blocking chain in table inet %s", n.GetName(), table)
+		output, flushErr := n.DebugNodeWithChroot("nft", "flush", "chain", "inet", table, "mcs-blocking")
+		if flushErr != nil {
+			logger.Errorf("Output: %s", output)
+			return savedRules, flushErr
+		}
+
+		return savedRules, nil
 	}
 
-	logger.Infof("%s. Flushing nftables mcs-blocking chain", n.GetName())
-	output, flushErr := n.DebugNodeWithChroot("nft", "flush", "chain", "inet", "ovn-kubernetes", "mcs-blocking")
-	if flushErr != nil {
-		logger.Errorf("Output: %s", output)
-		return savedRules, flushErr
-	}
-
-	return savedRules, nil
+	// This codepath runs if a nft table error appear. It could not exists (the cluster still uses the old iptables config)
+	// or the lookup may have failed for an unrelated reason. Lets keep the original non-error return behavior and let the callers'
+	// curl surface a genuinely blocked port.
+	logger.Warnf("%s. No mcs-blocking chain found in nftables tables (%v); assuming the port is not nftables-blocked, still using iptables or another unrelated error",
+		n.GetName(), mcsBlockingNFTTables)
+	return "", nil
 }
 
 // RestoreNftablesMCSBlockingRules restores the mcs-blocking chain rules that were saved by FlushNftablesMCSBlockingRules.
+// The saved dump from `nft list chain` embeds its own table, so the rules are restored into
+// whichever table they were flushed from.
 // Using echo piped to `nft -f -` is the simplest approach. If we find problems with echo (e.g. special characters
 // in the rules), we can use the RemoteFile.Create approach to write the rules to a file on the node and then
 // run `nft -f <file>` instead.

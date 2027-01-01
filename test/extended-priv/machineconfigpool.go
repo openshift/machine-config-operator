@@ -507,7 +507,9 @@ func (mcp *MachineConfigPool) GetMCSIgnitionConfig(secure bool, ignitionVersion 
 		return "", err
 	}
 
-	cmd := []string{"curl", "-s"}
+	// Use -sS so that, when the request fails, curl's error message ends up in stderr
+	// (returned together with the error by the caller) instead of being swallowed.
+	cmd := []string{"curl", "-sS"}
 	if secure {
 		cmd = append(cmd, "-k")
 	}
@@ -1938,7 +1940,7 @@ func SkipOrPrepareForMachineSetScaleUp(oc *exutil.CLI, numNodes int) {
 			len(workerNodes), len(freeBMHs), minWorkers, needed))
 	}
 
-	originalReplicas, err := strconv.Atoi(OrFail[string](source.GetReplicaOfSpec()))
+	originalReplicas, err := strconv.Atoi(OrFail(source.GetReplicaOfSpec()))
 	o.Expect(err).NotTo(o.HaveOccurred(), "Error parsing replicas for %s", source.GetName())
 	if originalReplicas < needed {
 		g.Skip(fmt.Sprintf("Baremetal source %s has %d replicas, need at least %d to scale down", source.GetName(), originalReplicas, needed))

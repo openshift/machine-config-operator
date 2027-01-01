@@ -551,6 +551,24 @@ func IsCompactOrSNOCluster(oc *exutil.CLI) bool {
 	return wMcp.IsEmpty() && len(mcpList.GetAllOrFail()) == 2
 }
 
+// IsAROCluster returns whether the current cluster is ARO.
+// Returns (false, nil) only when the ARO resource is genuinely absent.
+func IsAROCluster(oc *exutil.CLI) (bool, error) {
+	r := NewResource(oc.AsAdmin(), "clusters.aro.openshift.io", "cluster")
+	output, err := r.Get("{.}")
+	if err != nil {
+		// The CLI error only exposes the exit status; its diagnostic is in output.
+		// Treat "not found"/"resource type doesn't exist" as non-ARO;
+		// propagate all other errors
+		if strings.Contains(output, "not found") ||
+			strings.Contains(output, "the server doesn't have a resource type") {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
 // IsInstalledWithAssistedInstallerOrFail checks if the cluster was installed using assisted-installer
 func IsInstalledWithAssistedInstallerOrFail(oc *exutil.CLI) bool {
 	logger.Infof("Checking if the cluster was installed using assisted-installer")
@@ -595,19 +613,13 @@ func OCCreate(oc *exutil.CLI, fileName string) error {
 	return oc.Run("create").Args("-f", fileName).Execute()
 }
 
-// OrFail function will process another function's return values and fail if any of those returned values is an error != nil and returns the first value
+// OrFail function will process another function's return values and fail if the returned error is not nil and returns the first value
 // example: if we have: func getValue() (string, error)
 //
-//	we can do:  value := OrFail[string](getValue())
-func OrFail[T any](vals ...any) T {
-	for _, val := range vals {
-		err, ok := val.(error)
-		if ok {
-			o.ExpectWithOffset(1, err).NotTo(o.HaveOccurred())
-		}
-	}
-
-	return vals[0].(T)
+//	we can do:  value := OrFail(getValue())
+func OrFail[T any](val T, err error) T {
+	o.ExpectWithOffset(1, err).NotTo(o.HaveOccurred())
+	return val
 }
 
 // QuoteIfNotJSON quotes a string if it's not valid JSON
@@ -1100,6 +1112,22 @@ func ConvertOctalPermissionsToDecimalOrFail(octalPerm string) int {
 	return int(iMode)
 }
 
+// ConvertDecimalToOctalPermissions returns a numeric file mode as the 4 digit octal string that RemoteFile reports (0644, 4755)
+func ConvertDecimalToOctalPermissions(mode int) string {
+	return fmt.Sprintf("%04o", mode)
+}
+
+// newIgn32File returns a file definition with the given content, mode and numeric owner ids
+func newIgn32File(path, content string, mode, uid, gid int) ign32File {
+	return ign32File{
+		Path:     path,
+		Contents: ign32Contents{Source: GetBase64EncodedFileSourceContent(content)},
+		Mode:     PtrInt(mode),
+		User:     &ign32FileUser{ID: PtrInt(uid)},
+		Group:    &ign32FileGroup{ID: PtrInt(gid)},
+	}
+}
+
 // RemoveAllMCDPods removes all MCD pods in openshift-machine-config-operator namespace
 func RemoveAllMCDPods(oc *exutil.CLI) error {
 	return removeMCOPods(oc, "-l", "k8s-app=machine-config-daemon")
@@ -1313,7 +1341,7 @@ func skipTestIfNotSupportedPlatform(oc *exutil.CLI, notsupported ...string) {
 }
 
 func getAlertsByName(oc *exutil.CLI, alertName string) ([]map[string]interface{}, error) {
-	mon, monErr := exutil.NewPrometheusMonitor(oc.AsAdmin())
+	mon, monErr := exutil.NewMonitor(oc.AsAdmin())
 	if monErr != nil {
 		return nil, monErr
 	}
@@ -1381,7 +1409,7 @@ func skipTestIfOsIsNotCoreOs(oc *exutil.CLI) *Node {
 
 // IsSNO returns true if the cluster is a SNO cluster
 func IsSNO(oc *exutil.CLI) bool {
-	return len(exutil.OrFail[[]*Node](NewNodeList(oc.AsAdmin()).GetAll())) == 1
+	return len(OrFail(NewNodeList(oc.AsAdmin()).GetAll())) == 1
 }
 
 // IsExecShellError returns true if the error is due to a failure in the command execution, and not a failue elsewhere (for example, a system failure previous to the shell command execution)
@@ -1442,7 +1470,7 @@ func filterTimestampFromLogs(logs string, numberOfTimestamp int) []string {
 
 // AddToAllMachineSets adds a delta to all ManagedMachineResources replicas and wait for them to be ready
 func AddToAllMachineSets(oc *exutil.CLI, delta int) error {
-	allMs := OrFail[[]ManagedMachineResource](GetAllManagedMachineResources(oc))
+	allMs := OrFail(GetAllManagedMachineResources(oc))
 
 	var addErr error
 	modifiedMSs := []ManagedMachineResource{}
@@ -1573,13 +1601,14 @@ func getMachineConfigOperatorPod(oc *exutil.CLI) (string, error) {
 
 // IsDisconnectedCluster returns true if the cluster has no external network
 // access by attempting to reach an external endpoint from a node.
+// The cluster proxy settings, if any, are sourced from the node's
+// /etc/mco/proxy.env so that connectivity is checked through the proxy.
 func IsDisconnectedCluster(oc *exutil.CLI) bool {
-	nodes, err := NewNodeList(oc.AsAdmin()).GetAll()
-	if err != nil || len(nodes) == 0 {
-		return false
-	}
-	output, _ := nodes[0].DebugNodeWithChroot("sh", "-c",
-		"curl -s --connect-timeout 5 https://fedoraproject.org/static/hotspot.txt &>/dev/null && echo Connected || echo Disconnected")
+	// Use a master node from the master pool, since oc debug is not supported in Windows nodes
+	masterPool := NewMachineConfigPool(oc.AsAdmin(), MachineConfigPoolMaster)
+	node := masterPool.GetNodesOrFail()[0]
+	output, _ := node.DebugNodeWithChroot("sh", "-c",
+		"set -a; source /etc/mco/proxy.env; curl -s --connect-timeout 5 https://fedoraproject.org/static/hotspot.txt &>/dev/null && echo Connected || echo Disconnected")
 	return !strings.Contains(output, "Connected")
 }
 

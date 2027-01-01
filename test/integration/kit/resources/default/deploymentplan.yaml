@@ -1,0 +1,15 @@
+apiVersion: kit.openshift.io/v1alpha1
+kind: DeploymentPlan
+metadata:
+  name: mco-deployment
+spec:
+  steps:
+    - name: default-collection
+      collection:
+        source: openshift-default
+    - name: mco-collection
+      collection:
+        source: openshift-mco
+    - name: machine-config-operator
+      release:
+        filenameRegex: machine-config

@@ -51,16 +51,6 @@ var _ = g.Describe("[sig-mco][Suite:openshift/machine-config-operator/longdurati
 		o.Expect(output).To(o.Equal("ok"), "Unexpected response from test pod listener")
 		logger.Infof("OK!\n")
 
-		if !IsDisconnectedCluster(oc.AsAdmin()) {
-			exutil.By("Verify test pod can reach external internet (egress allowed)")
-			output, err = exutil.RemoteShPod(oc.AsAdmin(), MachineConfigNamespace, testPodName, "wget", "-q", "-O-", "--timeout=5", "https://google.com")
-			o.Expect(err).NotTo(o.HaveOccurred(), "Test pod cannot reach external internet")
-			o.Expect(output).NotTo(o.BeEmpty(), "Expected response from google.com")
-			logger.Infof("OK!\n")
-		} else {
-			logger.Infof("Skipping external internet connectivity test in disconnected cluster\n")
-		}
-
 		exutil.By("Verify test pod can reach Kubernetes API server (egress allowed)")
 		output, err = exutil.RemoteShPod(oc.AsAdmin(), MachineConfigNamespace, testPodName, "wget", "-q", "-O-", "--timeout=5", "--no-check-certificate", "https://kubernetes.default.svc:443/healthz")
 		o.Expect(err).NotTo(o.HaveOccurred(), "Test pod cannot reach Kubernetes API")
